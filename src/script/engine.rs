@@ -123,10 +123,10 @@ fn flush_log_buffer(vm: &mut dyn JsVm, timeout: Option<Duration>, script_path: &
 
 impl ScriptEngine {
     /// Creates an engine. `timeout` limits each handler call and each script
-    /// load; `None` means no limit (see [`timeout_from_secs`]).
-    pub fn new(timeout: Option<Duration>) -> ScriptResult<Self> {
-        let mut vm = new_vm(VmLimits::default())
-            .map_err(|e| ScriptError::RuntimeInitError(e.to_string()))?;
+    /// load; `None` means no limit (see [`timeout_from_secs`]). `limits` caps
+    /// the VM heap.
+    pub fn new(timeout: Option<Duration>, limits: VmLimits) -> ScriptResult<Self> {
+        let mut vm = new_vm(limits).map_err(|e| ScriptError::RuntimeInitError(e.to_string()))?;
 
         vm.eval("<dwso:init>", INIT_SCRIPT, None).map_err(|e| {
             ScriptError::RuntimeInitError(format!("Failed to register dwso API: {}", e))
@@ -460,7 +460,7 @@ mod tests {
     fn engine_with(timeout: Option<Duration>, source: &str) -> (ScriptEngine, TempDir) {
         let dir = TempDir::new().unwrap();
         let path = write_script(&dir, "test.js", source);
-        let mut engine = ScriptEngine::new(timeout).unwrap();
+        let mut engine = ScriptEngine::new(timeout, VmLimits::default()).unwrap();
         engine.load_script(&path).unwrap();
         (engine, dir)
     }
@@ -731,7 +731,8 @@ mod tests {
     #[test]
     fn timeout_terminates_and_engine_recovers() {
         let dir = TempDir::new().unwrap();
-        let mut engine = ScriptEngine::new(Some(Duration::from_millis(150))).unwrap();
+        let mut engine =
+            ScriptEngine::new(Some(Duration::from_millis(150)), VmLimits::default()).unwrap();
         let loop_path = write_script(
             &dir,
             "loop.js",
@@ -763,7 +764,8 @@ mod tests {
     #[test]
     fn load_timeout_registers_nothing() {
         let dir = TempDir::new().unwrap();
-        let mut engine = ScriptEngine::new(Some(Duration::from_millis(150))).unwrap();
+        let mut engine =
+            ScriptEngine::new(Some(Duration::from_millis(150)), VmLimits::default()).unwrap();
         let path = write_script(
             &dir,
             "loop.js",
@@ -850,7 +852,7 @@ mod tests {
     #[test]
     fn disabled_script_file_is_skipped() {
         let dir = TempDir::new().unwrap();
-        let mut engine = ScriptEngine::new(SECS_30).unwrap();
+        let mut engine = ScriptEngine::new(SECS_30, VmLimits::default()).unwrap();
         for (name, header) in [("a.js", "A"), ("b.js", "B")] {
             let path = write_script(
                 &dir,
@@ -878,7 +880,7 @@ mod tests {
     #[test]
     fn failed_script_handlers_not_adopted_by_next_script() {
         let dir = TempDir::new().unwrap();
-        let mut engine = ScriptEngine::new(SECS_30).unwrap();
+        let mut engine = ScriptEngine::new(SECS_30, VmLimits::default()).unwrap();
 
         let script_a = write_script(
             &dir,
@@ -897,7 +899,7 @@ mod tests {
     #[test]
     fn unknown_event_registers_nothing() {
         let dir = TempDir::new().unwrap();
-        let mut engine = ScriptEngine::new(SECS_30).unwrap();
+        let mut engine = ScriptEngine::new(SECS_30, VmLimits::default()).unwrap();
         let path = write_script(
             &dir,
             "a.js",
@@ -914,7 +916,7 @@ mod tests {
     #[test]
     fn invalid_filter_registers_nothing() {
         let dir = TempDir::new().unwrap();
-        let mut engine = ScriptEngine::new(SECS_30).unwrap();
+        let mut engine = ScriptEngine::new(SECS_30, VmLimits::default()).unwrap();
         let path = write_script(
             &dir,
             "a.js",
@@ -931,7 +933,7 @@ mod tests {
     #[test]
     fn non_function_callback_registers_nothing() {
         let dir = TempDir::new().unwrap();
-        let mut engine = ScriptEngine::new(SECS_30).unwrap();
+        let mut engine = ScriptEngine::new(SECS_30, VmLimits::default()).unwrap();
         let path = write_script(&dir, "a.js", "dwso.on('beforeRequest', 'nope');");
         assert!(engine.load_script(&path).is_err());
         assert_eq!(engine.handler_count(HookEvent::BeforeRequest), 0);
@@ -940,7 +942,7 @@ mod tests {
     #[test]
     fn dwso_global_registers() {
         let dir = TempDir::new().unwrap();
-        let mut engine = ScriptEngine::new(SECS_30).unwrap();
+        let mut engine = ScriptEngine::new(SECS_30, VmLimits::default()).unwrap();
 
         let new = write_script(
             &dir,
@@ -970,7 +972,7 @@ mod tests {
     #[test]
     fn oversized_script_is_rejected() {
         let dir = TempDir::new().unwrap();
-        let mut engine = ScriptEngine::new(SECS_30).unwrap();
+        let mut engine = ScriptEngine::new(SECS_30, VmLimits::default()).unwrap();
         let path = write_script(&dir, "big.js", &" ".repeat(1024 * 1024 + 1));
         assert!(matches!(
             engine.load_script(&path),
@@ -981,7 +983,7 @@ mod tests {
     #[test]
     fn missing_script_file_is_a_read_error() {
         let dir = TempDir::new().unwrap();
-        let mut engine = ScriptEngine::new(SECS_30).unwrap();
+        let mut engine = ScriptEngine::new(SECS_30, VmLimits::default()).unwrap();
         assert!(matches!(
             engine.load_script(&dir.path().join("missing.js")),
             Err(ScriptError::FileReadError { .. })
@@ -1006,7 +1008,7 @@ mod tests {
     /// `debug` add a level prefix, `log` and `info` add nothing.
     #[test]
     fn log_and_console_prefixes() {
-        let mut engine = ScriptEngine::new(SECS_30).unwrap();
+        let mut engine = ScriptEngine::new(SECS_30, VmLimits::default()).unwrap();
         eval(
             &mut *engine.vm,
             engine.timeout,
@@ -1039,7 +1041,7 @@ mod tests {
 
     #[test]
     fn log_buffer_is_bounded() {
-        let mut engine = ScriptEngine::new(SECS_30).unwrap();
+        let mut engine = ScriptEngine::new(SECS_30, VmLimits::default()).unwrap();
         eval(
             &mut *engine.vm,
             engine.timeout,
