@@ -6,10 +6,12 @@ use dwso::app::config::Config;
 use dwso::download::manager::{DownloadEvent, DownloadManager, ManagerSettings};
 use dwso::paths::{ConfigDir, Lookup, resolve};
 use dwso::script::executor::ScriptRequest;
+use std::io::Read;
 use std::path::PathBuf;
+use std::process::{Command, Output, Stdio};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, mpsc};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use tempfile::TempDir;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
@@ -20,6 +22,9 @@ use wiremock::{Mock, MockServer, ResponseTemplate};
 
 /// How long a test waits for an engine event before it fails.
 pub const WAIT: Duration = Duration::from_secs(15);
+
+/// How long a spawned `dwso` may run in [`run`] before the test fails.
+pub const SPAWN_TIMEOUT: Duration = Duration::from_secs(30);
 
 /// A throwaway config directory and a unique control pipe name.
 pub struct TestEnv {
@@ -40,6 +45,21 @@ impl TestEnv {
         Self { dir, config, pipe }
     }
 
+    /// The built `dwso` binary, pointed at this env: `--config <dir>` and
+    /// `DWSO_PIPE=<pipe>` are always set, so a spawned process can neither
+    /// resolve the real config directory nor reach a real host's pipe. The
+    /// test-binary guard in `paths::resolve` does not cover processes started
+    /// from `CARGO_BIN_EXE_dwso`, so every spawning test goes through here.
+    pub fn command(&self) -> Command {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_dwso"));
+        command
+            .arg("--config")
+            .arg(self.config.path())
+            .env("DWSO_PIPE", &self.pipe)
+            .env_remove(dwso::paths::ENV_CONFIG_DIR);
+        command
+    }
+
     /// A download directory inside the temp dir, created on first use.
     pub fn downloads(&self) -> PathBuf {
         let path = self.dir.path().join("downloads");
@@ -56,6 +76,48 @@ impl TestEnv {
             settings,
         )
         .expect("create download manager")
+    }
+}
+
+/// Runs a command that is expected to exit on its own and collects its
+/// output. A process still running after [`SPAWN_TIMEOUT`] is killed and fails
+/// the test, so a hung binary cannot hang the suite.
+pub fn run(mut command: Command) -> Output {
+    command
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    let mut child = command.spawn().expect("spawn dwso");
+    // Drained on their own threads so a chatty child never blocks on a full pipe.
+    let mut stdout = child.stdout.take().expect("stdout pipe");
+    let mut stderr = child.stderr.take().expect("stderr pipe");
+    let out_reader = std::thread::spawn(move || {
+        let mut buf = Vec::new();
+        let _ = stdout.read_to_end(&mut buf);
+        buf
+    });
+    let err_reader = std::thread::spawn(move || {
+        let mut buf = Vec::new();
+        let _ = stderr.read_to_end(&mut buf);
+        buf
+    });
+
+    let deadline = Instant::now() + SPAWN_TIMEOUT;
+    let status = loop {
+        if let Some(status) = child.try_wait().expect("poll dwso") {
+            break status;
+        }
+        if Instant::now() >= deadline {
+            let _ = child.kill();
+            let _ = child.wait();
+            panic!("dwso did not exit within {SPAWN_TIMEOUT:?}");
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    };
+    Output {
+        status,
+        stdout: out_reader.join().expect("stdout reader"),
+        stderr: err_reader.join().expect("stderr reader"),
     }
 }
 

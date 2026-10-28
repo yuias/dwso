@@ -1,5 +1,6 @@
 //! Application configuration and the settings derived from it.
 
+pub mod bootstrap;
 pub mod config;
 pub mod config_keys;
 pub mod keybindings;
