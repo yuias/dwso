@@ -155,7 +155,7 @@ pub fn parse_header_arg(arg: &str) -> anyhow::Result<(String, String)> {
     Ok((name.to_string(), value.to_string()))
 }
 
-fn header_from_arg(arg: &HeaderArg) -> Result<Header, CliError> {
+pub(super) fn header_from_arg(arg: &HeaderArg) -> Result<Header, CliError> {
     let (name, value) =
         parse_header_arg(arg).map_err(|e| CliError::invalid_input(e.to_string()))?;
     Ok(Header { name, value })
@@ -229,12 +229,12 @@ pub(super) async fn request(core: &Core, req: ControlRequest) -> Result<ControlR
     Ok(resp)
 }
 
-fn unexpected(resp: ControlResponse) -> CliError {
+pub(super) fn unexpected(resp: ControlResponse) -> CliError {
     CliError::new(error::ERROR, format!("unexpected reply: {resp:?}"))
 }
 
 /// The text of an `ok` reply.
-fn message_of(resp: ControlResponse) -> Result<String, CliError> {
+pub(super) fn message_of(resp: ControlResponse) -> Result<String, CliError> {
     match resp {
         ControlResponse::Ok { message } => Ok(message),
         other => Err(unexpected(other)),

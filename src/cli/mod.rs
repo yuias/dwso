@@ -1,9 +1,11 @@
 use clap::{Parser, Subcommand};
 
+pub mod daemon;
 pub mod error;
 pub mod handler_misc;
 pub mod handler_tasks;
 pub mod output;
+pub mod remote;
 
 /// A `--header "Name: value"` argument. Holds the raw, unparsed/unvalidated
 /// string (that happens in `handler_tasks::parse_header_arg`); this type only

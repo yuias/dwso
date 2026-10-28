@@ -110,7 +110,7 @@ fn empty_config_path_is_a_usage_error_not_a_crash() {
 #[test]
 fn commands_without_a_handler_exit_1() {
     let env = TestEnv::new();
-    for args in [&["daemon", "ping"][..], &[]] {
+    for args in [&["bridge", "status"][..], &[]] {
         let output = run({
             let mut command = env.command();
             command.args(args);

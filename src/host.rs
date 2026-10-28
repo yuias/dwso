@@ -43,6 +43,10 @@ pub struct Host {
     pub shutdown: Arc<Notify>,
     pub started_at: Instant,
     pub pipe_name: String,
+    /// Why `queue.json` could not be loaded, set by the entry point. While it
+    /// is set, mutating requests are refused: the queue store will not save over
+    /// the broken file, so an `ok` reply would promise a change that is lost.
+    pub queue_load_error: Option<String>,
 }
 
 impl Host {
@@ -53,6 +57,7 @@ impl Host {
             shutdown: Arc::new(Notify::new()),
             started_at: Instant::now(),
             pipe_name,
+            queue_load_error: None,
         }
     }
 }
@@ -98,6 +103,12 @@ fn ok(message: impl Into<String>) -> ControlResponse {
 /// (see [`should_save`]); returning `Error` after a real mutation would leave
 /// that change unsaved.
 pub async fn dispatch(req: ControlRequest, host: &Host) -> ControlResponse {
+    if req.is_mutating() && host.queue_load_error.is_some() {
+        return error(
+            ControlErrorCode::Internal,
+            "queue.json could not be loaded; fix it first",
+        );
+    }
     match req {
         ControlRequest::Ping => ControlResponse::Pong {
             protocol: PROTOCOL_VERSION,
@@ -839,6 +850,45 @@ mod tests {
             }
             other => panic!("expected Status, got {other:?}"),
         }
+    }
+
+    #[tokio::test]
+    async fn mutating_requests_are_refused_while_the_queue_failed_to_load() {
+        let (env, mut host) = fixture();
+        host.queue_load_error = Some("queue.json:1:1: expected value".to_string());
+
+        let resp = dispatch(add_request("https://example.com/f.zip"), &host).await;
+        let message = assert_error(resp, ControlErrorCode::Internal);
+        assert_eq!(message, "queue.json could not be loaded; fix it first");
+        let resp = dispatch(ControlRequest::PauseAll { folder: None }, &host).await;
+        assert_error(resp, ControlErrorCode::Internal);
+        assert!(host.manager.get_all_downloads().await.is_empty());
+
+        // Reads, and the config requests that never touch the queue, still work.
+        assert!(matches!(
+            dispatch(ControlRequest::Ping, &host).await,
+            ControlResponse::Pong { .. }
+        ));
+        assert!(matches!(
+            dispatch(
+                ControlRequest::List {
+                    statuses: vec![],
+                    folder: None
+                },
+                &host
+            )
+            .await,
+            ControlResponse::Tasks { .. }
+        ));
+        let resp = dispatch(
+            ControlRequest::ConfigGet {
+                key: "download.max_concurrent".to_string(),
+            },
+            &host,
+        )
+        .await;
+        assert!(matches!(resp, ControlResponse::Value { .. }));
+        assert!(!env.dir.path().join("queue.json").exists());
     }
 
     #[test]
