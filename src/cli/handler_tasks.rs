@@ -209,7 +209,7 @@ pub fn move_op_from_args(
 /// reply becomes the matching exit code. After a mutation the queue is saved:
 /// a host does that after replying, and a standalone process has nobody else to
 /// do it.
-async fn request(core: &Core, req: ControlRequest) -> Result<ControlResponse, CliError> {
+pub(super) async fn request(core: &Core, req: ControlRequest) -> Result<ControlResponse, CliError> {
     if req.is_mutating() {
         core.require_writable()
             .map_err(|message| CliError::new(error::ERROR, message))?;

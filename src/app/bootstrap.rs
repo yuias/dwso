@@ -43,14 +43,23 @@ impl Core {
         warnings
     }
 
+    /// Fails when `config.toml` could not be loaded. For commands that change
+    /// only the configuration, so a broken `queue.json` does not stop them.
+    pub fn require_config_writable(&self) -> Result<(), &'static str> {
+        if self.config_error.is_some() {
+            Err("config.toml must be fixed first; nothing was changed")
+        } else {
+            Ok(())
+        }
+    }
+
     /// Fails when `config.toml` or `queue.json` could not be loaded. The
     /// stores refuse to save in that state anyway, but a command must not
     /// change anything in memory that it can never persist. The load error was
     /// already reported at start-up, so the message only names the file.
     pub fn require_writable(&self) -> Result<(), &'static str> {
-        if self.config_error.is_some() {
-            Err("config.toml must be fixed first; nothing was changed")
-        } else if self.queue_error.is_some() {
+        self.require_config_writable()?;
+        if self.queue_error.is_some() {
             Err("queue.json must be fixed first; nothing was changed")
         } else {
             Ok(())
@@ -149,6 +158,11 @@ mod tests {
         assert_eq!(warnings.len(), 1);
         assert!(warnings[0].contains("config.toml:3:15"), "{warnings:?}");
         assert!(core.require_writable().unwrap_err().contains("config.toml"));
+        assert!(
+            core.require_config_writable()
+                .unwrap_err()
+                .contains("config.toml")
+        );
         assert_eq!(std::fs::read_to_string(dir.config_file()).unwrap(), content);
     }
 
@@ -165,6 +179,8 @@ mod tests {
         assert!(core.queue_error.is_some());
         assert_eq!(core.warnings().len(), 1);
         assert!(core.require_writable().unwrap_err().contains("queue.json"));
+        // A broken queue does not stop commands that change only the config.
+        assert!(core.require_config_writable().is_ok());
         assert!(core.manager.save_to_store().await.is_err());
         assert_eq!(std::fs::read_to_string(dir.queue_file()).unwrap(), content);
     }

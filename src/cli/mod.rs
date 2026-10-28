@@ -1,6 +1,7 @@
 use clap::{Parser, Subcommand};
 
 pub mod error;
+pub mod handler_misc;
 pub mod handler_tasks;
 pub mod output;
 
@@ -740,7 +741,11 @@ pub enum TestAction {
 /// Runs a command that no running host took over. The handlers that are still
 /// to be written report that and fail.
 pub async fn handle_command(command: Commands, core: crate::app::bootstrap::Core) -> i32 {
-    match handler_tasks::handle(command, &core).await {
+    let command = match handler_tasks::handle(command, &core).await {
+        Ok(code) => return code,
+        Err(command) => command,
+    };
+    match handler_misc::handle(command, &core).await {
         Ok(code) => code,
         Err(_) => {
             eprintln!("dwso: not implemented");

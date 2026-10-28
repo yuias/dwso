@@ -76,7 +76,7 @@ fn invalid_input(message: impl Into<String>) -> ControlResponse {
 
 /// An error reply in the making. `ControlResponse` is large, so helpers that
 /// can refuse return this and the dispatcher converts it with [`refusal`].
-type Refusal = (ControlErrorCode, String);
+pub type Refusal = (ControlErrorCode, String);
 
 fn refusal((code, message): Refusal) -> ControlResponse {
     error(code, message)
@@ -173,11 +173,11 @@ async fn dispatch_status(host: &Host) -> ControlResponse {
 /// Holding the write lock for the whole sequence means a concurrent config
 /// write (from the pipe or the TUI settings screen) cannot interleave with it
 /// and lose a change.
-async fn update_config(
-    host: &Host,
+pub async fn update_config(
+    state: &AppState,
     mutate: impl FnOnce(&mut Config) -> Result<(), Refusal>,
 ) -> Result<(), Refusal> {
-    let mut current = host.state.config.write().await;
+    let mut current = state.config.write().await;
     let mut next = current.clone();
     mutate(&mut next)?;
     if let Err(errors) = next.validate() {
@@ -188,7 +188,7 @@ async fn update_config(
             .join(", ");
         return Err((ControlErrorCode::InvalidInput, message));
     }
-    if let Err(e) = next.save(&host.state.config_dir) {
+    if let Err(e) = next.save(&state.config_dir) {
         return Err((
             ControlErrorCode::Internal,
             format!("failed to save config: {e:#}"),
@@ -199,7 +199,7 @@ async fn update_config(
 }
 
 async fn dispatch_config_set(key: String, value: String, host: &Host) -> ControlResponse {
-    let result = update_config(host, |config| {
+    let result = update_config(&host.state, |config| {
         config
             .set_value(&key, &value)
             .map_err(|e| (ControlErrorCode::InvalidInput, format!("{e:#}")))
@@ -247,7 +247,7 @@ async fn dispatch_set_script_enabled(name: String, enabled: bool, host: &Host) -
         return invalid_input(format!("invalid script name: {name:?}"));
     }
     let dir = &host.state.config_dir;
-    let result = update_config(host, |config| {
+    let result = update_config(&host.state, |config| {
         let path = dir.resolve_relative(&config.scripts.directory).join(&name);
         // Not `Path::is_file`: the loader skips symlinks, so a link is not a
         // script here either.

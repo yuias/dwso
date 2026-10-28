@@ -14,7 +14,7 @@ pub fn percent(downloaded: u64, total: u64) -> u8 {
     (downloaded as f64 / total as f64 * 100.0) as u8
 }
 
-fn local_time(t: chrono::DateTime<chrono::Utc>) -> String {
+pub(super) fn local_time(t: chrono::DateTime<chrono::Utc>) -> String {
     t.with_timezone(&chrono::Local)
         .format(TIME_FORMAT)
         .to_string()

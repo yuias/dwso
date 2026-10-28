@@ -49,7 +49,7 @@ fn canonical(key: &str) -> Result<&str> {
     }
 }
 
-fn parse_bool(value: &str) -> Result<bool> {
+pub(crate) fn parse_bool(value: &str) -> Result<bool> {
     // Only the two literals; `1`, `t`, or `TRUE` are not accepted.
     match value {
         "true" => Ok(true),
@@ -58,7 +58,7 @@ fn parse_bool(value: &str) -> Result<bool> {
     }
 }
 
-fn parse_number<T: std::str::FromStr>(value: &str) -> Result<T> {
+pub(crate) fn parse_number<T: std::str::FromStr>(value: &str) -> Result<T> {
     value
         .parse()
         .map_err(|_| anyhow!("{value:?} is not a non-negative whole number"))

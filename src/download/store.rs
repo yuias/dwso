@@ -34,6 +34,28 @@ struct File {
 /// Windows the final rename can fail while a reader has the file open.
 static FAILED_LOADS: Mutex<BTreeSet<PathBuf>> = Mutex::new(BTreeSet::new());
 
+/// Decodes the `queue.json` format. `source` names the data in error messages.
+/// Data that is not that format, or whose version is not 1, is an error.
+pub fn decode(data: &str, source: &str) -> Result<Vec<DownloadTask>> {
+    let file: File = serde_json::from_str(data).with_context(|| format!("parse {source}"))?;
+    if file.version != VERSION {
+        bail!(
+            "{source} has version {}; this build supports version {VERSION}",
+            file.version
+        );
+    }
+    Ok(file.tasks)
+}
+
+/// Encodes `tasks` in the `queue.json` format.
+pub fn encode(tasks: &[DownloadTask]) -> Result<String> {
+    serde_json::to_string_pretty(&FileRef {
+        version: VERSION,
+        tasks,
+    })
+    .context("encode queue")
+}
+
 /// Reads `queue.json`. A missing file gives no tasks. A file that cannot be
 /// read or parsed, or whose version is not 1, is an error, and [`save`]
 /// refuses to replace it until a load succeeds.
@@ -43,18 +65,7 @@ pub fn load(dir: &ConfigDir) -> Result<Vec<DownloadTask>> {
     // no information here.
     let mut failed = FAILED_LOADS.lock().unwrap_or_else(|e| e.into_inner());
     let result = match std::fs::read_to_string(&path) {
-        Ok(data) => serde_json::from_str::<File>(&data)
-            .with_context(|| format!("parse {}", path.display()))
-            .and_then(|file| {
-                if file.version != VERSION {
-                    bail!(
-                        "{} has version {}; this build supports version {VERSION}",
-                        path.display(),
-                        file.version
-                    );
-                }
-                Ok(file.tasks)
-            }),
+        Ok(data) => decode(&data, &path.display().to_string()),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Vec::new()),
         Err(e) => Err(anyhow::Error::new(e).context(format!("read {}", path.display()))),
     };
@@ -71,11 +82,7 @@ pub fn load(dir: &ConfigDir) -> Result<Vec<DownloadTask>> {
 /// failed.
 pub fn save(dir: &ConfigDir, tasks: &[DownloadTask]) -> Result<()> {
     let path = dir.queue_file();
-    let data = serde_json::to_string_pretty(&FileRef {
-        version: VERSION,
-        tasks,
-    })
-    .context("encode queue")?;
+    let data = encode(tasks)?;
     let failed = FAILED_LOADS.lock().unwrap_or_else(|e| e.into_inner());
     if failed.contains(&path) {
         bail!(
