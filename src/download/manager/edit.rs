@@ -586,10 +586,10 @@ impl DownloadManager {
     }
 
     /// Set priority for a download task
-    pub async fn set_priority(&self, id: Uuid, priority: u8) -> Result<()> {
+    pub async fn set_priority(&self, id: Uuid, priority: i32) -> Result<()> {
         let queues = self.folder_queues.read().await;
         for queue in queues.values() {
-            if queue.set_priority(id, priority as i32).await {
+            if queue.set_priority(id, priority).await {
                 return Ok(());
             }
         }
