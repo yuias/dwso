@@ -5113,6 +5113,276 @@ mod tests {
         );
     }
 
+    #[tokio::test]
+    async fn set_max_concurrent_zero_is_clamped() {
+        // A zero limit would create a semaphore nobody can acquire from.
+        let env = TestEnv::new();
+        let manager = test_manager(&env);
+
+        manager.set_max_concurrent(0).await;
+
+        assert_eq!(manager.get_max_concurrent().await, 1);
+    }
+
+    #[tokio::test]
+    async fn set_max_concurrent_large_value() {
+        let env = TestEnv::new();
+        let manager = test_manager(&env);
+
+        manager.set_max_concurrent(100).await;
+
+        assert_eq!(manager.get_max_concurrent().await, 100);
+        assert_eq!(manager.global_semaphore.available_permits(), 100);
+    }
+
+    #[tokio::test]
+    async fn remove_download_nonexistent() {
+        let env = TestEnv::new();
+        let manager = test_manager(&env);
+
+        let result = manager.remove_download(Uuid::new_v4()).await;
+
+        assert!(matches!(result, Ok(None)));
+    }
+
+    #[tokio::test]
+    async fn change_folder_nonexistent_task() {
+        let env = TestEnv::new();
+        let manager = test_manager(&env);
+
+        let result = manager
+            .change_folder(Uuid::new_v4(), "new_folder".to_string(), None)
+            .await;
+
+        assert!(result.is_err());
+    }
+
+    #[tokio::test]
+    async fn set_priority_nonexistent_task() {
+        let env = TestEnv::new();
+        let manager = test_manager(&env);
+
+        assert!(manager.set_priority(Uuid::new_v4(), 100).await.is_err());
+    }
+
+    #[tokio::test]
+    async fn change_folder_to_same_folder_leaves_task_untouched() {
+        let env = TestEnv::new();
+        let manager = test_manager(&env);
+
+        let mut task = DownloadTask::new("https://example.com/a.bin".to_string(), "/tmp".into());
+        task.folder_id = "folder1".to_string();
+        task.status = DownloadStatus::Downloading;
+        task.downloaded = 1234;
+        let id = task.id;
+        manager.add_download(task).await;
+
+        manager
+            .change_folder(id, "folder1".to_string(), None)
+            .await
+            .expect("same-folder move should succeed");
+
+        let moved = manager.get_by_id(id).await.expect("task still exists");
+        assert_eq!(
+            moved.status,
+            DownloadStatus::Downloading,
+            "a same-folder move must not interrupt the download"
+        );
+        assert_eq!(moved.downloaded, 1234);
+
+        let queue = manager.get_folder_queue("folder1").await.expect("queue");
+        assert_eq!(queue.len().await, 1);
+        assert_eq!(queue.get_counts().await.downloading, 1);
+    }
+
+    #[tokio::test]
+    async fn change_folder_rejects_destination_missing_from_config() {
+        let env = TestEnv::new();
+        let manager = test_manager(&env);
+
+        let mut task = DownloadTask::new("https://example.com/a.bin".to_string(), "/tmp".into());
+        task.folder_id = "folder1".to_string();
+        let id = task.id;
+        manager.add_download(task).await;
+
+        let mut cfg = Config::default();
+        cfg.folders.insert("known".to_string(), Folder::default());
+        let config = tokio::sync::RwLock::new(cfg);
+
+        let result = manager
+            .change_folder(id, "ghost".to_string(), Some(&config))
+            .await;
+
+        assert!(result.is_err(), "an unknown destination must be rejected");
+        assert!(
+            manager.get_folder_queue("ghost").await.is_none(),
+            "a rejected move must not create a queue for the unknown folder"
+        );
+        assert_eq!(
+            manager
+                .get_by_id(id)
+                .await
+                .expect("task still exists")
+                .folder_id,
+            "folder1"
+        );
+
+        manager
+            .change_folder(id, "known".to_string(), Some(&config))
+            .await
+            .expect("a destination present in the config must be accepted");
+    }
+
+    /// A task sleeping in retry backoff is stopped by a move and lands in the
+    /// destination as `Pending`, with its progress reset.
+    #[tokio::test]
+    async fn change_folder_moves_backoff_task_as_pending() {
+        let env = TestEnv::new();
+        let manager = test_manager_with(&env, limits(3, 3, 1, 3, 60));
+        let mut task = DownloadTask::new("http://127.0.0.1:1/x".to_string(), "/tmp".into());
+        task.folder_id = "folder1".to_string();
+        let id = task.id;
+        manager.add_download(task).await;
+
+        let config = Arc::new(tokio::sync::RwLock::new(Config::default()));
+        assert_eq!(
+            manager
+                .start_download(id, None, config)
+                .await
+                .expect("start must succeed"),
+            StartOutcome::Started
+        );
+
+        let deadline = tokio::time::Instant::now() + tokio::time::Duration::from_secs(10);
+        while manager.run_state(id).await != RunState::RetryBackoff {
+            assert!(
+                tokio::time::Instant::now() < deadline,
+                "download did not reach RetryBackoff within 10s"
+            );
+            tokio::time::sleep(tokio::time::Duration::from_millis(50)).await;
+        }
+
+        manager
+            .change_folder(id, "folder2".to_string(), None)
+            .await
+            .expect("move must stop the backoff task and succeed");
+
+        let task = manager.get_by_id(id).await.expect("task still exists");
+        assert_eq!(task.folder_id, "folder2");
+        assert_eq!(task.status, DownloadStatus::Pending);
+        assert_eq!(task.downloaded, 0);
+        assert_eq!(manager.run_state(id).await, RunState::Idle);
+    }
+
+    #[tokio::test]
+    async fn finished_handle_not_counted_active() {
+        let env = TestEnv::new();
+        let manager = test_manager(&env);
+        let id = Uuid::new_v4();
+        let handle = tokio::spawn(async {});
+        while !handle.is_finished() {
+            tokio::task::yield_now().await;
+        }
+        manager.insert_active_handle_for_test(id, handle).await;
+
+        assert_eq!(manager.get_active_count().await, 0);
+        assert!(!manager.has_active_downloads().await);
+    }
+
+    /// A task in retry backoff (`Paused` with a live handle) must not be
+    /// double-counted by `resume_all`: `start_download` reports it as
+    /// `AlreadyRunning`, not `Started`.
+    #[tokio::test]
+    async fn resume_all_does_not_count_running_task() {
+        let env = TestEnv::new();
+        let manager = test_manager(&env);
+        let mut task = DownloadTask::new("http://127.0.0.1:1/x".to_string(), "/tmp".into());
+        task.folder_id = "folder1".to_string();
+        task.status = DownloadStatus::Paused;
+        let id = task.id;
+        manager.add_download(task).await;
+
+        let handle = tokio::spawn(std::future::pending::<()>());
+        manager.insert_active_handle_for_test(id, handle).await;
+
+        let config = Arc::new(tokio::sync::RwLock::new(Config::default()));
+        let resumed = manager.resume_all(None, config).await;
+        assert_eq!(
+            resumed, 0,
+            "a task with a live handle must not be counted as resumed"
+        );
+
+        manager.abort_active_handle_for_test(id).await;
+    }
+
+    /// A batch pause only touches in-flight tasks: a `Pending` task and a
+    /// task already `Paused` with no live handle are left alone.
+    #[tokio::test]
+    async fn stop_all_tasks_skips_idle_tasks() {
+        let env = TestEnv::new();
+        let manager = test_manager(&env);
+
+        let pending = DownloadTask::new("https://example.com/a.bin".to_string(), "/tmp".into());
+        let pending_id = pending.id;
+        manager.add_download(pending).await;
+
+        let mut paused = DownloadTask::new("https://example.com/b.bin".to_string(), "/tmp".into());
+        paused.status = DownloadStatus::Paused;
+        let paused_id = paused.id;
+        manager.add_download(paused).await;
+
+        assert_eq!(manager.stop_all_tasks().await, 0);
+
+        assert_eq!(
+            manager
+                .get_by_id(pending_id)
+                .await
+                .expect("task exists")
+                .status,
+            DownloadStatus::Pending
+        );
+        assert_eq!(
+            manager
+                .get_by_id(paused_id)
+                .await
+                .expect("task exists")
+                .status,
+            DownloadStatus::Paused
+        );
+    }
+
+    /// The stored name carries a dedupe suffix that was only needed in the old
+    /// directory; after a save path change the user's name is used again.
+    #[tokio::test]
+    async fn user_filename_rebased_after_change_save_path() {
+        let mock_server = wiremock::MockServer::start().await;
+        mount_user_filename_server(&mock_server, "/download", None).await;
+
+        let old_dir = tempfile::tempdir().unwrap();
+        let new_dir = tempfile::tempdir().unwrap();
+        let env = TestEnv::new();
+        let manager = test_manager_with(&env, limits(3, 3, 1, 3, 0));
+        let mut task = DownloadTask::new(
+            format!("{}/download", mock_server.uri()),
+            old_dir.path().to_path_buf(),
+        );
+        task.folder_id = "folder1".to_string();
+        task.filename = "mine[123].bin".to_string();
+        task.user_filename = Some("mine.bin".to_string());
+        let id = task.id;
+        manager.add_download(task).await;
+
+        manager
+            .change_save_path(id, new_dir.path().to_path_buf())
+            .await
+            .expect("pending task accepts a new save path");
+
+        start_and_wait_completed(&manager, id).await;
+
+        assert_eq!(file_names_in(new_dir.path()), vec!["mine.bin".to_string()]);
+        assert!(file_names_in(old_dir.path()).is_empty());
+    }
+
     #[test]
     fn manager_settings_from_config_maps_limits_and_timeouts() {
         let mut config = Config::default();
