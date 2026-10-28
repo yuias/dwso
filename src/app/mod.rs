@@ -2,5 +2,6 @@
 
 pub mod config;
 pub mod config_keys;
+pub mod keybindings;
 pub mod referrer;
 pub mod settings;
