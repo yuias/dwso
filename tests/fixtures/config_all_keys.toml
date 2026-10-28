@@ -1,0 +1,56 @@
+# Every configuration key, set to a non-default value.
+
+[general]
+language = "ja"
+theme = "midnight"
+skip_download_preview = false
+
+[download]
+default_directory = "/data/downloads"
+max_concurrent = 8
+max_concurrent_per_folder = 2
+parallel_folder_count = 4
+retry_count = 5
+retry_delay_secs = 7
+user_agent = "ExampleAgent/2.0"
+claim_wait_ms = 750
+
+[download.referrer]
+policy = "custom"
+custom = "https://example.com/start"
+
+[network]
+connect_timeout_secs = 12
+request_timeout_secs = 0
+
+[scripts]
+enabled = false
+directory = "my_scripts"
+timeout_secs = 0
+
+[scripts.files]
+"pixiv.js" = false
+"keep.js" = true
+
+[keybindings]
+move_up = ["k", "Up"]
+quit = []
+
+[folders.3f2b8a52-8f6c-4d41-9b7e-5c1d2a6e9f10]
+name = 'Images'
+save_path = '/downloads/images'
+auto_date_directory = true
+auto_start_downloads = true
+prevent_duplicate_url = true
+scripts_enabled = false
+max_concurrent = 2
+user_agent = 'ExampleAgent/1.0'
+
+[folders.3f2b8a52-8f6c-4d41-9b7e-5c1d2a6e9f10.script_files]
+'filename_cleanup.js' = false
+
+[folders.3f2b8a52-8f6c-4d41-9b7e-5c1d2a6e9f10.referrer]
+policy = 'url_origin'
+
+[folders.3f2b8a52-8f6c-4d41-9b7e-5c1d2a6e9f10.default_headers]
+Accept-Language = 'en'
