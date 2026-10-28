@@ -33,7 +33,7 @@ unicode-width = "0.2"
 textwrap = "0.16"
 
 # HTTP
-reqwest = { version = "0.13", features = ["stream", "cookies", "gzip", "brotli", "rustls"] }
+reqwest = { version = "0.13", features = ["stream", "gzip", "brotli", "rustls"] }
 tokio = { version = "1", features = ["full"] }
 futures-util = "0.3"
 
