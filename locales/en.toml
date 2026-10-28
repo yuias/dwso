@@ -1,0 +1,348 @@
+# --- commands ---
+# Command response messages
+
+# Error messages
+cmd-error-invalid-uuid = "Invalid UUID"
+cmd-error-invalid-config = "Invalid config format"
+cmd-error-scripts-disabled = "Scripts are not enabled"
+cmd-error-start-download = "Failed to start download: {{.error}}"
+cmd-error-pause-download = "Failed to pause download: {{.error}}"
+cmd-error-remove-download = "Failed to remove download: {{.error}}"
+cmd-error-change-folder = "Failed to change folder: {{.error}}"
+cmd-error-validation-failed = "Validation failed: {{.error}}"
+cmd-error-save-config = "Failed to save config: {{.error}}"
+cmd-error-folder-not-found = "Folder '{{.folder}}' not found"
+cmd-error-reload-scripts = "Failed to reload scripts: {{.error}}"
+cmd-error-reload-config = "Failed to reload config: {{.error}}"
+cmd-error-reload-active-downloads = "Cannot reload config while downloads are active. Pause all downloads and try again."
+cmd-error-empty-folder-name = "Folder name cannot be empty"
+cmd-error-empty-default-directory = "Default download directory cannot be empty"
+cmd-error-duplicate-folder-name = "A folder named '{{.name}}' already exists"
+cmd-error-default-folder-rename = "Cannot rename the default folder"
+cmd-error-default-folder-delete = "Cannot delete the default folder"
+cmd-error-script-send = "Send error: {{.error}}"
+cmd-error-script-recv = "Recv error: {{.error}}"
+cmd-error-script-communication = "Send/recv error: {{.error}}"
+cmd-error-blocking-task = "Blocking task failed: {{.error}}"
+
+# Success messages
+cmd-success-scripts-reloaded = "Scripts reloaded successfully"
+cmd-success-config-reloaded = "Config reloaded successfully"
+
+# --- dialogs ---
+# Dialog strings - English
+# Titles, prompts, and messages for dialogs
+
+# Dialog titles
+dialog-details-toggle = "Details (i to toggle)"
+dialog-details = "Details"
+dialog-edit-field = "Edit Field"
+dialog-edit-label = "Edit {{.label}}"
+dialog-add-download = "Add Download (Tab: switch field, Shift+Enter to expand [n-m] pattern)"
+dialog-add-download-url = "URL"
+dialog-add-download-referrer = "Referrer"
+dialog-item-edit = "Edit item"
+dialog-item-edit-multi = "Edit {{.count}} items"
+dialog-item-edit-save-path = "Save path"
+dialog-item-edit-referrer = "Referrer"
+dialog-item-edit-referrer-hint = "Empty = use the referrer policy"
+dialog-item-edit-headers = "Other headers (read-only):"
+dialog-item-edit-invalid-referrer = "Referrer must not contain control characters"
+dialog-item-edit-invalid-filename = "Enter a valid file name (no \\ / : * ? \" < > |, no trailing dot or space)"
+status-item-edit-skipped = "{{.count}} item(s) skipped: pause them first"
+hint-item-edit = "Tab: next field  Enter: apply  Esc: cancel"
+dialog-change-folder = "📁 Change Folder"
+dialog-confirm-delete = "Confirm Delete"
+dialog-switch-folder = "📁 Switch Folder"
+dialog-actions = "Actions"
+dialog-folder-actions = "Folder Actions"
+dialog-history-actions = "History Actions"
+dialog-add-download-invalid-url = "Enter a valid http, https, ftp or ftps URL"
+dialog-add-download-invalid-range = "Invalid URL range pattern"
+dialog-add-download-expands = "Shift+Enter adds {{.count}}: {{.first}} ... {{.last}}"
+status-add-invalid-range = "{{.count}} URL(s) skipped: invalid range"
+status-add-duplicates = "{{.count}} duplicate URL(s) skipped"
+status-add-start-failed = "{{.count}} download(s) not started: {{.error}}"
+status-add-truncated = "Only the first {{.count}} URLs were added"
+preview-loading = "Fetching information..."
+preview-failed = "Could not fetch download information. The download can still be added."
+preview-resume = "🔄 Resume support:"
+preview-yes = "✓ Yes"
+preview-no = "✗ No"
+preview-size-unknown = "Unknown"
+preview-last-modified = "📅 Last modified:"
+preview-etag = "ETag:"
+
+# Folder context menu
+folder-menu-start-all = "Start All"
+folder-menu-stop-all = "Stop All"
+folder-menu-delete-all = "Delete All"
+folder-menu-clear-history = "Clear History"
+dialog-download-preview = "📋 Download Preview"
+dialog-help = "Help"
+dialog-settings = "Settings"
+dialog-folders = "Folders"
+dialog-folder-details = "Folder Details"
+
+# Input prompts
+prompt-url = "URL:"
+prompt-save-path = "Save Path:"
+prompt-value = "Value:"
+
+# Confirmation messages
+confirm-delete-single = "Delete this download?"
+confirm-delete-multiple = "Delete {{.count}} downloads?"
+confirm-delete-folder = "Delete folder '{{.name}}'?"
+confirm-delete-folder-config-note = "This also removes its config directory."
+dialog-choice-yes = "Yes"
+dialog-choice-no = "No"
+dialog-choice-add = "Add"
+dialog-choice-cancel = "Cancel"
+
+# Help text in dialogs. Args are display-formatted configured keys (see
+# KeybindingResolver::display_key).
+help-edit-field = "{{.select}}: Edit value"
+help-folder-edit-navigate = "{{.down}}/{{.up}}: navigate | {{.select}}: edit field | {{.back}}: back to settings"
+help-folder-list = "{{.select}}: edit folder"
+help-script-toggle = "{{.down}}/{{.up}}: Navigate  {{.toggle}}/{{.select}}: Toggle  {{.reload}}: Reload all"
+
+# --- help ---
+# Help screen strings - English
+# Keybindings and help text
+#
+# The key column is generated from the configured keybindings
+# (KeybindingResolver::keys_for); only the action descriptions live here.
+
+help-title = "Help - Keybindings"
+
+help-section-main = "Main:"
+help-section-settings = "Settings:"
+help-section-menus-dialogs = "Menus & Dialogs:"
+help-section-system = "System:"
+
+help-action-move-up = "Move up"
+help-action-move-down = "Move down"
+help-action-move-to-top = "Jump to top"
+help-action-move-to-bottom = "Jump to bottom"
+help-action-page-up = "Page up"
+help-action-page-down = "Page down"
+help-action-focus-next-pane = "Next pane / settings tab"
+help-action-focus-prev-pane = "Previous pane / settings tab"
+help-action-focus-left = "Focus left"
+help-action-focus-right = "Focus right"
+help-action-select-item = "Select / open item"
+help-action-toggle-selection = "Toggle selection for current item"
+help-action-select-all = "Select all visible items"
+help-action-deselect-all = "Clear selection / search"
+help-action-add-download = "Add new download"
+help-action-delete-download = "Delete download"
+help-action-toggle-download = "Toggle download (start/pause); start all in folder"
+help-action-retry-download = "Retry failed download"
+help-action-resume-all = "Resume all paused downloads"
+help-action-pause-all = "Pause all active downloads"
+help-action-open-context-menu = "Open context menu (actions)"
+help-action-edit-item = "Edit item (save path, referrer)"
+help-action-toggle-details = "Toggle details panel"
+help-action-cycle-details-position = "Cycle details panel position"
+help-action-open-search = "Start search"
+help-action-open-help = "Show this help"
+help-action-open-settings = "Open settings"
+help-action-switch-folder = "Switch folder"
+help-action-reload-config = "Reload config from disk (scripts on the Scripts tab)"
+help-action-back = "Close / go back"
+help-action-confirm-yes = "Confirm"
+help-action-confirm-no = "Cancel"
+help-action-quit = "Quit"
+help-action-undo = "Undo last delete"
+
+help-footer = "Press {{.keys}} to close"
+
+# --- main ---
+# Main UI strings - English
+# App title, tabs, status bar
+
+# Header
+app-title = "📚 dwso"
+app-version = "{{.version}} 📥"
+
+# 3-Pane Layout
+pane-folders = "📂 Folders"
+pane-downloads = "📥 Downloads"
+pane-history = "📋 History"
+pane-details = "📄 Details"
+
+# Folder Tree
+tree-completed-node = "History"
+
+# Download list columns
+column-sel = "Sel"
+column-status = "Status"
+column-filename = "Filename"
+column-size = "Size"
+column-progress = "Progress"
+column-speed = "Speed"
+column-eta = "ETA"
+
+# Status bar - Normal mode
+status-normal-folder = "📁 [{{.folder}}]"
+status-normal-actions-download = "⏯ {{.toggle}}:toggle | ✓ {{.select}}:select | ➕ {{.add}}:add | 🗑 {{.delete}}:delete | 📋 {{.menu}}:menu"
+status-normal-actions-folder = "▶ {{.toggle}}:start all | ➕ {{.add}}:add | 📋 {{.menu}}:menu"
+status-normal-actions-details = "⏯ {{.toggle}}:toggle | 📋 {{.menu}}:menu"
+status-normal-undo = "{{.key}}: undo({{.count}})"
+status-normal-busy = "⚠ {{.count}} busy, try again"
+status-normal-right = "🔄 {{.switch}}:folder | ❓ {{.help}}:help | ❌ {{.quit}}:quit"
+
+# Status bar - Other modes
+status-add-download = "📥 Enter URL and press Enter to add"
+status-editing-field = "✏️  Enter value and press Enter to save"
+status-download-preview = "📋 Download Preview"
+status-search = "🔍 Search: {{.query}}"
+status-change-folder = "📁 Enter folder path"
+status-switch-folder = "📁 Select Folder"
+status-help = "❓ Help"
+status-settings = "⚙️  Settings"
+status-folder-edit = "📂 Edit Folder"
+status-confirm-delete = "⚠️  Confirm Delete"
+status-context-menu = "📋 Actions Menu"
+
+# Status bar - Right side hints. Args are display-formatted configured keys
+# (see KeybindingResolver::display_key). status-hint-cancel and
+# status-hint-finish stay literal (free-text input keys are not
+# configurable).
+status-hint-cancel = "Esc: cancel"
+status-hint-confirm-cancel = "{{.confirm}}: confirm | {{.cancel}}: cancel"
+status-hint-finish = "Enter/Esc: finish"
+status-hint-navigate = "{{.down}}/{{.up}}: navigate | {{.select}}: select | {{.cancel}}: cancel"
+status-hint-close = "{{.back}}: close"
+status-hint-settings = "{{.back}}: close | {{.reload}}: reload config"
+status-hint-folder-edit = "{{.down}}/{{.up}}: navigate | {{.select}}: edit | {{.back}}: back"
+status-hint-confirm-yn = "{{.yes}}: confirm | {{.no}}/{{.back}}: cancel"
+status-hint-menu = "{{.down}}/{{.up}}: navigate | {{.select}}: execute | {{.back}}: cancel"
+
+# Quick Actions bar title
+quick-actions-title = "⚡ Quick Actions"
+
+# --- settings ---
+# Settings screen strings - English
+# Labels and descriptions for settings
+
+# Application Settings Fields
+settings-app-max-concurrent = "Max Concurrent Downloads"
+settings-app-max-concurrent-desc = "Application-wide concurrent download limit"
+settings-app-max-concurrent-per-folder = "Max Concurrent Per Folder"
+settings-app-max-concurrent-per-folder-desc = "Default concurrent downloads per folder"
+settings-app-max-active-folders = "Max Active Folders"
+settings-app-max-active-folders-desc = "Maximum folders active simultaneously"
+settings-app-retry-count = "Retry Count"
+settings-app-retry-count-desc = "Number of retry attempts on download failure"
+settings-app-scripts-enabled = "Scripts Enabled"
+settings-app-scripts-enabled-desc = "Enable/disable JavaScript script hooks"
+settings-app-language = "Language"
+settings-app-language-desc = "UI language (requires restart to apply)"
+settings-app-skip-download-preview = "Skip Download Preview"
+settings-app-skip-download-preview-desc = "Skip preview dialog and add downloads immediately"
+settings-app-user-agent = "User Agent"
+settings-app-user-agent-desc = "Default User-Agent header for HTTP requests"
+settings-app-referrer-policy = "Referrer Policy"
+settings-app-referrer-policy-desc = "Default Referrer header policy for downloads"
+settings-app-default-directory = "Default Directory"
+settings-app-default-directory-desc = "Base save path for new folders and folder-less downloads"
+
+# Folder Settings Fields
+settings-folder-name = "Name"
+settings-folder-name-desc = "Display name for this folder"
+settings-folder-save-path = "Save Path"
+settings-folder-save-path-desc = "Directory where downloaded files are saved"
+settings-folder-auto-date = "Auto-Date Directory"
+settings-folder-auto-date-desc = "Automatically create date-based subdirectories"
+settings-folder-auto-start = "Auto-Start Downloads"
+settings-folder-auto-start-desc = "Automatically start downloads when added to this folder"
+settings-folder-prevent-duplicate-url = "Prevent Duplicate URL"
+settings-folder-prevent-duplicate-url-desc = "Reject downloads with URLs already in this folder's queue"
+settings-folder-scripts = "Scripts"
+settings-folder-scripts-desc = "Script hook override for this folder"
+settings-folder-max-concurrent = "Max Concurrent"
+settings-folder-max-concurrent-desc = "Concurrent download limit for this folder"
+settings-folder-user-agent = "User Agent"
+settings-folder-user-agent-desc = "Custom User-Agent header for this folder"
+settings-folder-referrer-policy = "Referrer Policy"
+settings-folder-referrer-policy-desc = "Referrer header policy override for this folder"
+settings-folder-headers = "Headers"
+settings-folder-headers-desc = "Custom HTTP headers for this folder"
+
+# Context Menu Actions
+context-menu-start-pause = "Start/Pause Download"
+context-menu-retry = "Retry Failed Download"
+context-menu-delete = "Delete Download"
+context-menu-change-folder = "Change Folder"
+context-menu-edit-item = "Edit..."
+context-menu-copy-url = "Copy URL"
+context-menu-open-folder = "Open Download Folder"
+context-menu-cancel = "Cancel"
+
+# Settings UI Labels
+settings-value-enabled = "Enabled"
+settings-value-disabled = "Disabled"
+settings-value-not-set = "Not set"
+settings-value-inherit = "Inherit from app"
+settings-value-enabled-override = "Enabled (override)"
+settings-value-disabled-override = "Disabled (override)"
+
+# Referrer Policy Values
+settings-referrer-none = "None"
+settings-referrer-same-as-url = "Same as URL"
+settings-referrer-url-path = "URL Path"
+settings-referrer-url-origin = "URL Origin"
+settings-referrer-custom = "Custom"
+
+# Settings Screen Sections
+settings-new-folder = "New Folder"
+settings-no-folders = "No folders configured"
+settings-invalid-number = "Invalid number: '{{.value}}'. Enter a whole number."
+settings-invalid-number-optional = "Invalid number: '{{.value}}'. Enter a whole number, or leave empty."
+settings-invalid-language = "Invalid language: '{{.value}}'. Use 'en' or 'ja'."
+
+# Script file rows (Scripts tab and folder editor)
+settings-scripts-header = "Scripts ({{.count}} files)"
+settings-scripts-none = "No script files found"
+
+# Settings tabs
+settings-tab-general = "General"
+settings-tab-downloads = "Downloads"
+settings-tab-scripts = "Scripts"
+settings-tab-folders = "Folders"
+# Args are display-formatted configured keys (see KeybindingResolver::display_key).
+settings-hint-switch-tab = "{{.next}}/{{.prev}}: switch tabs"
+settings-hint-close = "{{.back}}/{{.toggle}}: close"
+
+# Restart-required fields
+settings-restart-marker = "(restart required)"
+settings-restart-notice = "{{.label}} will take effect after you restart the application."
+
+# --- status ---
+# Status message strings - English
+# Download states, progress indicators
+
+# Details panel labels
+details-label-status = "Status:"
+details-label-url = "URL:"
+details-label-save-path = "Save Path:"
+details-label-referrer = "Referrer:"
+details-referrer-policy = "(referrer policy)"
+details-label-headers = "Headers:"
+details-label-size = "Size:"
+details-label-downloaded = "Downloaded:"
+details-label-filename = "📄 Filename:"
+details-label-size-icon = "📊 Size:"
+
+# Download status values
+status-pending = "⏳ Pending"
+status-downloading = "📥 Downloading"
+status-paused = "⏸️  Paused"
+status-completed = "✅ Completed"
+status-error = "❌ Error"
+status-deleted = "🗑️  Deleted"
+
+# Messages
+message-no-download-selected = "No download selected"
+message-no-logs = "No logs yet"

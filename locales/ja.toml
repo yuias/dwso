@@ -1,0 +1,348 @@
+# --- commands ---
+# Command response messages
+
+# Error messages
+cmd-error-invalid-uuid = "無効なUUID"
+cmd-error-invalid-config = "無効な設定フォーマット"
+cmd-error-scripts-disabled = "スクリプトが有効になっていない"
+cmd-error-start-download = "ダウンロード開始に失敗: {{.error}}"
+cmd-error-pause-download = "ダウンロード一時停止に失敗: {{.error}}"
+cmd-error-remove-download = "ダウンロード削除に失敗: {{.error}}"
+cmd-error-change-folder = "フォルダ変更に失敗: {{.error}}"
+cmd-error-validation-failed = "バリデーションエラー: {{.error}}"
+cmd-error-save-config = "設定の保存に失敗: {{.error}}"
+cmd-error-folder-not-found = "フォルダ '{{.folder}}' が見つからない"
+cmd-error-reload-scripts = "スクリプトの再読み込みに失敗: {{.error}}"
+cmd-error-reload-config = "設定のリロードに失敗: {{.error}}"
+cmd-error-reload-active-downloads = "ダウンロード実行中は設定をリロードできない。全てのダウンロードを一時停止してから再試行すること。"
+cmd-error-empty-folder-name = "フォルダ名を空にすることはできない"
+cmd-error-empty-default-directory = "デフォルトのダウンロードディレクトリを空にすることはできない"
+cmd-error-duplicate-folder-name = "フォルダ '{{.name}}' は既に存在する"
+cmd-error-default-folder-rename = "デフォルトフォルダの名前は変更できない"
+cmd-error-default-folder-delete = "デフォルトフォルダは削除できない"
+cmd-error-script-send = "送信エラー: {{.error}}"
+cmd-error-script-recv = "受信エラー: {{.error}}"
+cmd-error-script-communication = "送受信エラー: {{.error}}"
+cmd-error-blocking-task = "ブロッキングタスク失敗: {{.error}}"
+
+# Success messages
+cmd-success-scripts-reloaded = "スクリプトを再読み込みした"
+cmd-success-config-reloaded = "設定を正常にリロードした"
+
+# --- dialogs ---
+# Dialog strings - Japanese
+# Titles, prompts, messages
+
+# Dialog titles
+dialog-details-toggle = "Details (i: Toggle)"
+dialog-details = "Details"
+dialog-edit-field = "Edit Field"
+dialog-edit-label = "Edit {{.label}}"
+dialog-add-download = "ダウンロードを追加 (Tab: 項目の切り替え, Shift+Enter: [n-m]を展開して追加)"
+dialog-add-download-url = "URL"
+dialog-add-download-referrer = "リファラー"
+dialog-item-edit = "項目を編集"
+dialog-item-edit-multi = "{{.count}}件の項目を編集"
+dialog-item-edit-save-path = "保存先"
+dialog-item-edit-referrer = "リファラー"
+dialog-item-edit-referrer-hint = "空欄 = リファラーポリシーを使用"
+dialog-item-edit-headers = "その他のヘッダー（読み取り専用）:"
+dialog-item-edit-invalid-referrer = "リファラーに制御文字は使用できない"
+dialog-item-edit-invalid-filename = "有効なファイル名を入力してください（\\ / : * ? \" < > | は使用不可、末尾のドットと空白も不可）"
+status-item-edit-skipped = "{{.count}}件をスキップした: 一時停止してから再試行"
+hint-item-edit = "Tab: 次のフィールド  Enter: 適用  Esc: キャンセル"
+dialog-change-folder = "📁 フォルダを変更"
+dialog-confirm-delete = "Confirm Delete"
+dialog-switch-folder = "📁 フォルダを選択"
+dialog-actions = "アクション"
+dialog-folder-actions = "Folder Actions"
+dialog-history-actions = "History Actions"
+dialog-add-download-invalid-url = "有効なURL（http、https、ftp、ftps）を入力してください"
+dialog-add-download-invalid-range = "URLの範囲指定が無効"
+dialog-add-download-expands = "Shift+Enter で{{.count}}件追加: {{.first}} ... {{.last}}"
+status-add-invalid-range = "{{.count}}件のURLをスキップした: 範囲指定が無効"
+status-add-duplicates = "重複するURLを{{.count}}件スキップした"
+status-add-start-failed = "{{.count}}件を開始できなかった: {{.error}}"
+status-add-truncated = "先頭の{{.count}}件のURLのみ追加した"
+preview-loading = "情報を取得中..."
+preview-failed = "ダウンロード情報を取得できなかった。そのまま追加することもできる。"
+preview-resume = "🔄 再開対応:"
+preview-yes = "✓ あり"
+preview-no = "✗ なし"
+preview-size-unknown = "不明"
+preview-last-modified = "📅 最終更新:"
+preview-etag = "ETag:"
+
+# Folder context menu
+folder-menu-start-all = "すべて開始"
+folder-menu-stop-all = "すべて停止"
+folder-menu-delete-all = "すべて削除"
+folder-menu-clear-history = "履歴をクリア"
+dialog-download-preview = "📋 Download Preview"
+dialog-help = "Help"
+dialog-settings = "Settings"
+dialog-folders = "Folders"
+dialog-folder-details = "Folder Details"
+
+# Input prompts
+prompt-url = "URL:"
+prompt-save-path = "Save Path:"
+prompt-value = "Value:"
+
+# Confirmation messages
+confirm-delete-single = "このダウンロードを削除しますか？"
+confirm-delete-multiple = "{{.count}}個のダウンロードを削除しますか？"
+confirm-delete-folder = "フォルダ '{{.name}}' を削除しますか？"
+confirm-delete-folder-config-note = "設定ディレクトリも同時に削除される。"
+dialog-choice-yes = "はい"
+dialog-choice-no = "いいえ"
+dialog-choice-add = "追加"
+dialog-choice-cancel = "キャンセル"
+
+# Help text in dialogs. Args are display-formatted configured keys (see
+# KeybindingResolver::display_key).
+help-edit-field = "{{.select}}: Edit Value"
+help-folder-edit-navigate = "{{.down}}/{{.up}}: Navigate | {{.select}}: Edit Field | {{.back}}: Back to Settings"
+help-folder-list = "{{.select}}: Edit Folder"
+help-script-toggle = "{{.down}}/{{.up}}: Navigate  {{.toggle}}/{{.select}}: Toggle  {{.reload}}: Reload All"
+
+# --- help ---
+# Help screen strings - Japanese
+# Keybindings and help text
+#
+# The key column is generated from the configured keybindings
+# (KeybindingResolver::keys_for); only the action descriptions live here.
+
+help-title = "Help - Keybindings"
+
+help-section-main = "メイン:"
+help-section-settings = "設定:"
+help-section-menus-dialogs = "メニュー・ダイアログ:"
+help-section-system = "システム:"
+
+help-action-move-up = "上に移動"
+help-action-move-down = "下に移動"
+help-action-move-to-top = "先頭にジャンプ"
+help-action-move-to-bottom = "末尾にジャンプ"
+help-action-page-up = "ページアップ"
+help-action-page-down = "ページダウン"
+help-action-focus-next-pane = "次のペイン / 設定タブ"
+help-action-focus-prev-pane = "前のペイン / 設定タブ"
+help-action-focus-left = "左のペインへ移動"
+help-action-focus-right = "右のペインへ移動"
+help-action-select-item = "選択 / 開く"
+help-action-toggle-selection = "現在の項目の選択を切り替え"
+help-action-select-all = "表示中の項目をすべて選択"
+help-action-deselect-all = "選択 / 検索をクリア"
+help-action-add-download = "新規ダウンロードを追加"
+help-action-delete-download = "ダウンロードを削除"
+help-action-toggle-download = "ダウンロードの開始/一時停止（フォルダでは全アイテム開始）"
+help-action-retry-download = "失敗したダウンロードを再試行"
+help-action-resume-all = "すべての一時停止中のダウンロードを再開"
+help-action-pause-all = "すべてのアクティブなダウンロードを一時停止"
+help-action-open-context-menu = "コンテキストメニューを開く"
+help-action-edit-item = "項目を編集（保存先、リファラー）"
+help-action-toggle-details = "詳細パネルの表示切り替え"
+help-action-cycle-details-position = "詳細パネルの位置を切り替え"
+help-action-open-search = "検索を開始"
+help-action-open-help = "このヘルプを表示"
+help-action-open-settings = "設定を開く"
+help-action-switch-folder = "フォルダを切り替え"
+help-action-reload-config = "設定をディスクから再読み込み（スクリプトタブではスクリプト）"
+help-action-back = "閉じる / 戻る"
+help-action-confirm-yes = "確定"
+help-action-confirm-no = "キャンセル"
+help-action-quit = "終了"
+help-action-undo = "直前の削除を取り消し"
+
+help-footer = "{{.keys}} で閉じる"
+
+# --- main ---
+# Main UI strings - Japanese
+# App title, tabs, status bar
+
+# Header
+app-title = "📚 dwso"
+app-version = "{{.version}} 📥"
+
+# 3-Pane Layout
+pane-folders = "📂 Folders"
+pane-downloads = "📥 Downloads"
+pane-history = "📋 History"
+pane-details = "📄 Details"
+
+# Folder Tree
+tree-completed-node = "History"
+
+# Download list columns
+column-sel = "Sel"
+column-status = "Status"
+column-filename = "Filename"
+column-size = "Size"
+column-progress = "Progress"
+column-speed = "Speed"
+column-eta = "ETA"
+
+# Status bar - Normal mode
+status-normal-folder = "📁 [{{.folder}}]"
+status-normal-actions-download = "⏯ {{.toggle}}:Toggle | ✓ {{.select}}:Select | ➕ {{.add}}:Add | 🗑 {{.delete}}:Delete | 📋 {{.menu}}:Menu"
+status-normal-actions-folder = "▶ {{.toggle}}:Start All | ➕ {{.add}}:Add | 📋 {{.menu}}:Menu"
+status-normal-actions-details = "⏯ {{.toggle}}:Toggle | 📋 {{.menu}}:Menu"
+status-normal-undo = "{{.key}}: Undo({{.count}})"
+status-normal-busy = "⚠ {{.count}}件処理中、もう一度試してください"
+status-normal-right = "🔄 {{.switch}}:Folder | ❓ {{.help}}:Help | ❌ {{.quit}}:Quit"
+
+# Status bar - Other modes
+status-add-download = "📥 URLを入力してEnterで追加"
+status-editing-field = "✏️  値を入力してEnterで保存"
+status-download-preview = "📋 Download Preview"
+status-search = "🔍 Search: {{.query}}"
+status-change-folder = "📁 フォルダパスを入力"
+status-switch-folder = "📁 フォルダを選択"
+status-help = "❓ Help"
+status-settings = "⚙️  Settings"
+status-folder-edit = "📂 Folder Edit"
+status-confirm-delete = "⚠️  Confirm Delete"
+status-context-menu = "📋 Actions Menu"
+
+# Status bar - Right side hints. Args are display-formatted configured keys
+# (see KeybindingResolver::display_key). status-hint-cancel and
+# status-hint-finish stay literal (free-text input keys are not
+# configurable).
+status-hint-cancel = "Esc: Cancel"
+status-hint-confirm-cancel = "{{.confirm}}: Confirm | {{.cancel}}: Cancel"
+status-hint-finish = "Enter/Esc: Finish"
+status-hint-navigate = "{{.down}}/{{.up}}: Navigate | {{.select}}: Select | {{.cancel}}: Cancel"
+status-hint-close = "{{.back}}: Close"
+status-hint-settings = "{{.back}}: Close | {{.reload}}: Reload Config"
+status-hint-folder-edit = "{{.down}}/{{.up}}: Navigate | {{.select}}: Edit | {{.back}}: Back"
+status-hint-confirm-yn = "{{.yes}}: Confirm | {{.no}}/{{.back}}: Cancel"
+status-hint-menu = "{{.down}}/{{.up}}: Navigate | {{.select}}: Execute | {{.back}}: Cancel"
+
+# Quick Actions bar title
+quick-actions-title = "⚡ Quick Actions"
+
+# --- settings ---
+# Settings screen strings - Japanese
+# Labels and descriptions for settings
+
+# Application Settings Fields
+settings-app-max-concurrent = "最大同時ダウンロード数"
+settings-app-max-concurrent-desc = "アプリケーション全体の同時ダウンロード数の上限"
+settings-app-max-concurrent-per-folder = "フォルダごとの最大同時数"
+settings-app-max-concurrent-per-folder-desc = "フォルダごとのデフォルト同時ダウンロード数"
+settings-app-max-active-folders = "最大アクティブフォルダ数"
+settings-app-max-active-folders-desc = "同時にアクティブにできるフォルダの最大数"
+settings-app-retry-count = "リトライ回数"
+settings-app-retry-count-desc = "ダウンロード失敗時のリトライ試行回数"
+settings-app-scripts-enabled = "スクリプト有効化"
+settings-app-scripts-enabled-desc = "JavaScriptスクリプトフックの有効/無効"
+settings-app-language = "言語"
+settings-app-language-desc = "UI言語（適用には再起動が必要）"
+settings-app-skip-download-preview = "ダウンロードプレビューをスキップ"
+settings-app-skip-download-preview-desc = "プレビューダイアログをスキップして即座にダウンロードを追加"
+settings-app-user-agent = "ユーザーエージェント"
+settings-app-user-agent-desc = "HTTPリクエストのデフォルトUser-Agentヘッダー"
+settings-app-referrer-policy = "リファラーポリシー"
+settings-app-referrer-policy-desc = "ダウンロードのデフォルトReferrerヘッダーポリシー"
+settings-app-default-directory = "デフォルトディレクトリ"
+settings-app-default-directory-desc = "新規フォルダおよびフォルダなしダウンロードの基準保存先パス"
+
+# Folder Settings Fields
+settings-folder-name = "名前"
+settings-folder-name-desc = "このフォルダの表示名"
+settings-folder-save-path = "保存パス"
+settings-folder-save-path-desc = "ダウンロードファイルの保存先ディレクトリ"
+settings-folder-auto-date = "日付ディレクトリ自動作成"
+settings-folder-auto-date-desc = "日付ベースのサブディレクトリを自動作成"
+settings-folder-auto-start = "ダウンロード自動開始"
+settings-folder-auto-start-desc = "このフォルダに追加されたダウンロードを自動的に開始"
+settings-folder-prevent-duplicate-url = "重複URL防止"
+settings-folder-prevent-duplicate-url-desc = "このフォルダのキューに既に存在するURLのダウンロードを拒否"
+settings-folder-scripts = "スクリプト"
+settings-folder-scripts-desc = "このフォルダのスクリプトフック上書き設定"
+settings-folder-max-concurrent = "最大同時数"
+settings-folder-max-concurrent-desc = "このフォルダの同時ダウンロード数の上限"
+settings-folder-user-agent = "ユーザーエージェント"
+settings-folder-user-agent-desc = "このフォルダ用のカスタムUser-Agentヘッダー"
+settings-folder-referrer-policy = "リファラーポリシー"
+settings-folder-referrer-policy-desc = "このフォルダのReferrerヘッダーポリシー上書き"
+settings-folder-headers = "ヘッダー"
+settings-folder-headers-desc = "このフォルダ用のカスタムHTTPヘッダー"
+
+# Context Menu Actions
+context-menu-start-pause = "ダウンロードの開始/停止"
+context-menu-retry = "失敗したダウンロードを再試行"
+context-menu-delete = "ダウンロードを削除"
+context-menu-change-folder = "フォルダを変更"
+context-menu-edit-item = "編集..."
+context-menu-copy-url = "URLをコピー"
+context-menu-open-folder = "ダウンロードフォルダを開く"
+context-menu-cancel = "キャンセル"
+
+# Settings UI Labels
+settings-value-enabled = "有効"
+settings-value-disabled = "無効"
+settings-value-not-set = "未設定"
+settings-value-inherit = "アプリから継承"
+settings-value-enabled-override = "有効 (上書き)"
+settings-value-disabled-override = "無効 (上書き)"
+
+# Referrer Policy Values
+settings-referrer-none = "なし"
+settings-referrer-same-as-url = "URLと同じ"
+settings-referrer-url-path = "URLパス部分"
+settings-referrer-url-origin = "URLサーバー部分"
+settings-referrer-custom = "カスタム"
+
+# Settings Screen Sections
+settings-new-folder = "新しいフォルダ"
+settings-no-folders = "フォルダが設定されていません"
+settings-invalid-number = "数値が正しくありません: '{{.value}}'。整数を入力してください。"
+settings-invalid-number-optional = "数値が正しくありません: '{{.value}}'。整数を入力するか、空欄にしてください。"
+settings-invalid-language = "言語が正しくありません: '{{.value}}'。'en' か 'ja' を指定してください。"
+
+# Script file rows (Scripts tab and folder editor)
+settings-scripts-header = "スクリプト ({{.count}} 件)"
+settings-scripts-none = "スクリプトファイルが見つかりません"
+
+# Settings tabs
+settings-tab-general = "一般"
+settings-tab-downloads = "ダウンロード"
+settings-tab-scripts = "スクリプト"
+settings-tab-folders = "フォルダ"
+# Args are display-formatted configured keys (see KeybindingResolver::display_key).
+settings-hint-switch-tab = "{{.next}}/{{.prev}}: タブ切り替え"
+settings-hint-close = "{{.back}}/{{.toggle}}: 閉じる"
+
+# Restart-required fields
+settings-restart-marker = "(再起動が必要)"
+settings-restart-notice = "{{.label}} の変更はアプリケーションを再起動すると反映されます。"
+
+# --- status ---
+# Status message strings - Japanese
+# Download states, progress indicators
+
+# Details panel labels
+details-label-status = "Status:"
+details-label-url = "URL:"
+details-label-save-path = "Save Path:"
+details-label-referrer = "Referrer:"
+details-referrer-policy = "(referrer policy)"
+details-label-headers = "Headers:"
+details-label-size = "Size:"
+details-label-downloaded = "Downloaded:"
+details-label-filename = "📄 Filename:"
+details-label-size-icon = "📊 Size:"
+
+# Download status values
+status-pending = "⏳ Pending"
+status-downloading = "📥 Downloading"
+status-paused = "⏸️  Paused"
+status-completed = "✅ Completed"
+status-error = "❌ Error"
+status-deleted = "🗑️  Deleted"
+
+# Messages
+message-no-download-selected = "ダウンロードが選択されていません"
+message-no-logs = "ログがありません"
