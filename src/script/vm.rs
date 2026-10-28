@@ -6,16 +6,55 @@ use std::time::Duration;
 /// Heap cap that keeps a runaway script from exhausting process memory.
 pub const DEFAULT_MAX_HEAP_BYTES: usize = 256 * 1024 * 1024;
 
+/// How far past `max_heap_bytes` the heap may grow while a terminated script
+/// unwinds, as a multiple of `max_heap_bytes`.
+pub const DEFAULT_HEAP_GROWTH_FACTOR: f64 = 2.0;
+
 #[derive(Debug, Clone, Copy)]
 pub struct VmLimits {
     pub max_heap_bytes: usize,
+    /// Backstop for the near-heap-limit callback: the heap is never granted
+    /// more than `max_heap_bytes * heap_growth_factor`.
+    pub heap_growth_factor: f64,
 }
 
 impl Default for VmLimits {
     fn default() -> Self {
         Self {
             max_heap_bytes: DEFAULT_MAX_HEAP_BYTES,
+            heap_growth_factor: DEFAULT_HEAP_GROWTH_FACTOR,
         }
+    }
+}
+
+impl VmLimits {
+    /// The default limits with a configured growth factor; pass
+    /// `config.scripts.heap_growth_factor()`.
+    pub fn with_heap_growth_factor(heap_growth_factor: f64) -> Self {
+        Self {
+            heap_growth_factor,
+            ..Self::default()
+        }
+    }
+
+    /// The largest heap limit the near-heap-limit callback may grant.
+    pub fn heap_ceiling_bytes(&self) -> usize {
+        // A float-to-int `as` cast saturates, so an oversized product cannot wrap.
+        (self.max_heap_bytes as f64 * self.heap_growth_factor) as usize
+    }
+}
+
+/// The limit to return from the near-heap-limit callback. Doubling gives V8
+/// room to unwind after `terminate_execution`, but a loop that ignores
+/// termination would otherwise keep doubling until the machine runs out of
+/// memory. At the ceiling the current limit is returned unchanged so V8 hits
+/// its fatal out-of-memory error and aborts the process, which is preferable
+/// to exhausting the machine's memory.
+pub fn next_heap_limit(current: usize, ceiling: usize) -> usize {
+    if current >= ceiling {
+        current
+    } else {
+        current.saturating_mul(2).min(ceiling)
     }
 }
 
@@ -55,6 +94,38 @@ mod tests {
     use super::*;
     use serde_json::json;
     use std::time::Instant;
+
+    #[test]
+    fn next_heap_limit_doubles_up_to_the_ceiling() {
+        assert_eq!(next_heap_limit(100, 1000), 200);
+        assert_eq!(next_heap_limit(600, 1000), 1000);
+        assert_eq!(next_heap_limit(500, 1000), 1000);
+    }
+
+    #[test]
+    fn next_heap_limit_stops_growing_at_the_ceiling() {
+        assert_eq!(next_heap_limit(1000, 1000), 1000);
+        assert_eq!(next_heap_limit(1500, 1000), 1500);
+        assert_eq!(next_heap_limit(usize::MAX, usize::MAX), usize::MAX);
+        assert_eq!(next_heap_limit(usize::MAX - 1, usize::MAX), usize::MAX);
+    }
+
+    #[test]
+    fn heap_ceiling_scales_the_heap_cap_by_the_factor() {
+        let limits = VmLimits {
+            max_heap_bytes: 100,
+            heap_growth_factor: 2.5,
+        };
+        assert_eq!(limits.heap_ceiling_bytes(), 250);
+        assert_eq!(
+            VmLimits::default().heap_ceiling_bytes(),
+            2 * DEFAULT_MAX_HEAP_BYTES
+        );
+        assert_eq!(
+            VmLimits::with_heap_growth_factor(8.0).heap_ceiling_bytes(),
+            8 * DEFAULT_MAX_HEAP_BYTES
+        );
+    }
 
     fn vm() -> Box<dyn JsVm> {
         new_vm(VmLimits::default()).expect("vm")

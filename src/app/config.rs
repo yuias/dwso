@@ -3,6 +3,7 @@
 
 use crate::app::referrer::Referrer;
 use crate::paths::ConfigDir;
+use crate::script::vm::DEFAULT_HEAP_GROWTH_FACTOR;
 use crate::util::atomic_write::write_atomic;
 use anyhow::{Context, Result, bail};
 use serde::{Deserialize, Serialize};
@@ -85,6 +86,11 @@ pub struct Scripts {
     pub directory: PathBuf,
     /// 0 means no limit.
     pub timeout_secs: u64,
+    /// Hidden setting: how far the script heap may grow past its cap while a
+    /// terminated script unwinds. Absent from `config.toml` unless the user
+    /// sets it; read it through [`Scripts::heap_growth_factor`].
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub heap_limit_factor: Option<f64>,
     /// Script file name to enabled; a script that is not listed is on.
     pub files: BTreeMap<String, bool>,
 }
@@ -153,9 +159,22 @@ impl Default for Scripts {
             enabled: true,
             directory: PathBuf::from("scripts"),
             timeout_secs: 30,
+            heap_limit_factor: None,
             files: BTreeMap::new(),
         }
     }
+}
+
+impl Scripts {
+    /// The heap growth factor for `VmLimits`, rounded to 0.01.
+    pub fn heap_growth_factor(&self) -> f64 {
+        self.heap_limit_factor
+            .map_or(DEFAULT_HEAP_GROWTH_FACTOR, round_to_hundredths)
+    }
+}
+
+fn round_to_hundredths(value: f64) -> f64 {
+    (value * 100.0).round() / 100.0
 }
 
 /// The platform Downloads folder. It only matters while `default_directory` is
@@ -188,6 +207,8 @@ pub enum ValidationError {
         folder_max: u32,
         app_max: u32,
     },
+    #[error("scripts.heap_limit_factor must be greater than 1.0 and at most 8.0")]
+    HeapLimitFactorOutOfRange,
 }
 
 fn join_errors(errors: &[ValidationError]) -> String {
@@ -348,6 +369,14 @@ impl Config {
                     parallel,
                     calculated,
                 });
+            }
+        }
+        // The rounded value is the one in use, so it is the one checked. The
+        // negated range also rejects NaN.
+        if let Some(factor) = self.scripts.heap_limit_factor {
+            let factor = round_to_hundredths(factor);
+            if !(factor > 1.0 && factor <= 8.0) {
+                errors.push(ValidationError::HeapLimitFactorOutOfRange);
             }
         }
         for (id, folder) in &self.folders {
@@ -756,6 +785,59 @@ mod tests {
         assert_eq!(cfg.validate(), Ok(()));
     }
 
+    fn factor_config(value: &str) -> Result<Config> {
+        Config::parse(&format!("[scripts]\nheap_limit_factor = {value}\n"), "test")
+    }
+
+    #[test]
+    fn heap_limit_factor_defaults_and_is_not_written() {
+        let (_tmp, dir) = env();
+        let cfg = Config::parse("", "test").unwrap();
+        assert_eq!(cfg.scripts.heap_limit_factor, None);
+        assert_eq!(cfg.scripts.heap_growth_factor(), 2.0);
+
+        cfg.save(&dir).unwrap();
+        let written = std::fs::read_to_string(dir.config_file()).unwrap();
+        assert!(!written.contains("heap_limit_factor"), "{written}");
+    }
+
+    #[test]
+    fn heap_limit_factor_is_written_once_set() {
+        let (_tmp, dir) = env();
+        let cfg = factor_config("2.5").unwrap();
+        cfg.save(&dir).unwrap();
+        let written = std::fs::read_to_string(dir.config_file()).unwrap();
+        assert!(written.contains("heap_limit_factor = 2.5"), "{written}");
+    }
+
+    #[test]
+    fn heap_limit_factor_accepts_values_in_range() {
+        for (text, expected) in [("2.5", 2.5), ("8.0", 8.0), ("1.01", 1.01), ("3", 3.0)] {
+            let cfg = factor_config(text).unwrap_or_else(|e| panic!("{text}: {e:#}"));
+            assert_eq!(cfg.scripts.heap_growth_factor(), expected, "{text}");
+        }
+    }
+
+    #[test]
+    fn heap_limit_factor_rejects_values_out_of_range() {
+        for text in ["1.0", "0.5", "8.01", "nan", "inf", "-2.0", "1.004"] {
+            let err = factor_config(text).unwrap_err().to_string();
+            assert!(err.contains("scripts.heap_limit_factor"), "{text}: {err}");
+        }
+        let mut cfg = Config::default();
+        cfg.scripts.heap_limit_factor = Some(f64::NAN);
+        assert_eq!(
+            cfg.validate(),
+            Err(vec![ValidationError::HeapLimitFactorOutOfRange])
+        );
+    }
+
+    #[test]
+    fn heap_limit_factor_is_read_to_two_decimals() {
+        let cfg = factor_config("2.345").unwrap();
+        assert_eq!(cfg.scripts.heap_growth_factor(), 2.35);
+    }
+
     #[test]
     fn validation_multiplication_saturates() {
         let mut cfg = Config::default();
@@ -855,6 +937,7 @@ mod tests {
                 enabled: true,
                 directory: PathBuf::from("my_scripts"),
                 timeout_secs: 60,
+                heap_limit_factor: None,
                 files: BTreeMap::from([("a.js".into(), false), ("b.js".into(), true)]),
             },
             keybindings: BTreeMap::from([

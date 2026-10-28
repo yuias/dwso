@@ -1,6 +1,6 @@
 //! `JsVm` on deno_core. This is the only module that names deno_core or V8.
 
-use super::vm::{JsVm, VmError, VmLimits};
+use super::vm::{JsVm, VmError, VmLimits, next_heap_limit};
 use deno_core::{JsRuntime, RuntimeOptions, v8};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Once, OnceLock};
@@ -27,6 +27,7 @@ pub struct DenoVm {
     heap_hit: Arc<AtomicBool>,
     // V8's own initial old-generation limit, reported by the heap callback.
     initial_heap_limit: Arc<AtomicUsize>,
+    heap_ceiling: usize,
 }
 
 impl DenoVm {
@@ -55,17 +56,20 @@ impl DenoVm {
             runtime,
             heap_hit: Arc::new(AtomicBool::new(false)),
             initial_heap_limit: Arc::new(AtomicUsize::new(limits.max_heap_bytes)),
+            heap_ceiling: limits.heap_ceiling_bytes(),
         };
         vm.install_heap_callback();
         vm
     }
 
     /// The callback terminates the script and raises the limit so V8 can unwind
-    /// through the termination instead of aborting the process.
+    /// through the termination instead of aborting the process. The raise is
+    /// capped at `heap_ceiling` (see [`next_heap_limit`]).
     fn install_heap_callback(&mut self) {
         let handle = self.runtime.v8_isolate().thread_safe_handle();
         let hit = Arc::clone(&self.heap_hit);
         let initial_limit = Arc::clone(&self.initial_heap_limit);
+        let ceiling = self.heap_ceiling;
         self.runtime
             .add_near_heap_limit_callback(move |current, initial| {
                 tracing::error!(
@@ -75,7 +79,7 @@ impl DenoVm {
                 initial_limit.store(initial, Ordering::SeqCst);
                 hit.store(true, Ordering::SeqCst);
                 handle.terminate_execution();
-                current.saturating_mul(2)
+                next_heap_limit(current, ceiling)
             });
     }
 }
