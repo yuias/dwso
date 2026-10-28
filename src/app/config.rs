@@ -3,11 +3,11 @@
 
 use crate::app::referrer::Referrer;
 use crate::paths::ConfigDir;
+use crate::util::atomic_write::write_atomic;
 use anyhow::{Context, Result, bail};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
-use std::io::Write;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use uuid::Uuid;
 
 /// Name of the protected default folder. Loading recreates a folder with this
@@ -385,22 +385,6 @@ impl Config {
         let data = toml::to_string(self).context("encode config")?;
         write_atomic(&dir.config_file(), data.as_bytes())
     }
-}
-
-fn write_atomic(path: &Path, data: &[u8]) -> Result<()> {
-    let tmp = path.with_extension(format!("toml.{}.tmp", Uuid::new_v4().simple()));
-    let result = (|| -> std::io::Result<()> {
-        let mut file = std::fs::File::create(&tmp)?;
-        file.write_all(data)?;
-        file.sync_all()?;
-        drop(file);
-        std::fs::rename(&tmp, path)
-    })();
-    if let Err(e) = result {
-        let _ = std::fs::remove_file(&tmp);
-        return Err(anyhow::Error::new(e).context(format!("write {}", path.display())));
-    }
-    Ok(())
 }
 
 #[cfg(test)]
