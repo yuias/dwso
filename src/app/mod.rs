@@ -6,3 +6,4 @@ pub mod keybindings;
 pub mod logging;
 pub mod referrer;
 pub mod settings;
+pub mod state;
