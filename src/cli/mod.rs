@@ -1,10 +1,11 @@
 use clap::{Parser, Subcommand};
 
 pub mod error;
+pub mod handler_tasks;
 pub mod output;
 
 /// A `--header "Name: value"` argument. Holds the raw, unparsed/unvalidated
-/// string (that happens in `remote::parse_header_arg`); this type only
+/// string (that happens in `handler_tasks::parse_header_arg`); this type only
 /// exists so `{:?}` on the parsed `Cli` (used by the `-v` trace log in
 /// `main`) never prints the value, which may be a secret such as a
 /// `Cookie` or `Authorization` header. The name is kept visible since it is
@@ -736,11 +737,16 @@ pub enum TestAction {
     },
 }
 
-/// Runs a command that no running host took over. Every handler is still to
-/// be written, so each one reports that and fails.
-pub async fn handle_command(_command: Commands, _core: crate::app::bootstrap::Core) -> i32 {
-    eprintln!("dwso: not implemented");
-    error::ERROR
+/// Runs a command that no running host took over. The handlers that are still
+/// to be written report that and fail.
+pub async fn handle_command(command: Commands, core: crate::app::bootstrap::Core) -> i32 {
+    match handler_tasks::handle(command, &core).await {
+        Ok(code) => code,
+        Err(_) => {
+            eprintln!("dwso: not implemented");
+            error::ERROR
+        }
+    }
 }
 
 #[cfg(test)]

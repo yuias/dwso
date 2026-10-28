@@ -110,7 +110,7 @@ fn empty_config_path_is_a_usage_error_not_a_crash() {
 #[test]
 fn commands_without_a_handler_exit_1() {
     let env = TestEnv::new();
-    for args in [&["list", "--json"][..], &[]] {
+    for args in [&["config", "show", "--json"][..], &[]] {
         let output = run({
             let mut command = env.command();
             command.args(args);
@@ -188,8 +188,8 @@ fn broken_config_is_reported_with_its_line_and_left_untouched() {
         command
     });
 
-    // The command still runs, on defaults.
-    assert_eq!(output.status.code(), Some(1), "{}", stderr(&output));
+    // A read-only command still runs, on defaults.
+    assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
     let err = stderr(&output);
     assert!(err.contains("config.toml:3:15"), "{err}");
     assert!(err.contains("commands that save are refused"), "{err}");
