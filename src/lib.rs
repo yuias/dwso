@@ -1,5 +1,6 @@
 //! dwso: a classic-style download manager.
 
+pub mod download;
 pub mod file;
 pub mod paths;
 pub mod util;
