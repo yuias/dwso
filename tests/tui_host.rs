@@ -24,7 +24,8 @@ async fn start(env: &TestEnv) -> Box<HostedTui> {
     std::fs::write(
         env.config.config_file(),
         format!(
-            "[download]\ndefault_directory = '{}'\n[scripts]\nenabled = false\n",
+            "[download]\ndefault_directory = '{}'\n[scripts]\nenabled = false\n\
+             [folders.second]\nname = 'second'\n",
             downloads.display()
         ),
     )
@@ -75,6 +76,35 @@ async fn add_over_the_pipe_appears_in_the_app_after_a_tick() {
         .map(|task| task.url.as_str())
         .collect();
     assert_eq!(urls, ["https://example.com/a.bin"]);
+}
+
+/// The browser bridge names no folder; its URLs go to the folder selected in
+/// the TUI.
+#[tokio::test]
+async fn add_without_a_folder_goes_to_the_selected_folder() {
+    let env = TestEnv::new();
+    let mut hosted = start(&env).await;
+    hosted.app.state.current_folder_id = "second".to_string();
+    hosted.app.handle_event(TuiEvent::Tick).await.expect("tick");
+
+    let response = client::send(
+        &env.pipe,
+        &ControlRequest::Add {
+            url: "https://example.com/b.bin".to_string(),
+            folder: None,
+            referrer: None,
+            headers: Vec::new(),
+            immediate: false,
+            no_expand: false,
+        },
+        Some(TIMEOUT),
+    )
+    .await
+    .expect("add");
+    let ControlResponse::Added { added, .. } = response else {
+        panic!("{response:?}");
+    };
+    assert_eq!(added[0].folder_id, "second");
 }
 
 #[tokio::test]

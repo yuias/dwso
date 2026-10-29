@@ -49,6 +49,10 @@ pub struct Host {
     /// is set, mutating requests are refused: the queue store will not save over
     /// the broken file, so an `ok` reply would promise a change that is lost.
     pub queue_load_error: Option<String>,
+    /// The folder selected in the TUI, when the TUI is the host. An `add` that
+    /// names no folder (the browser bridge sends none) goes there instead of
+    /// to the default folder.
+    pub selected_folder: Option<Arc<std::sync::Mutex<String>>>,
 }
 
 impl Host {
@@ -60,6 +64,7 @@ impl Host {
             started_at: Instant::now(),
             pipe_name,
             queue_load_error: None,
+            selected_folder: None,
         }
     }
 }
@@ -707,6 +712,10 @@ async fn dispatch_add(
     // A copy, not a read guard: `enqueue` reads the config again, and a writer
     // queued in between would deadlock a second read behind the first.
     let config = host.state.config.read().await.clone();
+    let folder = folder.or_else(|| {
+        let selected = host.selected_folder.as_ref()?.lock().unwrap().clone();
+        (!selected.is_empty()).then_some(selected)
+    });
     let Ok(folder_id) = resolve_target_folder(&config, folder.as_deref()) else {
         return invalid_input("unknown folder");
     };

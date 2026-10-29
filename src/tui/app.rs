@@ -55,6 +55,9 @@ pub struct TuiApp {
     pub should_quit: bool,
     /// Notified when a control-pipe client asks the host to shut down.
     pub shutdown: Arc<Notify>,
+    /// `state.current_folder_id` as seen by the control-pipe host, which runs
+    /// on another task. Updated after every event.
+    pub selected_folder: Arc<std::sync::Mutex<String>>,
     last_update_time: std::time::Instant,
 }
 
@@ -69,6 +72,7 @@ impl TuiApp {
             manager,
             should_quit: false,
             shutdown: Arc::new(Notify::new()),
+            selected_folder: Arc::default(),
             last_update_time: std::time::Instant::now(),
         }
     }
@@ -111,7 +115,15 @@ impl TuiApp {
                 self.state.mark_dirty(); // Mark for redraw after input handling
             }
         }
+        self.publish_selected_folder();
         Ok(())
+    }
+
+    fn publish_selected_folder(&self) {
+        let mut selected = self.selected_folder.lock().unwrap();
+        if *selected != self.state.current_folder_id {
+            selected.clone_from(&self.state.current_folder_id);
+        }
     }
 
     /// Refresh the cached list of script files from the configured directory.
@@ -3125,12 +3137,14 @@ pub async fn start_hosted(dir: &ConfigDir, pipe_env: Option<&str>) -> Result<Sta
 
     // Load downloads initially
     app.state.update_downloads(&app.manager).await;
+    app.publish_selected_folder();
 
     // `state` carries the save lock the manager was built with, so pipe
     // requests and the TUI's own saves are ordered by one lock.
     let mut host = Host::new(state, manager, pipe);
     // Always `None` today: a queue that failed to load ended start-up above.
     host.queue_load_error = queue_error;
+    host.selected_folder = Some(app.selected_folder.clone());
     app.shutdown = host.shutdown.clone();
     let server = server::serve(bound, Arc::new(host));
     Ok(Start::Ready(Box::new(HostedTui { app, server })))
