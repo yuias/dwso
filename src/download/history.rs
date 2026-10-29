@@ -17,6 +17,10 @@ const MAX_HISTORY: usize = 1000;
 #[derive(Debug, Clone, Default)]
 pub struct DownloadHistory {
     items: Vec<DownloadTask>,
+    /// Successful downloads added this session. Unlike `len()` it keeps
+    /// growing after the cap evicts entries, so the TUI can show that a
+    /// download finished even when it never appeared in the queue view.
+    completed_count: usize,
 }
 
 impl DownloadHistory {
@@ -25,16 +29,28 @@ impl DownloadHistory {
     }
 
     /// Adds a task unless one with the same ID is already present, then evicts
-    /// the oldest entries beyond the cap.
-    pub fn add(&mut self, task: DownloadTask) {
+    /// the oldest entries beyond the cap. Returns whether it was added.
+    pub fn add(&mut self, task: DownloadTask) -> bool {
         if self.items.iter().any(|t| t.id == task.id) {
-            return;
+            return false;
         }
         self.items.push(task);
         if self.items.len() > MAX_HISTORY {
             let overflow = self.items.len() - MAX_HISTORY;
             self.items.drain(0..overflow);
         }
+        true
+    }
+
+    /// Adds a successfully downloaded task and counts it.
+    pub fn add_completed(&mut self, task: DownloadTask) {
+        if self.add(task) {
+            self.completed_count += 1;
+        }
+    }
+
+    pub fn completed_count(&self) -> usize {
+        self.completed_count
     }
 
     pub fn remove(&mut self, id: Uuid) -> Option<DownloadTask> {
@@ -134,5 +150,20 @@ mod tests {
         assert_eq!(history.len(), MAX_HISTORY);
         // The oldest entry is the one evicted.
         assert!(history.get(first_id).is_none());
+    }
+
+    #[test]
+    fn test_completed_count_survives_eviction() {
+        let mut history = DownloadHistory::new();
+        let task = create_test_task(DownloadStatus::Completed);
+        history.add_completed(task.clone());
+        history.add_completed(task);
+        history.add(create_test_task(DownloadStatus::Deleted));
+        assert_eq!(history.completed_count(), 1);
+        for _ in 0..MAX_HISTORY {
+            history.add_completed(create_test_task(DownloadStatus::Completed));
+        }
+        assert_eq!(history.len(), MAX_HISTORY);
+        assert_eq!(history.completed_count(), MAX_HISTORY + 1);
     }
 }

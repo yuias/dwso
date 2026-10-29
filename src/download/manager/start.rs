@@ -292,7 +292,7 @@ impl DownloadManager {
                 {
                     Ok(completed_task) => {
                         // Add completed task to history for display of finished items
-                        history.write().await.add(completed_task);
+                        history.write().await.add_completed(completed_task);
 
                         // Download succeeded - record success for circuit breaker
                         if let Some(domain) = extract_domain(&task_url) {

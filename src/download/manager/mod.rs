@@ -641,6 +641,11 @@ impl DownloadManager {
         self.history.read().await.all().to_vec()
     }
 
+    /// Number of successful downloads this session
+    pub async fn completed_count(&self) -> usize {
+        self.history.read().await.completed_count()
+    }
+
     /// Get a task from history by ID
     pub async fn get_history_item(&self, id: Uuid) -> Option<DownloadTask> {
         self.history.read().await.get(id).cloned()

@@ -326,6 +326,9 @@ pub struct TuiState {
     /// Download history items (completed, failed, deleted)
     pub history_items: Vec<DownloadTask>,
 
+    /// Successful downloads this session, shown on the History node
+    pub completed_count: usize,
+
     /// Selected index in the download list
     pub selected_index: usize,
 
@@ -519,6 +522,7 @@ impl TuiState {
             folder_downloads: HashMap::new(),
             folder_names: HashMap::new(),
             history_items: Vec::new(),
+            completed_count: 0,
             selected_index: 0,
             focus_pane: FocusPane::DownloadList,
             tree_items: vec![
@@ -578,6 +582,7 @@ impl TuiState {
         }
 
         self.history_items = manager.get_history().await;
+        self.completed_count = manager.completed_count().await;
 
         // Also update tree items and folder name cache based on current config
         let config = self.app_state.config.read().await;

@@ -178,7 +178,11 @@ fn render_folder_tree(app: &TuiApp, f: &mut Frame, area: Rect) {
     let is_focused = app.state.focus_pane == FocusPane::FolderTree;
 
     // Build list items from tree_items
-    let completed_label = t("tree-completed-node");
+    let completed_label = format!(
+        "{} ({})",
+        t("tree-completed-node"),
+        app.state.completed_count
+    );
     // Pre-compute folder display names for tree items
     let folder_tree_names: Vec<String> = app
         .state
