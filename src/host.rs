@@ -14,6 +14,7 @@ use uuid::Uuid;
 
 use crate::app::config::Config;
 use crate::app::state::AppState;
+use crate::cli::error as exit_code;
 use crate::download::enqueue::{
     EnqueueOptions, EnqueueOutcome, build_task, enqueue, resolve_folder_id, resolve_target_folder,
 };
@@ -23,7 +24,8 @@ use crate::ipc::protocol::{
     AddedTask, ControlErrorCode, ControlRequest, ControlResponse, DaemonStatus, Header, HeaderEdit,
     MoveOp, PROTOCOL_VERSION, SkippedUrl, WaitOutcome,
 };
-use crate::ipc::server::ControlHandler;
+use crate::ipc::server::{self, BindError, BoundPipe, ControlHandler};
+use crate::paths::ConfigDir;
 use crate::util::url_expansion::expand_url;
 use crate::util::url_input::is_valid_download_url;
 
@@ -60,6 +62,32 @@ impl Host {
             queue_load_error: None,
         }
     }
+}
+
+/// Claims the control pipe of `dir`, the single-instance lock of a host (the
+/// TUI or the daemon). Call it before loading `config.toml` or `queue.json`, so
+/// a second host exits without touching either. On failure the message is
+/// already printed and the `Err` is the process exit code.
+pub async fn claim_pipe(dir: &ConfigDir, pipe_env: Option<&str>) -> Result<BoundPipe, i32> {
+    let pipe = crate::ipc::protocol::pipe_name(dir, pipe_env).map_err(|e| {
+        eprintln!("Error: {e}");
+        exit_code::ERROR
+    })?;
+    server::bind(&pipe).await.map_err(|e| match e {
+        BindError::AlreadyRunning { pid } => {
+            let pid = pid.map_or_else(|| "unknown".to_string(), |pid| pid.to_string());
+            eprintln!("Error: dwso is already running (pid {pid}) for this config directory");
+            exit_code::ALREADY_RUNNING
+        }
+        BindError::InvalidName(reason) => {
+            eprintln!("Error: invalid pipe name {pipe:?}: {reason}");
+            exit_code::ERROR
+        }
+        BindError::Io(e) => {
+            eprintln!("Error: failed to bind the control pipe: {e}");
+            exit_code::ERROR
+        }
+    })
 }
 
 fn error(code: ControlErrorCode, message: impl Into<String>) -> ControlResponse {

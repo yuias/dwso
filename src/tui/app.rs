@@ -1,10 +1,15 @@
 use super::events::TuiEvent;
 use super::state::{DeleteTarget, DetailsPosition, FocusPane, TuiState, UiMode};
+use crate::app::bootstrap::{self, Core};
 use crate::app::keybindings::{KeyAction, KeyContext};
 use crate::app::state::AppState;
+use crate::cli;
 use crate::download::enqueue::{EnqueueOptions, EnqueueOutcome, build_task, enqueue};
 use crate::download::manager::DownloadManager;
 use crate::download::task::DownloadStatus;
+use crate::host::{self, Host};
+use crate::ipc::server;
+use crate::paths::ConfigDir;
 use crate::ui::command_i18n::localize_command_error;
 use crate::ui::item_edit;
 use crate::ui::queue_ops;
@@ -19,14 +24,15 @@ use crossterm::event::{
 use crossterm::terminal::{
     EnterAlternateScreen, LeaveAlternateScreen, disable_raw_mode, enable_raw_mode,
 };
-use futures_util::StreamExt;
+use futures_util::{FutureExt, StreamExt};
 use ratatui::Terminal;
 use ratatui::backend::CrosstermBackend;
 use std::collections::BTreeMap;
 use std::io;
 use std::path::PathBuf;
+use std::sync::Arc;
 use std::time::Duration;
-use tokio::sync::mpsc;
+use tokio::sync::{Notify, mpsc};
 
 /// Maximum input buffer length to prevent overflow
 /// URLs can be up to 2048 chars (common browser limit)
@@ -47,6 +53,8 @@ pub struct TuiApp {
     pub state: TuiState,
     pub manager: DownloadManager,
     pub should_quit: bool,
+    /// Notified when a control-pipe client asks the host to shut down.
+    pub shutdown: Arc<Notify>,
     last_update_time: std::time::Instant,
 }
 
@@ -60,6 +68,7 @@ impl TuiApp {
             state: TuiState::new(app_state, keybindings),
             manager,
             should_quit: false,
+            shutdown: Arc::new(Notify::new()),
             last_update_time: std::time::Instant::now(),
         }
     }
@@ -68,6 +77,11 @@ impl TuiApp {
     pub async fn handle_event(&mut self, event: TuiEvent) -> Result<()> {
         match event {
             TuiEvent::Tick => {
+                // A permit stored before this poll still counts, so a request
+                // that arrived between two ticks is not lost.
+                if self.shutdown.notified().now_or_never().is_some() {
+                    self.should_quit = true;
+                }
                 // Debounce UI updates: only update every 250ms to reduce CPU usage
                 let now = std::time::Instant::now();
                 if now.duration_since(self.last_update_time) >= Duration::from_millis(250) {
@@ -3097,24 +3111,52 @@ impl TuiApp {
     }
 }
 
-/// Main TUI entry point
-pub async fn run_tui(app_state: AppState, manager: DownloadManager) -> Result<()> {
-    // Setup terminal
-    enable_raw_mode()?;
-    let mut stdout = io::stdout();
-    stdout.execute(EnterAlternateScreen)?;
-    stdout.execute(EnableMouseCapture)?;
-    stdout.execute(EnableBracketedPaste)?;
-    let backend = CrosstermBackend::new(stdout);
-    let mut terminal = Terminal::new(backend)?;
+/// A [`TuiApp`] that serves the control pipe of its config directory.
+pub struct HostedTui {
+    pub app: TuiApp,
+    server: tokio::task::JoinHandle<()>,
+}
 
-    let keybindings = app_state.config.read().await.keybindings.clone();
+/// What [`start_hosted`] produced.
+pub enum Start {
+    Ready(Box<HostedTui>),
+    /// Start-up ended with a message already on stderr; this is the process
+    /// exit code.
+    Exit(i32),
+}
 
-    let mut app = TuiApp::new(app_state, manager, &keybindings);
+/// Claims the control pipe, loads the core, and builds the app and the pipe
+/// server around it. Needs no terminal, so tests drive it directly.
+///
+/// The pipe is claimed first: a second instance exits 4 without reading or
+/// writing `config.toml` or `queue.json`. A file that fails to load ends
+/// start-up with exit 1, so the TUI never edits on top of a file it could not
+/// read; dropping the claim frees the pipe again.
+pub async fn start_hosted(dir: &ConfigDir, pipe_env: Option<&str>) -> Result<Start> {
+    let bound = match host::claim_pipe(dir, pipe_env).await {
+        Ok(bound) => bound,
+        Err(code) => return Ok(Start::Exit(code)),
+    };
+    let core = bootstrap::init_core(dir).await?;
+    if let Some(error) = core.config_error.as_ref().or(core.queue_error.as_ref()) {
+        eprintln!("Error: {error}");
+        return Ok(Start::Exit(cli::error::ERROR));
+    }
+    let Core {
+        state,
+        manager,
+        queue_error,
+        ..
+    } = core;
+    let pipe = bound.name().to_string();
+
+    let keybindings = state.config.read().await.keybindings.clone();
+    let mut app = TuiApp::new(state.clone(), manager.clone(), &keybindings);
+    app.state.control_pipe_name = Some(pipe.clone());
 
     // Set initial current_folder_id to the "default" folder's UUID
     {
-        let config = app.state.app_state.config.read().await;
+        let config = state.config.read().await;
         if let Some(default_id) = config.find_folder_id_by_name("default") {
             app.state.current_folder_id = default_id;
         } else if let Some((first_id, _)) = config.sorted_folder_entries().first() {
@@ -3124,6 +3166,43 @@ pub async fn run_tui(app_state: AppState, manager: DownloadManager) -> Result<()
 
     // Load downloads initially
     app.state.update_downloads(&app.manager).await;
+
+    // `state` carries the save lock the manager was built with, so pipe
+    // requests and the TUI's own saves are ordered by one lock.
+    let mut host = Host::new(state, manager, pipe);
+    // Always `None` today: a queue that failed to load ended start-up above.
+    host.queue_load_error = queue_error;
+    app.shutdown = host.shutdown.clone();
+    let server = server::serve(bound, Arc::new(host));
+    Ok(Start::Ready(Box::new(HostedTui { app, server })))
+}
+
+impl HostedTui {
+    /// Stops the pipe server, then saves the queue once, so no request can
+    /// race the final save.
+    async fn finish(self) -> Result<()> {
+        self.server.abort();
+        let _ = self.server.await;
+        self.app.save_queue().await
+    }
+}
+
+/// Main TUI entry point. Returns the process exit code.
+pub async fn run_tui(dir: &ConfigDir, pipe_env: Option<&str>) -> Result<i32> {
+    let mut hosted = match start_hosted(dir, pipe_env).await? {
+        Start::Ready(hosted) => hosted,
+        Start::Exit(code) => return Ok(code),
+    };
+    let app = &mut hosted.app;
+
+    // Setup terminal
+    enable_raw_mode()?;
+    let mut stdout = io::stdout();
+    stdout.execute(EnterAlternateScreen)?;
+    stdout.execute(EnableMouseCapture)?;
+    stdout.execute(EnableBracketedPaste)?;
+    let backend = CrosstermBackend::new(stdout);
+    let mut terminal = Terminal::new(backend)?;
 
     // Event channel
     let (tx, mut rx) = mpsc::channel(100);
@@ -3170,7 +3249,7 @@ pub async fn run_tui(app_state: AppState, manager: DownloadManager) -> Result<()
 
         // Draw UI only if dirty flag is set (optimization)
         if app.state.needs_redraw() {
-            terminal.draw(|f| super::ui::render(&app, f))?;
+            terminal.draw(|f| super::ui::render(app, f))?;
             app.state.clear_dirty();
         }
 
@@ -3187,10 +3266,8 @@ pub async fn run_tui(app_state: AppState, manager: DownloadManager) -> Result<()
     terminal.backend_mut().execute(DisableBracketedPaste)?;
     terminal.show_cursor()?;
 
-    // Save queue on exit
-    app.save_queue().await?;
-
-    Ok(())
+    hosted.finish().await?;
+    Ok(cli::error::SUCCESS)
 }
 
 #[cfg(test)]

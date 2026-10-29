@@ -6,9 +6,8 @@ use super::error;
 use crate::app::bootstrap::{self, Core};
 use crate::app::state::AppState;
 use crate::download::manager::{DownloadEvent, DownloadManager};
-use crate::host::Host;
-use crate::ipc::protocol::pipe_name;
-use crate::ipc::server::{self, BindError, BoundPipe};
+use crate::host::{self, Host};
+use crate::ipc::server::{self, BoundPipe};
 use crate::paths::ConfigDir;
 use anyhow::Result;
 use std::sync::Arc;
@@ -78,28 +77,9 @@ async fn resume_if_auto_start(id: Uuid, state: &AppState, manager: &DownloadMana
 /// the same config directory exits 4 without reading or writing `config.toml`
 /// or `queue.json`.
 pub async fn run(dir: &ConfigDir, pipe_env: Option<&str>) -> Result<i32> {
-    let pipe = match pipe_name(dir, pipe_env) {
-        Ok(pipe) => pipe,
-        Err(e) => {
-            eprintln!("Error: {e}");
-            return Ok(error::ERROR);
-        }
-    };
-    let bound = match server::bind(&pipe).await {
+    let bound = match host::claim_pipe(dir, pipe_env).await {
         Ok(bound) => bound,
-        Err(BindError::AlreadyRunning { pid }) => {
-            let pid = pid.map_or_else(|| "unknown".to_string(), |pid| pid.to_string());
-            eprintln!("Error: dwso is already running (pid {pid}) for this config directory");
-            return Ok(error::ALREADY_RUNNING);
-        }
-        Err(BindError::InvalidName(reason)) => {
-            eprintln!("Error: invalid pipe name {pipe:?}: {reason}");
-            return Ok(error::ERROR);
-        }
-        Err(BindError::Io(e)) => {
-            eprintln!("Error: failed to bind the control pipe: {e}");
-            return Ok(error::ERROR);
-        }
+        Err(code) => return Ok(code),
     };
 
     let core = bootstrap::init_core(dir).await?;

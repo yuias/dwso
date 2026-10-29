@@ -57,16 +57,6 @@ async fn run(cli: Cli) -> Result<i32> {
             Ok(cli::handle_command(command, core).await)
         }
         None if cli.headless => cli::daemon::run(&dir, pipe_env.as_deref()).await,
-        None => {
-            let core = bootstrap::init_core(&dir).await?;
-            // Checked before the terminal changes, so the message stays readable;
-            // the TUI never edits on top of a file it could not read.
-            if let Some(error) = core.config_error.as_ref().or(core.queue_error.as_ref()) {
-                eprintln!("Error: {error}");
-                return Ok(cli::error::ERROR);
-            }
-            tui::run_tui(core.state, core.manager).await?;
-            Ok(cli::error::SUCCESS)
-        }
+        None => tui::run_tui(&dir, pipe_env.as_deref()).await,
     }
 }
