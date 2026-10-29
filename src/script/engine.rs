@@ -432,8 +432,7 @@ impl ScriptEngine {
         self.vm.pump();
     }
 
-    /// Get handler count for an event (for testing)
-    #[cfg(test)]
+    /// Number of handlers registered for an event.
     pub fn handler_count(&self, event: HookEvent) -> usize {
         self.handlers.get(&event).map_or(0, Vec::len)
     }
