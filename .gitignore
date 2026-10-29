@@ -25,3 +25,6 @@ rustc-ice-*.txt
 
 # Claude Code
 .claude/
+
+# Release archives
+dist/

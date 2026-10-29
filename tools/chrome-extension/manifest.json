@@ -1,0 +1,10 @@
+{
+  "manifest_version": 3,
+  "name": "Add to dwso",
+  "version": "0.1.0",
+  "description": "Send links, pages and media to dwso from the right-click menu.",
+  "permissions": ["contextMenus", "nativeMessaging", "notifications"],
+  "background": {
+    "service_worker": "background.js"
+  }
+}
