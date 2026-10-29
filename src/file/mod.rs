@@ -1,3 +1,3 @@
 pub mod metadata;
-pub mod naming;
+pub use dwso_ipc::naming;
 pub mod relocate;

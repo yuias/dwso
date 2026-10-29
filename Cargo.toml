@@ -1,5 +1,5 @@
 [workspace]
-members = [".", "bridge"]
+members = [".", "bridge", "ipc"]
 resolver = "3"
 
 [workspace.package]
@@ -39,6 +39,9 @@ futures-util = "0.3"
 
 # JavaScript Engine (V8 via deno_core)
 deno_core = "0.413"
+
+# Control protocol shared with the bridge
+dwso-ipc = { path = "ipc" }
 
 # Serialization
 serde = { version = "1", features = ["derive"] }

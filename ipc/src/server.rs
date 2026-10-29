@@ -10,7 +10,7 @@
 
 use futures_util::future::BoxFuture;
 
-use super::protocol::{ControlRequest, ControlResponse};
+use crate::protocol::{ControlRequest, ControlResponse};
 
 pub trait ControlHandler: Send + Sync + 'static {
     fn handle(&self, req: ControlRequest) -> BoxFuture<'_, ControlResponse>;
@@ -46,8 +46,8 @@ mod imp {
     use tokio::net::windows::named_pipe::{NamedPipeServer, ServerOptions};
 
     use super::{BindError, ControlHandler};
-    use crate::ipc::client::{self, DaemonProbe};
-    use crate::ipc::protocol::{
+    use crate::client::{self, DaemonProbe};
+    use crate::protocol::{
         ControlErrorCode, ControlRequest, ControlResponse, MAX_REQUEST_BYTES, validate_pipe_name,
     };
 

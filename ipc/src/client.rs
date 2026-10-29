@@ -35,10 +35,8 @@ mod imp {
     use tokio::net::windows::named_pipe::{ClientOptions, NamedPipeClient};
 
     use super::{DaemonProbe, PipeNotFound};
-    use crate::ipc::owner;
-    use crate::ipc::protocol::{
-        ControlRequest, ControlResponse, PROTOCOL_VERSION, validate_pipe_name,
-    };
+    use crate::owner;
+    use crate::protocol::{ControlRequest, ControlResponse, PROTOCOL_VERSION, validate_pipe_name};
 
     /// `ERROR_PIPE_BUSY`: every instance is currently connected to another client.
     const ERROR_PIPE_BUSY: i32 = 231;
@@ -231,9 +229,9 @@ pub async fn probe(_pipe_name: &str) -> DaemonProbe {
 #[cfg(not(windows))]
 pub async fn send(
     _pipe_name: &str,
-    _req: &super::protocol::ControlRequest,
+    _req: &crate::protocol::ControlRequest,
     _timeout: Option<std::time::Duration>,
-) -> anyhow::Result<super::protocol::ControlResponse> {
+) -> anyhow::Result<crate::protocol::ControlResponse> {
     Err(anyhow::anyhow!("the control pipe requires Windows"))
 }
 

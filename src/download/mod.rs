@@ -7,4 +7,4 @@ pub mod http_client;
 pub mod http_errors;
 pub mod manager;
 pub mod store;
-pub mod task;
+pub use dwso_ipc::task;

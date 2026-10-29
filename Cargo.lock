@@ -1057,6 +1057,7 @@ dependencies = [
  "crossterm",
  "deno_core",
  "dirs",
+ "dwso-ipc",
  "filetime",
  "futures-util",
  "percent-encoding",
@@ -1086,11 +1087,28 @@ dependencies = [
 name = "dwso-bridge"
 version = "0.1.0"
 dependencies = [
- "dwso",
+ "dwso-ipc",
  "futures-util",
  "serde",
  "serde_json",
  "tokio",
+ "uuid",
+]
+
+[[package]]
+name = "dwso-ipc"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "chrono",
+ "dirs",
+ "futures-util",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tokio",
+ "tracing",
  "uuid",
 ]
 

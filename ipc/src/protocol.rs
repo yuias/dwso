@@ -9,8 +9,8 @@ use std::path::Path;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-use crate::download::task::{DownloadStatus, DownloadTask};
 use crate::paths::ConfigDir;
+use crate::task::{DownloadStatus, DownloadTask};
 
 pub const PROTOCOL_VERSION: u32 = 1;
 pub const PIPE_PREFIX: &str = r"\\.\pipe\dwso-";

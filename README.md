@@ -372,14 +372,15 @@ The code is organized as follows:
 | Directory               | Role |
 |-------------------------|------|
 | `src/main.rs`, `bridge/` | The two programs (`dwso`, `dwso-bridge`) |
+| `ipc/`                  | The `dwso-ipc` crate shared by both programs: control protocol, named pipe server and client, config directory, task model, file name rules |
 | `src/cli`               | Command tree, routing, daemon, bridge install |
 | `src/tui`, `src/ui`, `src/app/keybindings.rs` | The terminal UI, the commands it calls, key bindings |
 | `src/host.rs`           | Handles control requests for the engine; used by the TUI and the daemon |
 | `src/download`          | Queues, retries, circuit breaker, one download attempt, HTTP client |
-| `src/file`              | File names, moving files, file metadata |
+| `src/file`              | Moving files, file metadata (file names are in `ipc/`) |
 | `src/script`            | Script engine; `vm.rs` is the only interface to the JavaScript runtime, `vm_deno.rs` implements it on deno_core |
-| `src/app`, `src/paths.rs` | Settings, `config.toml`, logging, config directory |
-| `src/ipc`               | Control protocol, named pipe server and client |
+| `src/app`               | Settings, `config.toml`, logging |
+| `src/ipc`               | Re-exports the pipe code from `dwso-ipc` |
 | `src/util`, `locales`   | URL helpers, messages (`i18n.rs`) |
 
 ## License

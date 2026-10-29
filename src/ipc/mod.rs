@@ -1,6 +1,5 @@
 //! Control pipe shared by the CLI and whichever process hosts the engine.
+//! The code lives in `dwso-ipc` so `dwso-bridge` can use it without the rest
+//! of dwso.
 
-pub mod client;
-pub mod owner;
-pub mod protocol;
-pub mod server;
+pub use dwso_ipc::{client, owner, protocol, server};

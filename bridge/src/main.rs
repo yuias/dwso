@@ -12,11 +12,11 @@
 use std::io::{self, Read, Write};
 use std::time::Duration;
 
-use dwso::ipc::client::{self, PipeNotFound};
-use dwso::ipc::protocol::{
+use dwso_ipc::client::{self, PipeNotFound};
+use dwso_ipc::paths::{self, Lookup};
+use dwso_ipc::protocol::{
     ControlRequest, ControlResponse, PIPE_ENV, pipe_name, validate_pipe_name,
 };
-use dwso::paths::{self, Lookup};
 use serde::{Deserialize, Serialize};
 
 /// Largest accepted request frame. Chrome limits what a host sends to the
@@ -376,7 +376,7 @@ mod tests {
     fn host_replies_map_to_the_wire_responses() {
         let skipped = |reason: &str| ControlResponse::Added {
             added: Vec::new(),
-            skipped: vec![dwso::ipc::protocol::SkippedUrl {
+            skipped: vec![dwso_ipc::protocol::SkippedUrl {
                 url: "https://example.com/f".to_string(),
                 reason: reason.to_string(),
             }],
@@ -395,7 +395,7 @@ mod tests {
             ),
             (
                 ControlResponse::Error {
-                    code: dwso::ipc::protocol::ControlErrorCode::Internal,
+                    code: dwso_ipc::protocol::ControlErrorCode::Internal,
                     message: "boom".to_string(),
                 },
                 Response::error("boom"),
@@ -424,8 +424,8 @@ mod tests {
     #[cfg(windows)]
     mod with_host {
         use super::*;
-        use dwso::ipc::protocol::{AddedTask, PROTOCOL_VERSION};
-        use dwso::ipc::server::{self, ControlHandler};
+        use dwso_ipc::protocol::{AddedTask, PROTOCOL_VERSION};
+        use dwso_ipc::server::{self, ControlHandler};
         use futures_util::FutureExt;
         use futures_util::future::BoxFuture;
         use std::sync::{Arc, Mutex};

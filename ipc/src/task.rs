@@ -198,7 +198,7 @@ impl DownloadTask {
     /// cannot leave the save directory. `filename` is set too so the queue
     /// shows the chosen name before the download starts.
     pub fn set_user_filename(&mut self, name: String) {
-        let safe_name = crate::file::naming::sanitize_filename(&name);
+        let safe_name = crate::naming::sanitize_filename(&name);
         self.filename = safe_name.clone();
         self.user_filename = Some(safe_name);
     }
