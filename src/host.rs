@@ -188,6 +188,28 @@ pub async fn update_config(
     state: &AppState,
     mutate: impl FnOnce(&mut Config) -> Result<(), Refusal>,
 ) -> Result<(), Refusal> {
+    update_config_with(
+        state,
+        mutate,
+        |message| (ControlErrorCode::InvalidInput, message),
+        |message| {
+            (
+                ControlErrorCode::Internal,
+                format!("failed to save config: {message}"),
+            )
+        },
+    )
+    .await
+}
+
+/// [`update_config`] with the caller's own error type: `invalid` wraps the
+/// validation problems and `save_failed` wraps the save error, each as text.
+pub async fn update_config_with<E>(
+    state: &AppState,
+    mutate: impl FnOnce(&mut Config) -> Result<(), E>,
+    invalid: impl FnOnce(String) -> E,
+    save_failed: impl FnOnce(String) -> E,
+) -> Result<(), E> {
     let mut current = state.config.write().await;
     let mut next = current.clone();
     mutate(&mut next)?;
@@ -197,13 +219,10 @@ pub async fn update_config(
             .map(ToString::to_string)
             .collect::<Vec<_>>()
             .join(", ");
-        return Err((ControlErrorCode::InvalidInput, message));
+        return Err(invalid(message));
     }
     if let Err(e) = next.save(&state.config_dir) {
-        return Err((
-            ControlErrorCode::Internal,
-            format!("failed to save config: {e:#}"),
-        ));
+        return Err(save_failed(format!("{e:#}")));
     }
     *current = next;
     Ok(())

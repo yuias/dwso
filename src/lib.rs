@@ -8,4 +8,5 @@ pub mod host;
 pub mod ipc;
 pub mod paths;
 pub mod script;
+pub mod ui;
 pub mod util;
