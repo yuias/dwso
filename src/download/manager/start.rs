@@ -259,6 +259,11 @@ impl DownloadManager {
             );
 
             let mut current_task = task.clone();
+            // Emitted only after the folder slot is released below: a listener
+            // that starts the next task on this event (the daemon's sweep)
+            // would otherwise be refused while this folder still counts as
+            // active.
+            let terminal_event;
 
             // Retry loop
             loop {
@@ -296,7 +301,7 @@ impl DownloadManager {
                                 guard.settle(&domain);
                             }
                         }
-                        manager_for_cleanup.emit(DownloadEvent::Completed { task_id: id });
+                        terminal_event = DownloadEvent::Completed { task_id: id };
                         break;
                     }
                     Err(e) => {
@@ -392,10 +397,10 @@ impl DownloadManager {
                             }
 
                             queue.update(current_task.clone()).await;
-                            manager_for_cleanup.emit(DownloadEvent::Failed {
+                            terminal_event = DownloadEvent::Failed {
                                 task_id: id,
                                 error: current_task.error_message.clone().unwrap_or_default(),
-                            });
+                            };
 
                             // Record failure for circuit breaker
                             if let Some(domain) = extract_domain(&task_url) {
@@ -419,6 +424,7 @@ impl DownloadManager {
             manager_for_cleanup
                 .deactivate_folder_if_empty(&folder_id)
                 .await;
+            manager_for_cleanup.emit(terminal_event);
         };
 
         // Insert happens while holding the write lock, so the spawned body's
@@ -1571,5 +1577,46 @@ mod tests {
         );
 
         manager.abort_active_handle_for_test(id).await;
+    }
+
+    /// With one folder slot, a listener reacting to `Completed` (the daemon's
+    /// auto-start sweep) must already be able to activate another folder.
+    #[tokio::test]
+    async fn completed_is_emitted_after_the_folder_slot_is_released() {
+        let mock_server = wiremock::MockServer::start().await;
+        mount_user_filename_server(&mock_server, "/file.bin", None).await;
+        let temp_dir = tempfile::tempdir().unwrap();
+
+        let env = TestEnv::new();
+        let manager = test_manager_with(&env, limits(1, 1, 1, 1, 0));
+        let mut task = DownloadTask::new(
+            format!("{}/file.bin", mock_server.uri()),
+            temp_dir.path().to_path_buf(),
+        );
+        task.folder_id = "folder1".to_string();
+        let id = task.id;
+        manager.add_download(task).await;
+
+        let mut events = manager.subscribe();
+        let config = Arc::new(tokio::sync::RwLock::new(Config::default()));
+        assert_eq!(
+            manager.start_download(id, None, config).await.unwrap(),
+            StartOutcome::Started
+        );
+
+        let wait_for_completed = async {
+            loop {
+                match events.recv().await {
+                    Ok(DownloadEvent::Completed { task_id }) if task_id == id => return,
+                    Ok(_) => continue,
+                    Err(e) => panic!("event channel closed before Completed: {e}"),
+                }
+            }
+        };
+        tokio::time::timeout(tokio::time::Duration::from_secs(10), wait_for_completed)
+            .await
+            .expect("did not observe Completed within timeout");
+
+        assert!(manager.try_activate_folder("folder2").await);
     }
 }
