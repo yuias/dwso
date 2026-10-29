@@ -44,6 +44,11 @@ async fn run(cli: Cli) -> Result<i32> {
             {
                 return Ok(code);
             }
+            // Registers files and a registry key only: no config or queue needed.
+            let command = match cli::bridge::handle(command) {
+                Ok(code) => return Ok(code),
+                Err(command) => command,
+            };
             let core = bootstrap::init_core(&dir).await?;
             for warning in core.warnings() {
                 eprintln!("{warning}");

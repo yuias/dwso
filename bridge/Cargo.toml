@@ -1,0 +1,23 @@
+[package]
+name = "dwso-bridge"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+authors = ["yuinshielAs"]
+description = "Chrome Native Messaging host that hands URLs to a running dwso"
+
+[[bin]]
+name = "dwso-bridge"
+path = "src/main.rs"
+
+[dependencies]
+dwso = { path = ".." }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tokio = { version = "1", features = ["rt"] }
+
+[dev-dependencies]
+futures-util = "0.3"
+tokio = { version = "1", features = ["rt", "macros"] }
+uuid = { version = "1", features = ["v4"] }

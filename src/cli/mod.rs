@@ -1,5 +1,6 @@
 use clap::{Parser, Subcommand};
 
+pub mod bridge;
 pub mod daemon;
 pub mod error;
 pub mod handler_misc;

@@ -11,6 +11,12 @@
 //! The pipe exists only on Windows; elsewhere `probe` reports `NotRunning`
 //! and `send` fails.
 
+/// The error of `send` when the pipe does not exist, i.e. no host serves this
+/// name. A caller tells it apart from other failures with `Error::is`.
+#[derive(Debug, thiserror::Error)]
+#[error("failed to open control pipe: {0}")]
+pub struct PipeNotFound(#[source] pub std::io::Error);
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum DaemonProbe {
     Running { pid: u32, protocol: u32 },
@@ -28,7 +34,7 @@ mod imp {
     use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
     use tokio::net::windows::named_pipe::{ClientOptions, NamedPipeClient};
 
-    use super::DaemonProbe;
+    use super::{DaemonProbe, PipeNotFound};
     use crate::ipc::owner;
     use crate::ipc::protocol::{
         ControlRequest, ControlResponse, PROTOCOL_VERSION, validate_pipe_name,
@@ -167,6 +173,9 @@ mod imp {
         loop {
             match ClientOptions::new().open(pipe_name) {
                 Ok(c) => return Ok(c),
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                    return Err(PipeNotFound(e).into());
+                }
                 Err(e) if e.raw_os_error() == Some(ERROR_PIPE_BUSY) => {
                     if Instant::now() >= deadline {
                         return Err(anyhow::anyhow!("control pipe busy"));

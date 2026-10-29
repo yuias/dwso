@@ -110,24 +110,14 @@ fn empty_config_path_is_a_usage_error_not_a_crash() {
 #[test]
 fn commands_without_a_handler_exit_1() {
     let env = TestEnv::new();
-    for args in [&["bridge", "status"][..], &[]] {
-        let output = run({
-            let mut command = env.command();
-            command.args(args);
-            command
-        });
-        assert_eq!(
-            output.status.code(),
-            Some(1),
-            "{args:?}: {}",
-            stderr(&output)
-        );
-        assert!(
-            stderr(&output).contains("not implemented"),
-            "{}",
-            stderr(&output)
-        );
-    }
+    // Every subcommand has a handler; only the TUI (no subcommand) is missing.
+    let output = run(env.command());
+    assert_eq!(output.status.code(), Some(1), "{}", stderr(&output));
+    assert!(
+        stderr(&output).contains("not implemented"),
+        "{}",
+        stderr(&output)
+    );
 }
 
 #[test]
