@@ -186,23 +186,21 @@ impl TuiApp {
                 if self.state.ui_mode.is_text_input() {
                     // Text-input modes: append pasted text into the input buffer.
                     self.insert_input_text(&text);
+                } else if self.state.ui_mode != UiMode::Normal {
+                    // A menu, dialog, preview, settings, or help is open: a
+                    // download added behind it would be surprising.
+                    tracing::debug!("Paste ignored in mode {:?}", self.state.ui_mode);
                 } else {
-                    // Non-text-input modes: register only if the paste is a downloadable URL.
+                    // Main screen: register only if the paste is a downloadable URL.
                     let trimmed = text.trim();
                     if crate::util::url_input::is_valid_download_url(trimmed) {
-                        tracing::info!(
-                            "Paste recognized as URL in mode {:?}, queuing",
-                            self.state.ui_mode
-                        );
+                        tracing::info!("Paste recognized as URL, queuing");
                         if let Err(e) = self.add_download_from_paste(trimmed).await {
                             tracing::error!("Failed to add download from paste: {}", e);
                         }
                         self.state.mark_dirty();
                     } else {
-                        tracing::debug!(
-                            "Paste ignored in mode {:?}: not a valid download URL",
-                            self.state.ui_mode
-                        );
+                        tracing::debug!("Paste ignored: not a valid download URL");
                     }
                 }
             }
@@ -1167,11 +1165,8 @@ impl TuiApp {
             .keybinding_resolver
             .resolve_in(KeyContext::Help, key, mods);
 
-        // Back (Esc/q) and OpenHelp (?) both close; a bare Esc that resolves
-        // to nothing (e.g. Back rebound away from it) must not trap the user.
-        if matches!(action, Some(KeyAction::Back) | Some(KeyAction::OpenHelp))
-            || matches!((action, key), (None, KeyCode::Esc))
-        {
+        // Back (Esc/q) and OpenHelp (?) both close.
+        if matches!(action, Some(KeyAction::Back) | Some(KeyAction::OpenHelp)) {
             self.state.ui_mode = UiMode::Normal;
             return;
         }
@@ -1324,13 +1319,6 @@ impl TuiApp {
                         }
                     }
 
-                    // Safety net: an unbound Esc (e.g. a config that rebinds
-                    // Back away from it) must not trap the user here.
-                    None if matches!(key, KeyCode::Esc) => {
-                        self.state.reset_settings_state();
-                        self.state.ui_mode = UiMode::Normal;
-                    }
-
                     _ => {}
                 }
             }
@@ -1415,20 +1403,14 @@ impl TuiApp {
                         self.state.ui_mode = UiMode::FolderEdit;
                     }
 
-                    None => {
-                        if matches!(key, KeyCode::Esc) {
-                            // Safety net: a bad remap must not trap the user here.
-                            self.state.reset_settings_state();
-                            self.state.ui_mode = UiMode::Normal;
-                        } else if matches!(key, KeyCode::Char('n'))
-                            && (mods.is_empty() || mods == KeyModifiers::SHIFT)
-                        {
-                            // Hard-coded alias for "new folder" on this tab only;
-                            // a remap that claims 'n' for another action (matched
-                            // above) takes priority over this fallback. Guarded to
-                            // no-modifier / Shift-only so Ctrl+n etc. do not misfire.
-                            self.create_new_folder().await?;
-                        }
+                    // Hard-coded alias for "new folder" on this tab only; a
+                    // remap that claims 'n' for another action (matched above)
+                    // takes priority over this fallback. Guarded to no-modifier /
+                    // Shift-only so Ctrl+n etc. do not misfire.
+                    None if matches!(key, KeyCode::Char('n'))
+                        && (mods.is_empty() || mods == KeyModifiers::SHIFT) =>
+                    {
+                        self.create_new_folder().await?;
                     }
 
                     _ => {}
@@ -1532,12 +1514,6 @@ impl TuiApp {
                 } else {
                     self.start_field_edit().await?;
                 }
-            }
-
-            // Safety net: an unbound Esc must not trap the user here.
-            None if matches!(key, KeyCode::Esc) => {
-                self.state.ui_mode = UiMode::Settings;
-                self.state.input_buffer.clear();
             }
 
             _ => {}
@@ -2117,10 +2093,6 @@ impl TuiApp {
             Some(KeyAction::Back) => {
                 self.state.ui_mode = UiMode::Normal;
             }
-            // Safety net: a remap that unbinds Back must not trap the user.
-            None if matches!(key, KeyCode::Esc) => {
-                self.state.ui_mode = UiMode::Normal;
-            }
             _ => {}
         }
         Ok(())
@@ -2279,10 +2251,6 @@ impl TuiApp {
             Some(KeyAction::Back) => {
                 self.state.ui_mode = UiMode::Normal;
             }
-            // Safety net: a remap that unbinds Back must not trap the user.
-            None if matches!(key, KeyCode::Esc) => {
-                self.state.ui_mode = UiMode::Normal;
-            }
             _ => {}
         }
         Ok(())
@@ -2310,13 +2278,6 @@ impl TuiApp {
             }
             Some(KeyAction::ConfirmNo) | Some(KeyAction::Back) => {
                 // Cancel - return to whichever screen the dialog was opened from
-                self.state.ui_mode = match self.state.take_delete_target() {
-                    DeleteTarget::Downloads => UiMode::Normal,
-                    DeleteTarget::Folder(_) => UiMode::Settings,
-                };
-            }
-            // Safety net: a remap that unbinds Back must not trap the user.
-            None if matches!(key, KeyCode::Esc) => {
                 self.state.ui_mode = match self.state.take_delete_target() {
                     DeleteTarget::Downloads => UiMode::Normal,
                     DeleteTarget::Folder(_) => UiMode::Settings,
@@ -2754,11 +2715,6 @@ impl TuiApp {
                 self.state.ui_mode = UiMode::AddDownload;
                 self.state.preview_info = None;
             }
-            // Safety net: a remap that unbinds Back must not trap the user.
-            None if matches!(key, KeyCode::Esc) => {
-                self.state.ui_mode = UiMode::AddDownload;
-                self.state.preview_info = None;
-            }
             _ => {}
         }
         Ok(())
@@ -3073,17 +3029,20 @@ impl TuiApp {
     }
 
     /// Add download task from pasted/dropped URL
-    /// Does not expand URL patterns ([] is valid in URLs)
     async fn add_download_from_paste(&mut self, url: &str) -> Result<()> {
         let folder_id = self.state.current_folder_id.clone();
 
-        // Expand URL patterns (e.g., [001-010]) into multiple URLs
+        // Expand URL patterns (e.g., [001-010]) into multiple URLs. An invalid
+        // or oversized range expands to nothing and adds nothing, as on the
+        // CLI and the control pipe.
         let urls = crate::util::url_expansion::expand_url(url);
-        let urls = if urls.is_empty() {
-            vec![url.to_string()]
-        } else {
-            urls
-        };
+        if urls.is_empty() {
+            self.state.status_message = Some(
+                self.state
+                    .t_args("status-add-invalid-range", &[("count", &1)]),
+            );
+            return Ok(());
+        }
 
         let count = urls.len();
         let report = queue_ops::add_urls(
@@ -3195,8 +3154,23 @@ pub async fn run_tui(dir: &ConfigDir, pipe_env: Option<&str>) -> Result<i32> {
     };
     let app = &mut hosted.app;
 
-    // Setup terminal
+    // Setup terminal. The guard undoes it on every exit path, including an
+    // error from the loop below, so the shell is never left in raw mode on the
+    // alternate screen. Cleanup errors are ignored: nothing can be done about
+    // them and the original error matters more.
+    struct TerminalGuard;
+    impl Drop for TerminalGuard {
+        fn drop(&mut self) {
+            let _ = disable_raw_mode();
+            let mut stdout = io::stdout();
+            let _ = stdout.execute(DisableMouseCapture);
+            let _ = stdout.execute(LeaveAlternateScreen);
+            let _ = stdout.execute(DisableBracketedPaste);
+            let _ = stdout.execute(crossterm::cursor::Show);
+        }
+    }
     enable_raw_mode()?;
+    let guard = TerminalGuard;
     let mut stdout = io::stdout();
     stdout.execute(EnterAlternateScreen)?;
     stdout.execute(EnableMouseCapture)?;
@@ -3259,12 +3233,7 @@ pub async fn run_tui(dir: &ConfigDir, pipe_env: Option<&str>) -> Result<i32> {
         }
     }
 
-    // Cleanup terminal
-    disable_raw_mode()?;
-    terminal.backend_mut().execute(DisableMouseCapture)?;
-    terminal.backend_mut().execute(LeaveAlternateScreen)?;
-    terminal.backend_mut().execute(DisableBracketedPaste)?;
-    terminal.show_cursor()?;
+    drop(guard);
 
     hosted.finish().await?;
     Ok(cli::error::SUCCESS)
@@ -3325,6 +3294,107 @@ mod tests {
             .unwrap();
 
         assert_eq!(app.state.ui_mode, UiMode::Normal);
+    }
+
+    #[tokio::test]
+    #[serial_test::serial(i18n)] // reads the process-wide translator
+    async fn pasting_an_invalid_range_adds_nothing_and_reports_it() {
+        crate::util::i18n::init("en", None);
+        let env = TestEnv::new();
+        let mut app = test_app(&env, &[]);
+
+        app.handle_event(TuiEvent::Input(Event::Paste(
+            "https://example.com/file[5-1].zip".to_string(),
+        )))
+        .await
+        .unwrap();
+
+        assert!(app.manager.get_all_downloads().await.is_empty());
+        assert_eq!(
+            app.state.status_message.as_deref(),
+            Some("1 URL(s) skipped: invalid range")
+        );
+    }
+
+    #[tokio::test]
+    async fn slash_starts_a_search_only_in_the_history_view() {
+        let env = TestEnv::new();
+        let mut app = test_app(&env, &[]);
+        app.state.update_downloads(&app.manager).await;
+
+        app.handle_normal_mode(KeyCode::Char('/'), KeyModifiers::NONE)
+            .await
+            .unwrap();
+        assert_eq!(app.state.ui_mode, UiMode::Normal);
+
+        app.state.tree_selected_index = app.state.tree_items.len() - 1;
+        assert!(app.state.is_viewing_completed_node());
+        app.handle_normal_mode(KeyCode::Char('/'), KeyModifiers::NONE)
+            .await
+            .unwrap();
+        assert_eq!(app.state.ui_mode, UiMode::Search);
+    }
+
+    #[tokio::test]
+    #[serial_test::serial(i18n)] // reads the process-wide translator
+    async fn details_pane_lists_status_error_and_progress_before_the_url() {
+        crate::util::i18n::init("en", None);
+        let env = TestEnv::new();
+        let app = test_app(&env, &[]);
+        let mut task = crate::download::task::DownloadTask::new(
+            "https://example.com/a.zip".to_string(),
+            PathBuf::from("a.zip"),
+        );
+        task.status = DownloadStatus::Error;
+        task.error_message = Some("connection reset".to_string());
+
+        let lines: Vec<String> = super::super::ui::task_info_lines(&app, &task)
+            .iter()
+            .map(|line| line.spans.iter().map(|s| s.content.as_ref()).collect())
+            .collect();
+        let position = |needle: &str| {
+            lines
+                .iter()
+                .position(|line| line.contains(needle))
+                .unwrap_or_else(|| panic!("no {needle:?} in {lines:?}"))
+        };
+
+        let order = [
+            "Status:",
+            "connection reset",
+            "Size:",
+            "Progress:",
+            "URL:",
+            "Save Path:",
+            "Referrer:",
+        ]
+        .map(position);
+        assert!(order.windows(2).all(|w| w[0] < w[1]), "order: {order:?}");
+    }
+
+    #[tokio::test]
+    async fn a_paste_adds_downloads_only_from_the_main_screen() {
+        let env = TestEnv::new();
+        let mut app = test_app(&env, &[]);
+        let paste = || TuiEvent::Input(Event::Paste("https://example.com/a.zip".to_string()));
+
+        for mode in [
+            UiMode::ContextMenu,
+            UiMode::ConfirmDelete,
+            UiMode::DownloadPreview,
+            UiMode::Settings,
+            UiMode::Help,
+        ] {
+            app.state.ui_mode = mode;
+            app.handle_event(paste()).await.unwrap();
+            assert!(app.manager.get_all_downloads().await.is_empty(), "{mode:?}");
+        }
+
+        // A text field still receives the paste as text.
+        app.state.ui_mode = UiMode::AddDownload;
+        app.handle_event(paste()).await.unwrap();
+        assert_eq!(app.state.input_buffer, "https://example.com/a.zip");
+        assert!(app.manager.get_all_downloads().await.is_empty());
     }
 
     #[tokio::test]

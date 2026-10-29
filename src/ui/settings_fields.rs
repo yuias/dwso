@@ -53,8 +53,7 @@ impl ApplicationSettingsField {
     pub fn requires_restart(&self) -> bool {
         matches!(
             self,
-            Self::Language
-                | Self::RetryCount
+            Self::RetryCount
                 | Self::MaxConcurrentPerFolder
                 | Self::MaxActiveFolders
                 | Self::ScriptsEnabled
@@ -172,6 +171,12 @@ mod tests {
 
     #[test]
     fn restart_fields_match_documented_set() {
+        // Language is applied live, so neither language nor its description
+        // may promise a restart.
+        for lang in ["en", "ja"] {
+            let description = Translator::new(lang, None).t("settings-app-language-desc");
+            assert!(!description.contains("restart") && !description.contains("再起動"));
+        }
         let restart: Vec<_> = ApplicationSettingsField::all()
             .into_iter()
             .filter(|f| f.requires_restart())
@@ -179,7 +184,6 @@ mod tests {
         assert_eq!(
             restart,
             vec![
-                ApplicationSettingsField::Language,
                 ApplicationSettingsField::RetryCount,
                 ApplicationSettingsField::MaxConcurrentPerFolder,
                 ApplicationSettingsField::MaxActiveFolders,

@@ -475,14 +475,12 @@ fn render_details_panel(app: &TuiApp, f: &mut Frame, area: Rect) {
     }
 }
 
-/// Render task basic info section
-fn render_task_info(
+/// Lines of the task info section. Status, error, and progress come first so
+/// they stay visible when the pane is short and clips what does not fit.
+pub(super) fn task_info_lines<'a>(
     app: &TuiApp,
-    task: &crate::download::task::DownloadTask,
-    f: &mut Frame,
-    area: Rect,
-    border_style: Style,
-) {
+    task: &'a crate::download::task::DownloadTask,
+) -> Vec<Line<'a>> {
     let total_size = task.size.unwrap_or(0);
     let progress = if total_size > 0 {
         (task.downloaded as f64 / total_size as f64) * 100.0
@@ -490,82 +488,18 @@ fn render_task_info(
         0.0
     };
 
-    let mut details = vec![
-        Line::from(vec![
-            Span::styled(
-                format!("{} ", app.state.t("details-label-status")),
-                Style::default().add_modifier(Modifier::BOLD),
-            ),
-            Span::styled(
-                status_icon(app, &task.status),
-                Style::default()
-                    .fg(status_color(&task.status))
-                    .add_modifier(Modifier::BOLD),
-            ),
-        ]),
-        Line::from(""),
-        Line::from(vec![Span::styled(
-            format!("{} ", app.state.t("details-label-url")),
+    let mut details = vec![Line::from(vec![
+        Span::styled(
+            format!("{} ", app.state.t("details-label-status")),
             Style::default().add_modifier(Modifier::BOLD),
-        )]),
-        Line::from(Span::raw(&task.url)),
-        Line::from(""),
-        Line::from(vec![Span::styled(
-            format!("{} ", app.state.t("details-label-save-path")),
-            Style::default().add_modifier(Modifier::BOLD),
-        )]),
-        Line::from(Span::raw(task.save_path.to_string_lossy().to_string())),
-        Line::from(""),
-        Line::from(vec![Span::styled(
-            format!("{} ", app.state.t("details-label-referrer")),
-            Style::default().add_modifier(Modifier::BOLD),
-        )]),
-        Line::from(Span::raw(
-            crate::ui::item_edit::find_header(task, "Referer")
-                .map(str::to_string)
-                .unwrap_or_else(|| app.state.t("details-referrer-policy")),
-        )),
-    ];
-
-    let masked = crate::ui::item_edit::masked_headers(task);
-    if !masked.is_empty() {
-        details.push(Line::from(""));
-        details.push(Line::from(vec![Span::styled(
-            format!("{} ", app.state.t("details-label-headers")),
-            Style::default().add_modifier(Modifier::BOLD),
-        )]));
-        for (name, value) in &masked {
-            details.push(Line::from(Span::raw(format!("{}: {}", name, value))));
-        }
-    }
-
-    details.extend([
-        Line::from(""),
-        Line::from(vec![
-            Span::styled(
-                format!("{} ", app.state.t("details-label-size")),
-                Style::default().add_modifier(Modifier::BOLD),
-            ),
-            Span::raw(format_size(total_size)),
-        ]),
-        Line::from(vec![
-            Span::styled(
-                format!("{} ", app.state.t("details-label-downloaded")),
-                Style::default().add_modifier(Modifier::BOLD),
-            ),
-            Span::raw(format_size(task.downloaded)),
-        ]),
-        Line::from(""),
-        Line::from(vec![
-            Span::styled("Progress: ", Style::default().add_modifier(Modifier::BOLD)),
-            Span::raw(format!("{:.1}%", progress)),
-        ]),
-        Line::from(Span::raw(format_progress_bar(
-            task.downloaded,
-            task.size,
-            30,
-        ))),
-    ]);
+        ),
+        Span::styled(
+            status_icon(app, &task.status),
+            Style::default()
+                .fg(status_color(&task.status))
+                .add_modifier(Modifier::BOLD),
+        ),
+    ])];
 
     // Add error message if present - enhanced display with visual prominence
     if let Some(ref error) = task.error_message {
@@ -635,7 +569,80 @@ fn render_task_info(
         )));
     }
 
-    let paragraph = Paragraph::new(details)
+    details.extend([
+        Line::from(""),
+        Line::from(vec![
+            Span::styled(
+                format!("{} ", app.state.t("details-label-size")),
+                Style::default().add_modifier(Modifier::BOLD),
+            ),
+            Span::raw(format_size(total_size)),
+        ]),
+        Line::from(vec![
+            Span::styled(
+                format!("{} ", app.state.t("details-label-downloaded")),
+                Style::default().add_modifier(Modifier::BOLD),
+            ),
+            Span::raw(format_size(task.downloaded)),
+        ]),
+        Line::from(""),
+        Line::from(vec![
+            Span::styled("Progress: ", Style::default().add_modifier(Modifier::BOLD)),
+            Span::raw(format!("{:.1}%", progress)),
+        ]),
+        Line::from(Span::raw(format_progress_bar(
+            task.downloaded,
+            task.size,
+            30,
+        ))),
+        Line::from(""),
+        Line::from(vec![Span::styled(
+            format!("{} ", app.state.t("details-label-url")),
+            Style::default().add_modifier(Modifier::BOLD),
+        )]),
+        Line::from(Span::raw(&task.url)),
+        Line::from(""),
+        Line::from(vec![Span::styled(
+            format!("{} ", app.state.t("details-label-save-path")),
+            Style::default().add_modifier(Modifier::BOLD),
+        )]),
+        Line::from(Span::raw(task.save_path.to_string_lossy().to_string())),
+        Line::from(""),
+        Line::from(vec![Span::styled(
+            format!("{} ", app.state.t("details-label-referrer")),
+            Style::default().add_modifier(Modifier::BOLD),
+        )]),
+        Line::from(Span::raw(
+            crate::ui::item_edit::find_header(task, "Referer")
+                .map(str::to_string)
+                .unwrap_or_else(|| app.state.t("details-referrer-policy")),
+        )),
+    ]);
+
+    let masked = crate::ui::item_edit::masked_headers(task);
+    if !masked.is_empty() {
+        details.push(Line::from(""));
+        details.push(Line::from(vec![Span::styled(
+            format!("{} ", app.state.t("details-label-headers")),
+            Style::default().add_modifier(Modifier::BOLD),
+        )]));
+        for (name, value) in &masked {
+            details.push(Line::from(Span::raw(format!("{}: {}", name, value))));
+        }
+    }
+
+    details
+}
+
+/// Render task basic info section
+fn render_task_info(
+    app: &TuiApp,
+    task: &crate::download::task::DownloadTask,
+    f: &mut Frame,
+    area: Rect,
+    border_style: Style,
+) {
+    let paragraph = Paragraph::new(task_info_lines(app, task))
         .block(
             Block::default()
                 .borders(Borders::ALL)
