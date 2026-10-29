@@ -108,16 +108,19 @@ fn empty_config_path_is_a_usage_error_not_a_crash() {
 }
 
 #[test]
-fn commands_without_a_handler_exit_1() {
-    let env = TestEnv::new();
-    // Every subcommand has a handler; only the TUI (no subcommand) is missing.
-    let output = run(env.command());
-    assert_eq!(output.status.code(), Some(1), "{}", stderr(&output));
-    assert!(
-        stderr(&output).contains("not implemented"),
-        "{}",
-        stderr(&output)
-    );
+fn tui_refuses_to_start_on_a_broken_file() {
+    // The error comes before the terminal is touched, so no TTY is needed.
+    for file in ["config.toml", "queue.json"] {
+        let env = TestEnv::new();
+        std::fs::write(env.config.path().join(file), "{ not valid").expect("write broken file");
+        let output = run(env.command());
+        assert_eq!(output.status.code(), Some(1), "{file}: {}", stderr(&output));
+        assert!(
+            stderr(&output).contains(file),
+            "{file}: {}",
+            stderr(&output)
+        );
+    }
 }
 
 #[test]

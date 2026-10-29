@@ -5,6 +5,7 @@ use dwso::cli::remote::{self, RouteDecision};
 use dwso::cli::{self, Cli};
 use dwso::ipc::protocol::PIPE_ENV;
 use dwso::paths::{self, Lookup};
+use dwso::tui;
 
 #[tokio::main]
 async fn main() {
@@ -56,10 +57,16 @@ async fn run(cli: Cli) -> Result<i32> {
             Ok(cli::handle_command(command, core).await)
         }
         None if cli.headless => cli::daemon::run(&dir, pipe_env.as_deref()).await,
-        // The TUI does not exist yet.
         None => {
-            eprintln!("dwso: not implemented");
-            Ok(cli::error::ERROR)
+            let core = bootstrap::init_core(&dir).await?;
+            // Checked before the terminal changes, so the message stays readable;
+            // the TUI never edits on top of a file it could not read.
+            if let Some(error) = core.config_error.as_ref().or(core.queue_error.as_ref()) {
+                eprintln!("Error: {error}");
+                return Ok(cli::error::ERROR);
+            }
+            tui::run_tui(core.state, core.manager).await?;
+            Ok(cli::error::SUCCESS)
         }
     }
 }
