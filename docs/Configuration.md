@@ -1,0 +1,76 @@
+# Configuration
+
+The [README](../README.md#where-it-lives) explains how the config directory is
+found.
+
+## Files
+
+| File in the config directory        | Content |
+|-------------------------------------|---------|
+| `config.toml`                       | Settings and folders |
+| `queue.json`                        | Downloads that are not finished |
+| `logs/app-YYYY-MM-DD.jsonl`         | Application log, one file per UTC day |
+| `logs/completed-YYYYMMDD.jsonl`     | One line per completed or failed download |
+| `scripts/*.js`                      | [Scripts](Script.md) |
+| `locales/<lang>.toml`               | [Message overrides](i18n.md) |
+
+## Changing settings
+
+`examples/config.example.toml` lists every setting with its default. Keys that
+are left out keep their default, and unknown keys are ignored without a
+warning. `dwso config show` prints the configuration as dwso read it.
+
+Most settings are read at startup; the TUI marks the ones that need a restart.
+`R` on a Settings tab reloads `config.toml` while no download is active. The
+language applies at once.
+
+## Files that cannot be read
+
+If `config.toml` or `queue.json` cannot be parsed, dwso prints the error with
+the file and, for `config.toml`, the line. The TUI then exits with code 1, so
+you never work on defaults without noticing. The daemon and the read-only
+commands run with the defaults and an empty queue, but refuse every change
+that would save over the broken file. `dwso import config` and
+`dwso test reset-config` replace `config.toml` even when it is broken.
+
+## Replacing the configuration
+
+`dwso import config --input FILE` and `dwso test reset-config` replace the
+whole `config.toml`. Both are refused while a TUI or daemon runs.
+
+Queued downloads refer to their folder by its key, so the folder named
+`default` must survive the replacement. `--default-folder` controls this:
+
+- `keep` (default): the current `default` folder, key and settings, is carried
+  into the new configuration, replacing any `default` folder or same-key
+  folder in the new content. The command prints `Default folder: kept <key>`.
+- `replace`: the new content is written as is. If it has no `default` folder,
+  the next start creates one under a new key, and queued downloads of the old
+  one lose their folder. The command prints `Default folder: replaced`.
+
+When the current `config.toml` does not load, there is nothing to keep and
+`keep` behaves like `replace`, which the command reports. The merged result is
+validated before it is written; for example, keeping a folder with
+`scripts_enabled = true` fails when the new content turns scripts off.
+
+## Timeouts, proxies and redirects
+
+- `[network] connect_timeout_secs` (default 30) limits connecting to the
+  server.
+- `[network] request_timeout_secs` (default 300) limits one request, from
+  connecting to the last byte. A transfer cut off by it counts as a failed
+  attempt, so raise it for large files.
+- `[scripts] timeout_secs` (default 30) limits each script load and each
+  handler call.
+- 0 means no limit for each of these.
+- Proxies come from the `HTTP_PROXY`, `HTTPS_PROXY`, `ALL_PROXY` and
+  `NO_PROXY` environment variables; `config.toml` has no proxy setting.
+- Up to 10 redirects are followed.
+
+## Environment variables
+
+| Variable | Effect |
+|----------|--------|
+| `DWSO_CONFIG_DIR` | Config directory, if it exists |
+| `DWSO_PIPE` | Control pipe name of the form `\\.\pipe\<name>` instead of the one derived from the config directory; any other form is an error |
+| `DWSO_BRIDGE_ALLOW_PIPE_OVERRIDE` | Lets a bridge request choose the pipe; see the [bridge reference](Bridge.md) |
