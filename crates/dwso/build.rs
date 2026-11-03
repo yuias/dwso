@@ -16,7 +16,8 @@ fn main() {
 
     // Rebuild when HEAD moves so the embedded hash stays current. A commit on
     // the current branch only rewrites the branch ref, not .git/HEAD itself.
-    println!("cargo:rerun-if-changed=.git/HEAD");
+    // `git rev-parse --git-path` resolves each path relative to this package
+    // directory, which is what cargo expects.
     for path in ["HEAD", "packed-refs"]
         .into_iter()
         .chain(head_ref().as_deref())

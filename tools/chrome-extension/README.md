@@ -18,7 +18,7 @@ native host, are shown as a notification.
 
 ## Install
 
-1. Put `dwso-bridge.exe` next to `dwso.exe` (`cargo build --release --workspace`
+1. Put `dwso-bridge.exe` next to `dwso.exe` (`cargo build --release`
    builds both into `target/release/`; the release archive has them side by
    side).
 2. Open `chrome://extensions`, turn on Developer mode, choose "Load unpacked"

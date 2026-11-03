@@ -1,5 +1,5 @@
 # Example dwso configuration. Every uncommented value below is the default (a
-# test in src/app/config.rs checks this). Keys you leave out keep their
+# test in crates/dwso/src/app/config.rs checks this). Keys you leave out keep their
 # default, so a config.toml only needs the settings you change. Copy this file
 # to <config-dir>/config.toml (by default
 # %USERPROFILE%\.config\dwso\config.toml) or edit the file dwso created.

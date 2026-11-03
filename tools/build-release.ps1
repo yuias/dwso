@@ -3,7 +3,7 @@
   Builds dwso in release mode and packages it as dwso-<version>-<hash>.zip.
 
 .DESCRIPTION
-  Builds the release binaries with "cargo build --release --workspace", stages
+  Builds the release binaries with "cargo build --release", stages
   them with the docs, examples, locales and the Chrome extension, and zips the
   staged files at the archive root.
 
@@ -89,9 +89,9 @@ try {
     if ($SkipBuild) {
         Write-Host '[info] skipping build' -ForegroundColor Cyan
     } else {
-        Write-Host '[info] cargo build --release --workspace' -ForegroundColor Cyan
+        Write-Host '[info] cargo build --release' -ForegroundColor Cyan
         $ErrorActionPreference = 'Continue'
-        cargo build --release --workspace
+        cargo build --release
         $buildExit = $LASTEXITCODE
         $ErrorActionPreference = 'Stop'
         if ($buildExit -ne 0) { throw "cargo build failed (exit code $buildExit)" }

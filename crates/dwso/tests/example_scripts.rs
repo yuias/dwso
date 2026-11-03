@@ -19,7 +19,7 @@ const EVENTS: [HookEvent; 6] = [
 
 #[test]
 fn every_example_script_loads_and_registers_a_handler() {
-    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("examples/scripts");
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/scripts");
     let mut scripts: Vec<_> = std::fs::read_dir(&dir)
         .unwrap()
         .map(|entry| entry.unwrap().path())

@@ -1,5 +1,5 @@
 [workspace]
-members = [".", "bridge", "ipc"]
+members = ["crates/*"]
 resolver = "3"
 
 [workspace.package]
@@ -7,86 +7,6 @@ version = "0.1.1"
 edition = "2024"
 license = "MIT"
 repository = "https://github.com/yuias/dwso"
-
-[package]
-name = "dwso"
-version.workspace = true
-edition.workspace = true
-license.workspace = true
-repository.workspace = true
-authors = ["yuinshiel.as"]
-description = "Classic-style download manager"
-homepage = "https://github.com/yuias/dwso"
-
-[lib]
-path = "src/lib.rs"
-
-[[bin]]
-name = "dwso"
-path = "src/main.rs"
-
-[dependencies]
-# TUI
-ratatui = "0.30"
-crossterm = { version = "0.29", features = ["event-stream", "bracketed-paste"] }
-unicode-width = "0.2"
-textwrap = "0.16"
-
-# HTTP
-reqwest = { version = "0.13", features = ["stream", "gzip", "brotli", "rustls"] }
-tokio = { version = "1", features = ["full"] }
-futures-util = "0.3"
-
-# JavaScript Engine (V8 via deno_core)
-deno_core = "0.413"
-
-# Control protocol shared with the bridge
-dwso-ipc = { path = "ipc" }
-
-# Serialization
-serde = { version = "1", features = ["derive"] }
-serde_json = "1"
-toml = "1.0"
-
-# File handling
-filetime = "0.2"
-chrono = { version = "0.4", features = ["serde"] }
-
-# Utility
-uuid = { version = "1", features = ["v4", "serde"] }
-url = "2"
-percent-encoding = "2"
-thiserror = "2"
-anyhow = "1"
-tracing = "0.1"
-tracing-subscriber = { version = "0.3", features = ["json"] }
-regex = "1"
-dirs = "7.0"
-base64 = "0.23"
-
-# Clipboard
-arboard = "3"
-
-# CLI
-clap = { version = "4.6", features = ["derive", "color", "suggestions"] }
-
-[dev-dependencies]
-# Async testing
-tokio = { version = "1", features = ["full", "test-util"] }
-
-# HTTP mocking
-wiremock = "0.6"
-
-# Better assertions
-pretty_assertions = "1.4"
-
-# Temporary files
-tempfile = "3.8"
-serial_test = "4.0.1"
-
-[target.'cfg(windows)'.dependencies]
-windows = { version = "0.62", features = ["Win32_Foundation", "Win32_UI_Shell", "Win32_System_Threading", "Win32_System_Pipes", "Win32_Security"] }
-winreg = "0.56"
 
 [profile.release]
 lto = true

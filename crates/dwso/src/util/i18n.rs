@@ -12,8 +12,8 @@ use std::io;
 use std::path::Path;
 use std::sync::{Arc, LazyLock, PoisonError, RwLock};
 
-const EN: &str = include_str!("../../locales/en.toml");
-const JA: &str = include_str!("../../locales/ja.toml");
+const EN: &str = include_str!("../../../../locales/en.toml");
+const JA: &str = include_str!("../../../../locales/ja.toml");
 
 type Messages = HashMap<String, String>;
 

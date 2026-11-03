@@ -122,7 +122,7 @@ Requirements: Windows with the MSVC toolchain, and a Rust toolchain that
 supports edition 2024.
 
 ```powershell
-cargo build --release --workspace
+cargo build --release
 ```
 
 This builds `dwso.exe` and `dwso-bridge.exe`. The first build downloads a
@@ -135,15 +135,15 @@ Import-Module VSSetup
 $vs = Get-VSSetupInstance | Select-Object -First 1
 Enter-VsDevShell -VsInstallPath $vs.InstallationPath -DevCmdArguments '-arch=x64 -host_arch=x64'
 $env:V8_FROM_SOURCE = '1'
-cargo build --release --workspace
+cargo build --release
 ```
 
 ## Development
 
 ```powershell
-cargo build --workspace
-cargo test --workspace
-cargo clippy --workspace --all-targets -- -D warnings
+cargo build
+cargo test
+cargo clippy --all-targets -- -D warnings
 ```
 
 Tests never touch the real config directory or the environment of the test
@@ -158,19 +158,22 @@ binary.
 workspace `Cargo.toml`; the script copies it into the extension's
 `manifest.json` in the archive.
 
+The workspace has three crates under `crates/`. Paths below `src/` are in
+`crates/dwso/`.
+
 | Directory               | Role |
 |-------------------------|------|
-| `src/main.rs`, `bridge/` | The two programs (`dwso`, `dwso-bridge`) |
-| `ipc/`                  | The `dwso-ipc` crate shared by both programs: control protocol, named pipe server and client, config directory, task model, file name rules |
+| `crates/dwso`, `crates/dwso-bridge` | The two programs (`dwso`, `dwso-bridge`) |
+| `crates/dwso-ipc`       | The `dwso-ipc` crate shared by both programs: control protocol, named pipe server and client, config directory, task model, file name rules |
 | `src/cli`               | Command tree, routing, daemon, bridge install |
 | `src/tui`, `src/ui`, `src/app/keybindings.rs` | The terminal UI, the commands it calls, key bindings |
 | `src/host.rs`           | Handles control requests for the engine; used by the TUI and the daemon |
 | `src/download`          | Queues, retries, circuit breaker, one download attempt, HTTP client |
-| `src/file`              | Moving files, file metadata (file names are in `ipc/`) |
+| `src/file`              | Moving files, file metadata (file names are in `dwso-ipc`) |
 | `src/script`            | Script engine; `vm.rs` is the only interface to the JavaScript runtime, `vm_deno.rs` implements it on deno_core |
 | `src/app`               | Settings, `config.toml`, logging |
 | `src/ipc`               | Re-exports the pipe code from `dwso-ipc` |
-| `src/util`, `locales`   | URL helpers, messages (`i18n.rs`) |
+| `src/util`, `locales`   | URL helpers, messages (`i18n.rs`; the message files are in the root `locales/`) |
 
 ## License
 

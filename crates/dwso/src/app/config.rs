@@ -1028,7 +1028,7 @@ mod tests {
 
     #[test]
     fn example_config_values_equal_the_defaults() {
-        let example = include_str!("../../examples/config.example.toml");
+        let example = include_str!("../../../../examples/config.example.toml");
         let cfg = Config::parse(example, "config.example.toml").unwrap();
         // `default_directory` is commented out in the file, so it comes from
         // the same platform lookup as the defaults.
