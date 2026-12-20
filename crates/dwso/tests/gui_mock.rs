@@ -3,10 +3,14 @@
 //! returns its problems, so a test below can run it on a bad sample and show
 //! that it fails.
 //!
-//! The mock is built page by page. `PENDING_*` lists what no page uses yet: a
-//! listed item must be unused, and an unlisted item must be used, so a list can
-//! only shrink as pages are added.
+//! Every token, state, intent and settings field must be used by a page; what a
+//! page lacks is reported as missing.
 
+use dwso::app::config::ValidationError;
+use dwso::tui::state::{ApplicationSettingsField, SettingsField};
+use dwso::ui::command_i18n::localize_command_error;
+use dwso::ui::commands::CommandError;
+use dwso::util::i18n::Translator;
 use regex::Regex;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
@@ -51,14 +55,6 @@ const NO_CONTROL: &[(&str, &str)] = &[(
     "sent when the selection changes; the rows are the controls",
 )];
 
-/// Intents that no page has a control for yet.
-const PENDING_INTENTS: &[&str] = &[
-    "apply_settings",
-    "delete_folder",
-    "reload_config",
-    "reload_scripts",
-];
-
 /// Roles of a control that stays in the window and sends no intent.
 const UI_ROLES: &[&str] = &[
     "menu",
@@ -88,14 +84,55 @@ const CONTROL_CLASSES: &[&str] = &[
     "column-edge",
 ];
 
-/// States that no page links yet. `<page>` is the default state of a page in
-/// both themes; `<page>#<key>` is every non-default value of that key in both
-/// themes.
-const PENDING_STATES: &[&str] = &[
-    "settings.html",
-    "settings.html#density",
-    "settings.html#tab",
-    "settings.html#state",
+/// The control that fits each application field of the settings dialog.
+const APP_KINDS: &[(&str, &str)] = &[
+    ("language", "select"),
+    ("skip_download_preview", "check"),
+    ("user_agent", "text"),
+    ("referrer_policy", "select"),
+    ("retry_count", "number"),
+    ("max_concurrent", "number"),
+    ("max_concurrent_per_folder", "number"),
+    ("max_active_folders", "number"),
+    ("scripts_enabled", "check"),
+    ("default_directory", "text"),
+];
+
+/// The same for the fields of a folder. The headers are shown and not edited.
+const FOLDER_KINDS: &[(&str, &str)] = &[
+    ("folder_name", "text"),
+    ("folder_save_path", "text"),
+    ("folder_auto_date", "check"),
+    ("folder_auto_start", "check"),
+    ("folder_prevent_duplicate_url", "check"),
+    ("folder_scripts", "select"),
+    ("folder_max_concurrent", "number"),
+    ("folder_user_agent", "text"),
+    ("folder_referrer_policy", "select"),
+    ("folder_headers", "readonly"),
+];
+
+/// The keys of the `[gui]` table and `on_close`, which no field enum lists yet:
+/// name, tab and control.
+const GUI_FIELDS: &[(&str, &str, &str)] = &[
+    ("theme", "appearance", "select"),
+    ("density", "appearance", "select"),
+    ("font_family", "appearance", "select"),
+    ("font_size", "appearance", "number"),
+    ("log_font_family", "appearance", "select"),
+    ("log_font_size", "appearance", "number"),
+    // What the window does on close is behaviour, so it sits with the other
+    // behaviour of the application and not with the looks.
+    ("on_close", "general", "select"),
+];
+
+/// Folder fields that can take the application's value, so they show it and can
+/// go back to it.
+const INHERITING_FOLDER_FIELDS: &[&str] = &[
+    "folder_scripts",
+    "folder_max_concurrent",
+    "folder_user_agent",
+    "folder_referrer_policy",
 ];
 
 /// The regions of the main window, as the class of the element that holds each.
@@ -109,12 +146,6 @@ const MAIN_REGIONS: &[&str] = &[
     "log-pane",
     "status-bar",
 ];
-
-/// Keys of `main.html` that no page draws yet. None of their values may be used.
-const PENDING_MAIN_KEYS: &[&str] = &[];
-
-/// Tokens that no file reads yet.
-const PENDING_TOKENS: &[&str] = &["settings-height", "settings-width", "well"];
 
 const REQUIRED_SHARED: &str = "font-ui font-log text-sm text-md text-lg leading-md \
     weight-regular weight-strong space-1 space-2 space-3 space-4 space-5 space-6 \
@@ -985,35 +1016,16 @@ fn link_problems(name: &str, text: &str) -> Vec<String> {
     problems
 }
 
-// ---------------------------------------------------- PENDING lists
+// ------------------------------------------------------ what is missing
 
-/// For each item, how many of its `total` requirements are met. A listed item
-/// must have none met; an unlisted item must have all met.
-fn pending_problems(
-    kind: &str,
-    items: &BTreeMap<String, (usize, usize)>,
-    pending: &[&str],
-) -> Vec<String> {
-    let mut problems = Vec::new();
-    for (item, &(have, total)) in items {
-        let listed = pending.contains(&item.as_str());
-        if listed && have > 0 {
-            problems.push(format!(
-                "{kind} {item} is used ({have} of {total}); remove it from the PENDING list"
-            ));
-        }
-        if !listed && have < total {
-            problems.push(format!(
-                "{kind} {item} is missing ({have} of {total}) and is not in the PENDING list"
-            ));
-        }
-    }
-    for item in pending {
-        if !items.contains_key(*item) {
-            problems.push(format!("PENDING lists {kind} {item}, which does not exist"));
-        }
-    }
-    problems
+/// For each item, how many of its `total` requirements are met; every item
+/// must have all of them.
+fn unmet_problems(kind: &str, items: &BTreeMap<String, (usize, usize)>) -> Vec<String> {
+    items
+        .iter()
+        .filter(|&(_, &(have, total))| have < total)
+        .map(|(item, &(have, total))| format!("{kind} {item} is missing ({have} of {total})"))
+        .collect()
 }
 
 fn token_items(tokens: &Tokens, used: &BTreeSet<String>) -> BTreeMap<String, (usize, usize)> {
@@ -1277,9 +1289,6 @@ fn no_control_problems(found: &BTreeSet<String>) -> Vec<String> {
         if found.contains(*name) {
             problems.push(format!("`{name}` has a control; remove it from NO_CONTROL"));
         }
-        if PENDING_INTENTS.contains(name) {
-            problems.push(format!("`{name}` is in NO_CONTROL and in PENDING_INTENTS"));
-        }
         if reason.is_empty() {
             problems.push(format!("NO_CONTROL gives no reason for `{name}`"));
         }
@@ -1307,13 +1316,12 @@ fn region_problems(html: &str) -> Vec<String> {
 
 /// A state value is drawn when a `data-when-<key>` or `data-unless-<key>`
 /// attribute of the page names it, or a stylesheet selects `[data-<key>='<value>']`.
-/// Every non-default value of a key is drawn, except for the keys in `pending`,
-/// where no value is.
+/// Every non-default value of every key is drawn.
 fn state_use_problems(
+    page: &str,
     html: &str,
     css: &str,
     keys: &BTreeMap<String, Vec<String>>,
-    pending: &[&str],
 ) -> Vec<String> {
     let html = strip_html_comments(html);
     let css = strip_css_comments(css);
@@ -1330,15 +1338,8 @@ fn state_use_problems(
             .collect();
         for value in &values[1..] {
             let selected = css.contains(&format!("[data-{key}='{value}']"));
-            let drawn = named.contains(value) || selected;
-            let listed = pending.contains(&key.as_str());
-            if listed && drawn {
-                problems.push(format!(
-                    "main.html draws {key}={value}, but `{key}` is in PENDING_MAIN_KEYS"
-                ));
-            }
-            if !listed && !drawn {
-                problems.push(format!("main.html does not draw {key}={value}"));
+            if !named.contains(value) && !selected {
+                problems.push(format!("{page} does not draw {key}={value}"));
             }
         }
     }
@@ -1399,6 +1400,500 @@ fn dialog_problems(html: &str, values: &[String]) -> Vec<String> {
     problems
 }
 
+// --------------------------------------------------------- settings
+
+/// `MaxConcurrentPerFolder` as `max_concurrent_per_folder`.
+fn snake_case(name: &str) -> String {
+    let mut out = String::new();
+    for (index, c) in name.chars().enumerate() {
+        if c.is_uppercase() {
+            if index > 0 {
+                out.push('_');
+            }
+            out.extend(c.to_lowercase());
+        } else {
+            out.push(c);
+        }
+    }
+    out
+}
+
+/// What the program says about a field: its label and tab, from the field lists
+/// of the program, and the texts of the two states.
+struct Expected {
+    /// name, label, tab, needs a restart
+    app: Vec<(String, String, String, bool)>,
+    /// name, label
+    folder: Vec<(String, String)>,
+    rejected: String,
+    delete_title: String,
+}
+
+fn expected() -> Expected {
+    let en = Translator::new("en", None);
+    let app = ApplicationSettingsField::all()
+        .into_iter()
+        .map(|field| {
+            let tab = en.t(field.section().label_key());
+            (
+                snake_case(&format!("{field:?}")),
+                en.t(field.label_key()),
+                tab.to_lowercase(),
+                field.requires_restart(),
+            )
+        })
+        .collect();
+    let folder = SettingsField::all()
+        .into_iter()
+        .map(|field| (snake_case(&format!("{field:?}")), en.t(field.label_key())))
+        .collect();
+    // The failing command is the one that sets `max active folders` to 2, with
+    // 2 per folder and 3 downloads in all
+    let validation = ValidationError::ConcurrencyConstraint {
+        max_concurrent: 3,
+        per_folder: 2,
+        parallel: 2,
+        calculated: 4,
+    };
+    let rejected = localize_command_error(
+        &en,
+        &CommandError::ValidationFailed {
+            error: validation.to_string(),
+        },
+    );
+    let delete_title = en.t_args("confirm-delete-folder", &[("name", &"Music")]);
+    Expected {
+        app,
+        folder,
+        rejected,
+        delete_title,
+    }
+}
+
+/// Whether `inner` is a slice of `outer` (they come from the same string).
+fn inside(outer: &str, inner: &str) -> bool {
+    let (start, end) = (
+        outer.as_ptr() as usize,
+        outer.as_ptr() as usize + outer.len(),
+    );
+    let at = inner.as_ptr() as usize;
+    at >= start && at + inner.len() <= end
+}
+
+/// One form row of the page: the text from its opening tag to the next row or
+/// the end of its group.
+struct Row<'a> {
+    open: &'a str,
+    text: &'a str,
+}
+
+fn settings_rows(html: &str) -> Vec<Row<'_>> {
+    let boundary = re(
+        r#"<div class="setting(?: [^"]*)?"[^>]*>|<div class="settings-[a-z-]+"|<div class="settings-panel[^"]*"|<p class="restart-legend|<div class="dialog-footer|<div class="dialog-layer"#,
+    );
+    let starts: Vec<_> = boundary.find_iter(html).collect();
+    let mut rows = Vec::new();
+    for (index, found) in starts.iter().enumerate() {
+        if !found.as_str().starts_with("<div class=\"setting")
+            || found.as_str().contains("settings-")
+        {
+            continue;
+        }
+        let end = starts
+            .get(index + 1)
+            .map_or(html.len(), |next| next.start());
+        rows.push(Row {
+            open: found.as_str(),
+            text: &html[found.start()..end],
+        });
+    }
+    rows
+}
+
+/// The kind of the first control of a row.
+fn control_kind(row: &str) -> Option<&'static str> {
+    for tag in re(r"<[a-z]+\s([^>]*)>").captures_iter(row) {
+        let Some(classes) = attribute(&format!(" {}", &tag[1]), "class") else {
+            continue;
+        };
+        let classes: Vec<&str> = classes.split_whitespace().collect();
+        for (class, kind) in [
+            ("number-box", "number"),
+            ("select", "select"),
+            ("check", "check"),
+            ("field", "text"),
+            ("header-list", "readonly"),
+        ] {
+            if classes.contains(&class) {
+                return Some(kind);
+            }
+        }
+    }
+    None
+}
+
+fn row_label(row: &str) -> String {
+    let label = re(r#"(?s)<span class="field-label">(.*?)</span><div class="setting-control""#)
+        .captures(row)
+        .map_or(String::new(), |c| c[1].to_string());
+    re(r"<[^>]*>")
+        .replace_all(&label, "")
+        .trim_end_matches('*')
+        .trim()
+        .to_string()
+}
+
+fn unescaped(text: &str) -> String {
+    text.replace("&lt;", "<")
+        .replace("&gt;", ">")
+        .replace("&quot;", "\"")
+        .replace("&amp;", "&")
+}
+
+/// The part of `html` between the opening tags that start with `prefix`, each
+/// with the value of its attribute `by`.
+fn sections<'a>(html: &'a str, prefix: &str, by: &str, stop: &[&str]) -> Vec<(String, &'a str)> {
+    let mut marks: Vec<(usize, Option<String>)> = Vec::new();
+    for (at, _) in html.match_indices(prefix) {
+        let tag_end = html[at..].find('>').map_or(html.len(), |n| at + n);
+        marks.push((at, attribute(&html[at..tag_end], by)));
+    }
+    for word in stop {
+        for (at, _) in html.match_indices(word) {
+            marks.push((at, None));
+        }
+    }
+    marks.sort_by_key(|(at, _)| *at);
+    let mut out = Vec::new();
+    for (index, (at, value)) in marks.iter().enumerate() {
+        if let Some(value) = value {
+            let end = marks.get(index + 1).map_or(html.len(), |(next, _)| *next);
+            out.push((value.clone(), &html[*at..end]));
+        }
+    }
+    out
+}
+
+/// What the settings page must hold: every field of the program with the control
+/// that fits it and the program's label, on its tab; a restart mark on exactly
+/// the fields that need a restart, explained once on a tab; the folder editor
+/// with inheritance, the default folder locked and the headers read-only; the
+/// scripts; the footer; and the two states with the program's own texts.
+fn settings_problems(html: &str, tabs: &[String]) -> Vec<String> {
+    let html = strip_html_comments(html);
+    let want = expected();
+    let mut problems = Vec::new();
+    let rows = settings_rows(&html);
+
+    let panels = sections(
+        &html,
+        "<div class=\"settings-panel",
+        "data-when-tab",
+        &["<div class=\"dialog-footer"],
+    );
+    let panel_of = |row: &Row<'_>| {
+        panels
+            .iter()
+            .find(|(_, text)| inside(text, row.text))
+            .map(|(tab, _)| tab.clone())
+    };
+
+    // Application fields and the `[gui]` keys: each once, on its tab
+    let mut seen_app = BTreeMap::new();
+    let mut seen_gui = BTreeMap::new();
+    for row in &rows {
+        let tab = panel_of(row).unwrap_or_default();
+        if let Some(name) = attribute(row.open, "data-field") {
+            seen_app.insert(name, (tab, row));
+        } else if let Some(name) = attribute(row.open, "data-gui-field") {
+            seen_gui.insert(name, (tab, row));
+        }
+    }
+    for (name, label, tab, restart) in &want.app {
+        let Some((found_tab, row)) = seen_app.get(name) else {
+            problems.push(format!("settings.html has no row for the field `{name}`"));
+            continue;
+        };
+        let kind = APP_KINDS.iter().find(|(n, _)| n == name).map(|(_, k)| *k);
+        if kind.is_none() {
+            problems.push(format!("APP_KINDS names no control for `{name}`"));
+        }
+        if control_kind(row.text) != kind {
+            problems.push(format!(
+                "`{name}` is a {:?}, the page draws {:?}",
+                kind,
+                control_kind(row.text)
+            ));
+        }
+        if found_tab != tab {
+            problems.push(format!("`{name}` is on the tab `{found_tab}`, not `{tab}`"));
+        }
+        if row_label(row.text).to_lowercase() != label.to_lowercase() {
+            problems.push(format!(
+                "`{name}` is labelled `{}`, the program says `{label}`",
+                row_label(row.text)
+            ));
+        }
+        if row.text.contains("class=\"restart-mark\"") != *restart {
+            problems.push(format!(
+                "`{name}` {} a restart mark",
+                if *restart { "lacks" } else { "must not have" }
+            ));
+        }
+    }
+    for name in seen_app.keys() {
+        if !want.app.iter().any(|(n, ..)| n == name) {
+            problems.push(format!("settings.html draws `{name}`, which is no field"));
+        }
+    }
+    for (name, tab, kind) in GUI_FIELDS {
+        match seen_gui.get(*name) {
+            None => problems.push(format!("settings.html has no row for `{name}`")),
+            Some((found_tab, row)) => {
+                if found_tab != tab {
+                    problems.push(format!("`{name}` is on the tab `{found_tab}`, not `{tab}`"));
+                }
+                if control_kind(row.text) != Some(kind) {
+                    problems.push(format!("`{name}` is not drawn as a {kind}"));
+                }
+            }
+        }
+    }
+    for name in seen_gui.keys() {
+        if !GUI_FIELDS.iter().any(|(n, ..)| n == name) {
+            problems.push(format!("settings.html draws `{name}`, which is no GUI key"));
+        }
+    }
+
+    // A restart mark is explained once on its tab, and only there
+    for (tab, text) in &panels {
+        let marks = text.matches("class=\"restart-mark\"").count();
+        let legends = text.matches("class=\"restart-legend\"").count();
+        if (marks > 0) != (legends == 1) || legends > 1 {
+            problems.push(format!(
+                "the tab `{tab}` has {marks} restart marks and {legends} explanations"
+            ));
+        }
+    }
+
+    // The folder editor: one editor per folder, each with every field
+    let editors = sections(
+        &html,
+        "<div class=\"settings-editor\"",
+        "data-folder",
+        &["<div class=\"settings-panel", "<div class=\"dialog-footer"],
+    );
+    for needed in ["default", "Music"] {
+        if !editors.iter().any(|(name, _)| name == needed) {
+            problems.push(format!("settings.html has no folder editor for `{needed}`"));
+        }
+    }
+    for (folder, text) in &editors {
+        let rows: Vec<&Row<'_>> = rows.iter().filter(|r| inside(text, r.text)).collect();
+        let named = |name: &str| {
+            rows.iter()
+                .find(|r| attribute(r.open, "data-folder-field").as_deref() == Some(name))
+        };
+        for (name, label) in &want.folder {
+            let Some(row) = named(name) else {
+                problems.push(format!("the editor of `{folder}` has no row for `{name}`"));
+                continue;
+            };
+            let kind = FOLDER_KINDS
+                .iter()
+                .find(|(n, _)| n == name)
+                .map(|(_, k)| *k);
+            if kind.is_none() {
+                problems.push(format!("FOLDER_KINDS names no control for `{name}`"));
+            }
+            if control_kind(row.text) != kind {
+                problems.push(format!(
+                    "`{name}` in `{folder}` is a {:?}, the page draws {:?}",
+                    kind,
+                    control_kind(row.text)
+                ));
+            }
+            if row_label(row.text).to_lowercase() != label.to_lowercase() {
+                problems.push(format!(
+                    "`{name}` is labelled `{}`, the program says `{label}`",
+                    row_label(row.text)
+                ));
+            }
+            let inheriting = INHERITING_FOLDER_FIELDS.contains(&name.as_str());
+            let mode = attribute(row.open, "data-inherit");
+            match (inheriting, mode.as_deref()) {
+                (true, Some("inherited")) if !row.text.contains(">Inherited<") => problems.push(
+                    format!("`{name}` in `{folder}` inherits but does not say so"),
+                ),
+                (true, Some("override")) if !row.text.contains(">Inherit</button>") => problems
+                    .push(format!(
+                        "`{name}` in `{folder}` is its own but cannot go back to inheriting"
+                    )),
+                (true, Some("inherited" | "override")) => {}
+                (true, _) => problems.push(format!(
+                    "`{name}` in `{folder}` does not show whether it inherits"
+                )),
+                (false, Some(_)) => problems.push(format!(
+                    "`{name}` cannot inherit, but the page says it does"
+                )),
+                (false, None) => {}
+            }
+        }
+        for row in &rows {
+            if let Some(name) = attribute(row.open, "data-folder-field")
+                && !want.folder.iter().any(|(n, _)| *n == name)
+            {
+                problems.push(format!("the editor of `{folder}` draws `{name}`, no field"));
+            }
+        }
+        if named("folder_headers")
+            .is_some_and(|r| r.text.contains("<input") || r.text.contains("<button"))
+        {
+            problems.push(format!("the headers of `{folder}` can be edited"));
+        }
+        let script_rows: Vec<_> = rows
+            .iter()
+            .filter(|r| attribute(r.open, "data-folder-script").is_some())
+            .collect();
+        for mode in ["inherited", "override"] {
+            if !script_rows
+                .iter()
+                .any(|r| attribute(r.open, "data-inherit").as_deref() == Some(mode))
+            {
+                problems.push(format!(
+                    "the editor of `{folder}` has no script file that is {mode}"
+                ));
+            }
+        }
+        // The default folder cannot be renamed; any other can
+        let name_locked = named("folder_name").is_some_and(|r| r.text.contains(" disabled"));
+        if name_locked != (folder == "default") {
+            problems.push(format!(
+                "the name of `{folder}` is {}",
+                if name_locked { "locked" } else { "free" }
+            ));
+        }
+    }
+    let delete_buttons: Vec<&str> =
+        re(r#"<button class="btn" data-ui="dialog"([^>]*)>Delete</button>"#)
+            .captures_iter(&html)
+            .map(|c| c.get(1).map_or("", |m| m.as_str()))
+            .collect();
+    if !delete_buttons.iter().any(|a| a.contains("disabled"))
+        || !delete_buttons.iter().any(|a| !a.contains("disabled"))
+    {
+        problems.push("the Delete button is locked for the default folder only".to_string());
+    }
+    if !html.contains("data-intent=\"create_folder\">New<") {
+        problems.push("the Folders tab has no New button".to_string());
+    }
+
+    // Scripts: the files with their state, and the reload
+    let files = rows
+        .iter()
+        .filter(|r| attribute(r.open, "data-script").as_deref() == Some("app"))
+        .count();
+    if files < 2 {
+        problems.push("the Scripts tab lists fewer than two script files".to_string());
+    }
+    if !html.contains("data-intent=\"reload_scripts\">Reload scripts<") {
+        problems.push("the Scripts tab has no Reload scripts button".to_string());
+    }
+
+    // One dialog, every tab, and the footer
+    if html.matches("class=\"dialog settings\"").count() != 1 {
+        problems.push("settings.html must draw one settings dialog for every tab".to_string());
+    }
+    for tab in tabs {
+        let button = format!("data-select-tab=\"{tab}\"");
+        if html.matches(&button).count() != 1 {
+            problems.push(format!(
+                "settings.html needs exactly one tab button for `{tab}`"
+            ));
+        }
+        if !panels.iter().any(|(name, _)| name == tab) {
+            problems.push(format!("settings.html has no panel for the tab `{tab}`"));
+        }
+    }
+    for (needle, what) in [
+        (
+            "data-intent=\"reload_config\">Reload config<",
+            "Reload config",
+        ),
+        ("data-intent=\"apply_settings\">OK<", "OK"),
+        ("data-ui=\"close\">Cancel<", "Cancel"),
+    ] {
+        if !html.contains(needle) {
+            problems.push(format!("the footer has no {what}"));
+        }
+    }
+
+    // The rejected value: one field, the program's text, the tab marked
+    let invalid = html.matches("aria-invalid=\"true\"").count();
+    if invalid != 1 {
+        problems.push(format!("the error state marks {invalid} fields, not one"));
+    }
+    let message = re(r#"(?s)<p class="field-message"[^>]*>(.*?)</p>"#)
+        .captures(&html)
+        .map(|c| unescaped(&c[1]));
+    if message.as_deref() != Some(want.rejected.as_str()) {
+        problems.push(format!(
+            "the rejected value says {message:?}, the program says {:?}",
+            want.rejected
+        ));
+    }
+    let rejected_on = panels
+        .iter()
+        .find(|(_, text)| text.contains("aria-invalid=\"true\""))
+        .map(|(tab, _)| tab.as_str());
+    let marked =
+        re(r#"(?s)data-select-tab="([a-z]+)">[^<]*<span class="tab-mark" data-when-state="error""#)
+            .captures(&html)
+            .map(|c| c[1].to_string());
+    if rejected_on.is_none() || marked.as_deref() != rejected_on {
+        problems.push(format!(
+            "the rejected field is on {rejected_on:?} and the marked tab is {marked:?}"
+        ));
+    }
+
+    // The confirmation: the program's title, what happens to the downloads, and
+    // Cancel as the default
+    let confirm = sections(
+        &html,
+        "<div class=\"dialog-layer\" data-when-state",
+        "data-when-state",
+        &[],
+    );
+    match confirm.as_slice() {
+        [(state, text)] if state == "delete-folder" => {
+            let title = re(r#"<h3 class="dialog-title">(.*?)</h3>"#)
+                .captures(text)
+                .map(|c| unescaped(&c[1]));
+            if title.as_deref() != Some(want.delete_title.as_str()) {
+                problems.push(format!(
+                    "the confirmation is titled {title:?}, the program says {:?}",
+                    want.delete_title
+                ));
+            }
+            if !text.contains("data-intent=\"delete_folder\"") {
+                problems
+                    .push("the confirmation has no button that sends delete_folder".to_string());
+            }
+            if !text.contains("btn btn-primary push\" data-ui=\"close\">Cancel<") {
+                problems.push("the default button of the confirmation is not Cancel".to_string());
+            }
+            if !text.contains("downloads") {
+                problems.push(
+                    "the confirmation does not say what happens to the downloads".to_string(),
+                );
+            }
+        }
+        _ => problems
+            .push("settings.html needs one confirmation for state=delete-folder".to_string()),
+    }
+    problems
+}
+
 // ================================================================ tests
 
 fn assert_clean(problems: Vec<String>) {
@@ -1455,18 +1950,14 @@ fn every_var_names_a_token() {
 }
 
 #[test]
-fn every_token_is_used_or_pending() {
+fn every_token_is_used() {
     let tokens = parse_tokens(&tokens_css()).expect("tokens.css");
     let files = read_files();
     let mut used = css_html_var_names(&files);
     for (_, js) in &files.js {
         used.extend(js_token_names(js));
     }
-    assert_clean(pending_problems(
-        "token",
-        &token_items(&tokens, &used),
-        PENDING_TOKENS,
-    ));
+    assert_clean(unmet_problems("token", &token_items(&tokens, &used)));
 }
 
 #[test]
@@ -1498,11 +1989,7 @@ fn every_state_of_mock_js_is_linked_in_both_themes() {
     let pages: Vec<&str> = files.html.iter().map(|(n, _)| n.as_str()).collect();
     let mut problems = broken_link_problems(&links, &pages);
     problems.extend(density_link_problems(&table, &links));
-    problems.extend(pending_problems(
-        "state",
-        &state_items(&table, &links),
-        PENDING_STATES,
-    ));
+    problems.extend(unmet_problems("state", &state_items(&table, &links)));
     assert_clean(problems);
 }
 
@@ -1526,11 +2013,7 @@ fn every_intent_has_a_control_or_a_reason() {
         .flat_map(|(name, html)| scan_controls(name, html).intents)
         .collect();
     let mut problems = no_control_problems(&found);
-    problems.extend(pending_problems(
-        "intent",
-        &intent_items(&found),
-        PENDING_INTENTS,
-    ));
+    problems.extend(unmet_problems("intent", &intent_items(&found)));
     assert_clean(problems);
 }
 
@@ -1558,9 +2041,58 @@ fn the_main_window_has_its_regions_and_draws_its_states() {
     let mut keys = table["main.html"].clone();
     keys.insert("density".to_string(), table["*"]["density"].clone());
     let mut problems = region_problems(&html);
-    problems.extend(state_use_problems(&html, &css, &keys, PENDING_MAIN_KEYS));
+    problems.extend(state_use_problems("main.html", &html, &css, &keys));
     problems.extend(dialog_problems(&html, &keys["dialog"]));
     assert_clean(problems);
+}
+
+#[test]
+fn the_settings_page_draws_every_field_and_both_states() {
+    let files = read_files();
+    let find = |name: &str| {
+        files
+            .html
+            .iter()
+            .find(|(n, _)| n == name)
+            .unwrap_or_else(|| panic!("{name} is missing"))
+            .1
+            .clone()
+    };
+    let js = &files
+        .js
+        .iter()
+        .find(|(n, _)| n == "mock.js")
+        .expect("mock.js")
+        .1;
+    let table = parse_states(js).unwrap_or_else(|e| panic!("{e}"));
+    let html = find("settings.html");
+    let css: String = files.css.iter().map(|(_, text)| text.as_str()).collect();
+    let mut problems = settings_problems(&html, &table["settings.html"]["tab"]);
+    problems.extend(state_use_problems(
+        "settings.html",
+        &html,
+        &css,
+        &table["settings.html"],
+    ));
+    assert_clean(problems);
+}
+
+#[test]
+fn the_field_tables_list_exactly_the_fields_of_the_program() {
+    let kinds = |table: &[(&str, &str)]| -> BTreeSet<String> {
+        table.iter().map(|(name, _)| name.to_string()).collect()
+    };
+    let app: BTreeSet<String> = ApplicationSettingsField::all()
+        .into_iter()
+        .map(|f| snake_case(&format!("{f:?}")))
+        .collect();
+    let folder: BTreeSet<String> = SettingsField::all()
+        .into_iter()
+        .map(|f| snake_case(&format!("{f:?}")))
+        .collect();
+    assert_eq!(kinds(APP_KINDS), app);
+    assert_eq!(kinds(FOLDER_KINDS), folder);
+    assert!(INHERITING_FOLDER_FIELDS.iter().all(|n| folder.contains(*n)));
 }
 
 #[test]
@@ -1815,23 +2347,12 @@ fn self_test_an_intent_without_a_control_is_found() {
         .map(|n| n.to_string())
         .collect();
     let items = intent_items(&found);
-    assert_clean(pending_problems("intent", &items, &["toggle"]));
-    // Not listed as pending and not found
     assert_caught(
-        &pending_problems("intent", &items, &[]),
+        &unmet_problems("intent", &items),
         "intent toggle is missing",
     );
-    // Listed as pending but found
     let all: BTreeSet<String> = INTENTS.iter().map(|n| n.to_string()).collect();
-    assert_caught(
-        &pending_problems("intent", &intent_items(&all), &["toggle"]),
-        "intent toggle is used",
-    );
-    // Listed but unknown
-    assert_caught(
-        &pending_problems("intent", &items, &["toggle", "nonsense"]),
-        "which does not exist",
-    );
+    assert_clean(unmet_problems("intent", &intent_items(&all)));
     // A reason for an intent that has a control is a contradiction
     assert_caught(&no_control_problems(&all), "has a control");
 }
@@ -1858,10 +2379,9 @@ const STATES = {
         link("light", "&density=comfortable"),
     ]
     .concat();
-    assert_clean(pending_problems(
+    assert_clean(unmet_problems(
         "state",
         &state_items(&table, &index_links(&complete)),
-        &[],
     ));
 
     let without_light = [
@@ -1874,13 +2394,8 @@ const STATES = {
     .concat();
     let items = state_items(&table, &index_links(&without_light));
     assert_caught(
-        &pending_problems("state", &items, &[]),
+        &unmet_problems("state", &items),
         "state main.html#dialog is missing (1 of 2)",
-    );
-    // A partly linked item cannot stay pending
-    assert_caught(
-        &pending_problems("state", &items, &["main.html#dialog"]),
-        "remove it from the PENDING list",
     );
 
     // The roomier density needs its own link for the default state
@@ -1892,10 +2407,9 @@ const STATES = {
     ]
     .concat();
     assert_caught(
-        &pending_problems(
+        &unmet_problems(
             "state",
             &state_items(&table, &index_links(&without_density)),
-            &[],
         ),
         "state main.html#density is missing (0 of 2)",
     );
@@ -1914,11 +2428,7 @@ const STATES = {
     // A link to a dialog is not the default state of the page
     let only_dialogs = [link("dark", "&dialog=add"), link("light", "&dialog=add")].concat();
     assert_caught(
-        &pending_problems(
-            "state",
-            &state_items(&table, &index_links(&only_dialogs)),
-            &["main.html#dialog"],
-        ),
+        &unmet_problems("state", &state_items(&table, &index_links(&only_dialogs))),
         "state main.html is missing (0 of 2)",
     );
     assert_caught(
@@ -1936,7 +2446,7 @@ const STATES = {
 }
 
 #[test]
-fn self_test_the_pending_rule_runs_in_both_directions_for_tokens() {
+fn self_test_an_unused_token_is_found() {
     let used: BTreeSet<String> = ["a".to_string()].into();
     let tokens = Tokens {
         shared: [
@@ -1947,15 +2457,9 @@ fn self_test_the_pending_rule_runs_in_both_directions_for_tokens() {
         ..Tokens::default()
     };
     let items = token_items(&tokens, &used);
-    assert_clean(pending_problems("token", &items, &["b"]));
-    assert_caught(
-        &pending_problems("token", &items, &[]),
-        "token b is missing",
-    );
-    assert_caught(
-        &pending_problems("token", &items, &["a", "b"]),
-        "token a is used",
-    );
+    assert_caught(&unmet_problems("token", &items), "token b is missing");
+    let all_used: BTreeSet<String> = ["a".to_string(), "b".to_string()].into();
+    assert_clean(unmet_problems("token", &token_items(&tokens, &all_used)));
 }
 
 #[test]
@@ -1984,28 +2488,23 @@ fn self_test_a_missing_region_or_an_undrawn_state_is_found() {
         ),
     ]
     .into();
-    let drawn = r#"<div data-when-drag="row"></div>"#;
-    assert_clean(state_use_problems(drawn, "", &keys, &["menu"]));
+    let drawn = r#"<div data-when-drag="row"></div><div data-unless-menu="file"></div>"#;
+    assert_clean(state_use_problems("a.html", drawn, "", &keys));
     assert_caught(
-        &state_use_problems("<div></div>", "", &keys, &["menu"]),
-        "does not draw drag=row",
+        &state_use_problems("a.html", "<div></div>", "", &keys),
+        "a.html does not draw drag=row",
+    );
+    assert_caught(
+        &state_use_problems("a.html", r#"<div data-when-drag="row"></div>"#, "", &keys),
+        "does not draw menu=file",
     );
     // A value that only a stylesheet selects is drawn too
     assert_clean(state_use_problems(
-        "<div></div>",
+        "a.html",
+        r#"<div data-when-menu="file"></div>"#,
         ":root[data-drag='row'] .a { color: red }",
         &keys,
-        &["menu"],
     ));
-    assert_caught(
-        &state_use_problems(
-            &format!(r#"{drawn}<div data-unless-menu="file"></div>"#),
-            "",
-            &keys,
-            &["menu"],
-        ),
-        "`menu` is in PENDING_MAIN_KEYS",
-    );
 }
 
 #[test]
@@ -2053,6 +2552,147 @@ fn self_test_a_duration_in_the_old_form_or_a_broken_dialog_is_found() {
             &values,
         ),
         "`add` lacks a default button",
+    );
+}
+
+#[test]
+fn self_test_a_wrong_settings_page_is_found() {
+    let files = read_files();
+    let page = files
+        .html
+        .iter()
+        .find(|(n, _)| n == "settings.html")
+        .expect("settings.html")
+        .1
+        .clone();
+    let tabs: Vec<String> = ["general", "downloads", "scripts", "folders", "appearance"]
+        .map(String::from)
+        .to_vec();
+    assert_clean(settings_problems(&page, &tabs));
+
+    let broken = |from: &str, to: &str| settings_problems(&changed(&page, from, to), &tabs);
+
+    // A field that is gone, and one that is on the wrong tab
+    assert_caught(
+        &broken("data-field=\"retry_count\"", "data-field=\"retry_counter\""),
+        "no row for the field `retry_count`",
+    );
+    assert_caught(
+        &broken("data-field=\"retry_count\"", "data-field=\"retry_counter\""),
+        "`retry_counter`, which is no field",
+    );
+    assert_caught(
+        &broken(
+            "data-gui-field=\"on_close\"",
+            "data-gui-field=\"on_closing\"",
+        ),
+        "no row for `on_close`",
+    );
+    // A control that does not fit the type: the language as a text field
+    let language = r#"<span class="field-label">Language</span><div class="setting-control"><button class="select""#;
+    assert_caught(
+        &broken(
+            language,
+            &language.replace("class=\"select\"", "class=\"field\""),
+        ),
+        "`language` is a Some(\"select\"), the page draws Some(\"text\")",
+    );
+    // A label that is not the program's
+    assert_caught(
+        &broken(">Retry count<", ">Tries<"),
+        "`retry_count` is labelled `Tries`",
+    );
+    // A restart mark on the wrong field, or none, or no explanation
+    assert_caught(
+        &broken(
+            "<span class=\"field-label\">Language</span>",
+            "<span class=\"field-label\">Language<span class=\"restart-mark\">*</span></span>",
+        ),
+        "`language` must not have a restart mark",
+    );
+    assert_caught(
+        &broken(
+            "<span class=\"field-label\">Retry count<span class=\"restart-mark\" title=\"Restart required\">*</span>",
+            "<span class=\"field-label\">Retry count",
+        ),
+        "`retry_count` lacks a restart mark",
+    );
+    assert_caught(
+        &broken("<p class=\"restart-legend\">", "<p class=\"legend\">"),
+        "restart marks and 0 explanations",
+    );
+    // An inheriting folder field that does not say so, and one that cannot go back
+    assert_caught(
+        &broken(
+            "data-inherit=\"inherited\" data-folder-field=\"folder_user_agent\"",
+            "data-inherit=\"override\" data-folder-field=\"folder_user_agent\"",
+        ),
+        "`folder_user_agent` in `default` is its own but cannot go back to inheriting",
+    );
+    assert_caught(
+        &broken(
+            "data-inherit=\"override\" data-folder-field=\"folder_max_concurrent\"",
+            "data-folder-field=\"folder_max_concurrent\"",
+        ),
+        "`folder_max_concurrent` in `default` does not show whether it inherits",
+    );
+    // The default folder must stay locked, and the headers must stay read-only
+    assert_caught(
+        &broken(
+            "<input class=\"field\" type=\"text\" value=\"default\" disabled",
+            "<input class=\"field\" type=\"text\" value=\"default\"",
+        ),
+        "the name of `default` is free",
+    );
+    assert_caught(
+        &broken(
+            "<div class=\"header-list\" aria-readonly=\"true\">",
+            "<div class=\"header-list\"><input class=\"field\">",
+        ),
+        "the headers of `default` can be edited",
+    );
+    // The rejected value: another text, a second rejected field, the tab not marked
+    assert_caught(
+        &broken("= 4 &gt; max", "= 5 &gt; max"),
+        "the rejected value says",
+    );
+    assert_caught(
+        &broken(
+            "value=\"3\" aria-label=\"Retry count\"",
+            "value=\"3\" aria-invalid=\"true\" aria-label=\"Retry count\"",
+        ),
+        "marks 2 fields, not one",
+    );
+    assert_caught(
+        &broken(
+            "<span class=\"tab-mark\" data-when-state=\"error\">",
+            "<span class=\"tab-mark\" data-when-state=\"unknown\">",
+        ),
+        "the marked tab is None",
+    );
+    // The confirmation: the title, and Cancel as the default
+    assert_caught(
+        &broken("Delete folder 'Music'?", "Delete folder 'Movies'?"),
+        "the confirmation is titled",
+    );
+    assert_caught(
+        &broken(
+            "btn btn-primary push\" data-ui=\"close\">Cancel<",
+            "btn push\" data-ui=\"close\">Cancel<",
+        ),
+        "the default button of the confirmation is not Cancel",
+    );
+    // A tab without a panel, and a footer without OK
+    assert_caught(
+        &broken("data-when-tab=\"appearance\"", "data-when-tab=\"look\""),
+        "no panel for the tab `appearance`",
+    );
+    assert_caught(
+        &broken(
+            "data-intent=\"apply_settings\">OK<",
+            "data-ui=\"close\">OK<",
+        ),
+        "the footer has no OK",
     );
 }
 

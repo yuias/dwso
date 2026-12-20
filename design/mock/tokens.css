@@ -69,8 +69,8 @@
   --dialog-padding: 16px; /* edge of the dialog surface */
   --dialog-control-height: 28px; /* a field inside a dialog */
   --dialog-button-height: 28px; /* a dialog button; the same height as a field so they line up in one row */
-  --settings-width: 760px; /* the settings dialog, with its tab list and field columns */
-  --settings-height: 540px; /* the settings dialog */
+  --settings-width: 800px; /* the settings dialog: the folder list, the labels and the controls of the folder editor, and a column for the inherit button */
+  --settings-height: 620px; /* the settings dialog, one size for every tab; the Folders tab is the tallest, with ten fields, three script files and the headers */
 }
 
 /*

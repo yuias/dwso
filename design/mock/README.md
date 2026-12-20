@@ -21,7 +21,8 @@ little roomier (26 px rows) with the same text size and colours.
 | `parts.css` | every part in every state, and the layout of the gallery sheets |
 | `window.css` | placement of the regions of the main window, no values |
 | `index.html`, `gallery.html` | the index of every linked state, and every part in every state |
-| `main.html` | the main window with its menus, dialogs and drop feedback; `settings.html` (the settings) is not written yet |
+| `main.html` | the main window with its menus, dialogs and drop feedback |
+| `settings.html` | the settings dialog over the main window, every tab, and its two states |
 | `../../tools/render-mock.ps1` | renders every link of `index.html` to a PNG |
 
 The pages open from the file system: no build step, no server, no network.
@@ -29,12 +30,11 @@ The pages open from the file system: no build step, no server, no network.
 every icon. A page cannot `<use>` a symbol from another file when it is opened from
 the file system, so a window page copies the symbols it draws from that sprite.
 `crates/dwso/tests/gui_mock.rs` checks the files as text, with no browser and no
-fonts. What no page uses yet is listed in the `PENDING_*` lists at the top of that
-test. A listed item must be unused and an unlisted item must be used, so the lists
-only shrink as pages are added. `main.html` is also checked for its eight regions
-and for a part that draws each non-default value of `view`, `lower`, `drag`,
-`notice`, `dialog`, `menu` and `density`; every value of `dialog` is one dialog
-with a close button and a footer with the default button.
+fonts. Every token, state and intent must be used by a page. `main.html` is also
+checked for its eight regions and for a part that draws each non-default value of
+`view`, `lower`, `drag`, `notice`, `dialog`, `menu` and `density`; every value of
+`dialog` is one dialog with a close button and a footer with the default button.
+`settings.html` is checked against the program (see "The settings").
 
 ## Rendering
 
@@ -217,6 +217,56 @@ The sample data is what the program would show, so a number can be checked:
   read `<redacted>`.
 - The summary line, the tree, the status bar and the undo count (one for each
   Deleted item of the History) agree with the rows.
+
+## The settings
+
+`settings.html` draws the settings dialog over the main window in its default
+state (the window behind it is a copy of the one of `main.html` without menus). The
+dialog has one size on every tab, so the Folders tab, the tallest, fits in both
+densities. A form row is a label column and a control column; the label column has
+one width, so the controls of a tab share a left edge, and the labels are the
+program's own texts. A control fits the type of its field: a check box, a number
+box, a text field or a select. Cancel and OK are at the bottom right, Reload config
+at the bottom left.
+
+| Tab | Holds |
+| --- | --- |
+| General | language, skip download preview, and what the window does on close |
+| Downloads | default directory, the three limits, retry count, user agent, referrer policy |
+| Scripts | the switch, the script files with their state, Reload scripts |
+| Folders | the folder list with New and Delete, and the editor of the selected folder |
+| Appearance | theme, density, and the font and size of the interface and of the log |
+
+`on_close` is on General: it is what the application does when its window is closed,
+which belongs with language and the preview, and not to how the window looks. Where
+the window looks is on Appearance.
+
+A field that needs a restart carries a `*` after its label. The tab says it once, at
+the bottom (`* Restart required`); a tab without such a field has no line. The
+fields are the ones that `requires_restart()` names.
+
+The Folders tab shows a folder's own values and the application's. A field that the
+folder may take from the application (scripts, max concurrent, user agent, referrer
+policy, and each script file) shows the value it has, muted, with `Inherited` at the
+right edge; once the folder sets its own value, the same place holds an `Inherit`
+button that goes back. The default folder has a locked name and a locked Delete
+button. The headers of a folder are listed and cannot be edited. New and Delete act
+at once and not through OK, as the commands behind them do.
+
+`state=error` is the first command of the draft that the program refuses, shown at
+its field with the program's text, and the tab that holds the field is marked.
+`state=delete-folder` asks before the folder is removed from the settings. The
+command removes the entry of `config.toml` only: the folder's downloads are neither
+stopped nor deleted, and no list shows them any more, so the dialog says that.
+Cancel is the default button, because nothing restores the folder's list.
+
+The test compares the page with the program: the rows with `ApplicationSettingsField`
+and `SettingsField` (`data-field` and `data-folder-field`, in both directions), the
+control and label of each field, the restart marks with `requires_restart()`, the
+tab of each application field with the tab the text interface shows it on, and the
+texts of the error
+and of the confirmation with the program's messages. The `[gui]` keys have no enum
+yet and are listed in the test (`data-gui-field`).
 
 ## Showing a state in the gallery
 

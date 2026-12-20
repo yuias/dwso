@@ -10,7 +10,8 @@
  * check blends them. Disabled text is `--faint`, and nothing else uses it.
  *
  * Sections: icons, buttons, fields, menus, the window bars, the tree, the
- * list, the lower pane, dialogs, then the sheets of the gallery.
+ * list, the lower pane, dialogs, the settings dialog, then the sheets of the
+ * gallery.
  */
 
 /* ------------------------------------------------------------- icons */
@@ -1138,6 +1139,196 @@ button.status-item:is(:active, [data-force='press']) {
 :is(.dialog, [data-size='dialog']) .field,
 :is(.dialog, [data-size='dialog']) .select {
   height: var(--dialog-control-height);
+}
+
+/* ----------------------------------------------------------- settings */
+
+/* One size for every tab. A form row is a label column and a control column;
+   the label column has one width, so the controls share a left edge. */
+.settings {
+  width: var(--settings-width);
+  height: var(--settings-height);
+  gap: var(--space-5);
+}
+.settings .tab {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-3);
+}
+.tab-mark {
+  display: flex;
+  color: var(--error);
+}
+.settings-panel {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: var(--space-5);
+  min-height: 0;
+}
+.settings-form,
+.settings-editor {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  min-width: 0;
+}
+.setting {
+  display: grid;
+  grid-template-columns: 26ch minmax(0, 1fr);
+  column-gap: var(--space-5);
+  align-items: start;
+}
+.setting > .field-label {
+  display: flex;
+  gap: var(--space-1);
+  min-width: 0;
+  color: var(--text);
+  line-height: var(--control-height);
+  white-space: nowrap;
+}
+/* A script file under the Scripts row of a folder: indented, same columns */
+.setting-sub > .field-label {
+  padding-left: var(--space-5);
+  color: var(--muted);
+}
+.setting-control {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  min-width: 0;
+  min-height: var(--control-height);
+}
+.setting-control > .field {
+  flex: 1;
+}
+.setting-control > .number-box {
+  flex: none;
+  width: calc(var(--number-box-width) * 3 / 2);
+}
+.setting-control > .select {
+  flex: none;
+  width: calc(var(--menu-width) * 5 / 4);
+}
+.setting-control > .select-narrow {
+  width: calc(var(--number-box-width) * 5 / 2);
+}
+/* Controls of a form are workspace height: ten fields and the script rows of a
+   folder have to fit one dialog */
+.settings .field,
+.settings .select,
+.settings .setting-slot .btn,
+.settings .settings-card-title .btn,
+.settings .settings-side-actions .btn {
+  height: var(--control-height);
+}
+.settings .field {
+  text-overflow: ellipsis;
+}
+/* A value that the folder takes from the application is shown, but is not its own */
+.settings [data-inherited] {
+  color: var(--muted);
+}
+.setting-slot {
+  display: flex;
+  flex: none;
+  align-items: center;
+  width: 10ch;
+  margin-left: auto;
+  color: var(--muted);
+  font-size: var(--text-sm);
+}
+.setting-slot .btn {
+  width: 100%;
+  padding: 0;
+}
+.setting-unit {
+  color: var(--muted);
+  font-size: var(--text-sm);
+}
+.setting > .field-message {
+  grid-column: 2;
+  margin-top: var(--space-1);
+  color: var(--error);
+}
+.restart-mark,
+.restart-key {
+  color: var(--muted);
+  font-weight: var(--weight-strong);
+}
+.restart-legend {
+  display: flex;
+  gap: var(--space-2);
+  margin-top: auto;
+  color: var(--muted);
+  font-size: var(--text-sm);
+}
+
+.settings-card {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  padding: var(--space-3) var(--space-4);
+  background: var(--well);
+  border-radius: var(--radius-md);
+}
+/* The card pads its rows, so its label column gives the padding back and the
+   controls stay on the edge of the rows above */
+.settings-card .setting {
+  grid-template-columns: calc(26ch - var(--space-4)) minmax(0, 1fr);
+}
+.settings-card-title {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-weight: var(--weight-strong);
+}
+
+.settings-folders {
+  display: grid;
+  grid-template-columns: 24ch minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr);
+  gap: var(--space-6);
+}
+.settings-side {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  min-height: 0;
+}
+.settings-list {
+  flex: 1;
+  padding: var(--space-1) 0;
+  background: var(--field);
+  border: var(--hairline) solid var(--border);
+  border-radius: var(--radius-md);
+}
+.settings-side-actions {
+  display: flex;
+  gap: var(--space-3);
+}
+.settings-side-actions .btn {
+  flex: 1;
+}
+/* The headers of a folder are shown, not edited */
+.header-list {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  flex: 1;
+  gap: 0 var(--space-5);
+  padding: 0 var(--space-3);
+  background: var(--well);
+  border-radius: var(--radius-md);
+}
+.header-list > * {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  line-height: var(--control-height);
+}
+.header-value {
+  color: var(--muted);
 }
 
 /* ------------------------------------------------- the gallery sheets */
