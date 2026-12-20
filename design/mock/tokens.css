@@ -57,7 +57,7 @@
   --status-bar-height: 24px; /* the bar at the bottom */
   --tab-height: 28px; /* a tab with room for its underline */
   --tree-width: 200px; /* the folder tree at the default size */
-  --lower-height: 188px; /* the details and log pane at the default size */
+  --lower-height: 200px; /* the details and log pane at the default size: the details hold an error box and six rows, the log shows eight lines */
   --splitter-size: 5px; /* the hit area of a splitter; its line is one hairline */
   --progress-height: 10px; /* the bar in the Progress column */
   --scrollbar-width: 10px; /* the thickness of a scrollbar */

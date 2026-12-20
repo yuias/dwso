@@ -610,6 +610,13 @@
 .summary-value {
   font-variant-numeric: tabular-nums;
 }
+/* The search field of the History view sits at the end of the line; it is
+   shorter than a workspace field so it keeps a gap to the line above and below */
+.summary .field {
+  width: var(--menu-width);
+  height: calc(var(--summary-height) - var(--space-2));
+  margin-left: auto;
+}
 
 .list {
   position: relative;
@@ -617,9 +624,20 @@
   padding-right: var(--scrollbar-width);
   background: var(--field);
 }
-.list[data-drop] {
+.list[data-fit] {
+  padding-right: 0;
+}
+.list[data-drop],
+:root[data-drag='list'] .list[data-droppable] {
   outline: var(--focus-ring) dashed var(--accent);
   outline-offset: calc(var(--focus-ring) * -1);
+}
+.list-empty {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: var(--space-6);
+  color: var(--muted);
 }
 .list-header,
 .list-row {
@@ -1203,7 +1221,7 @@ body[data-page='index'] {
   gap: var(--space-5);
 }
 .index-row .index-page {
-  width: 12ch;
+  width: 14ch;
   color: var(--muted);
 }
 .index-title {

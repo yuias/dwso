@@ -59,27 +59,17 @@ const NO_CONTROL: &[(&str, &str)] = &[
 
 /// Intents that no page has a control for yet.
 const PENDING_INTENTS: &[&str] = &[
-    "select_folder",
     "add",
-    "register",
-    "toggle",
     "retry",
     "delete",
-    "undo_delete",
-    "reorder",
     "change_folder",
     "edit_items",
     "open_folder",
-    "resume_all",
-    "pause_all",
     "start_folder",
     "stop_folder",
     "delete_folder_tasks",
     "clear_history",
-    "set_max_concurrent",
-    "open_settings",
     "apply_settings",
-    "create_folder",
     "delete_folder",
     "reload_config",
     "reload_scripts",
@@ -119,17 +109,27 @@ const CONTROL_CLASSES: &[&str] = &[
 /// both themes; `<page>#<key>` is every non-default value of that key in both
 /// themes.
 const PENDING_STATES: &[&str] = &[
-    "main.html",
-    "main.html#view",
-    "main.html#lower",
-    "main.html#drag",
     "main.html#dialog",
     "main.html#menu",
-    "main.html#notice",
     "settings.html",
     "settings.html#tab",
     "settings.html#state",
 ];
+
+/// The regions of the main window, as the class of the element that holds each.
+const MAIN_REGIONS: &[&str] = &[
+    "menu-bar",
+    "toolbar",
+    "tree-pane",
+    "summary",
+    "list",
+    "details",
+    "log-pane",
+    "status-bar",
+];
+
+/// Keys of `main.html` that no page draws yet. None of their values may be used.
+const PENDING_MAIN_KEYS: &[&str] = &["dialog", "menu"];
 
 /// Tokens that no file reads yet.
 const PENDING_TOKENS: &[&str] = &["settings-height", "settings-width", "well"];
@@ -1185,6 +1185,60 @@ fn no_control_problems(found: &BTreeSet<String>) -> Vec<String> {
     problems
 }
 
+// ------------------------------------------------------ main window
+
+/// Every region of the main window is on the page.
+fn region_problems(html: &str) -> Vec<String> {
+    let html = strip_html_comments(html);
+    MAIN_REGIONS
+        .iter()
+        .filter(|region| {
+            !re(&format!(r#"class="(?:[^"]*\s)?{region}(?:\s[^"]*)?""#)).is_match(&html)
+        })
+        .map(|region| format!("main.html has no region `{region}`"))
+        .collect()
+}
+
+/// A state value is drawn when a `data-when-<key>` or `data-unless-<key>`
+/// attribute of the page names it, or a stylesheet selects `[data-<key>='<value>']`.
+/// Every non-default value of a key is drawn, except for the keys in `pending`,
+/// where no value is.
+fn state_use_problems(
+    html: &str,
+    css: &str,
+    keys: &BTreeMap<String, Vec<String>>,
+    pending: &[&str],
+) -> Vec<String> {
+    let html = strip_html_comments(html);
+    let css = strip_css_comments(css);
+    let mut problems = Vec::new();
+    for (key, values) in keys {
+        let attribute = re(&format!(r#"data-(?:when|unless)-{key}="([^"]*)""#));
+        let named: BTreeSet<String> = attribute
+            .captures_iter(&html)
+            .flat_map(|c| {
+                c[1].split_whitespace()
+                    .map(str::to_string)
+                    .collect::<Vec<_>>()
+            })
+            .collect();
+        for value in &values[1..] {
+            let selected = css.contains(&format!("[data-{key}='{value}']"));
+            let drawn = named.contains(value) || selected;
+            let listed = pending.contains(&key.as_str());
+            if listed && drawn {
+                problems.push(format!(
+                    "main.html draws {key}={value}, but `{key}` is in PENDING_MAIN_KEYS"
+                ));
+            }
+            if !listed && !drawn {
+                problems.push(format!("main.html does not draw {key}={value}"));
+            }
+        }
+    }
+    problems
+}
+
 // ================================================================ tests
 
 fn assert_clean(problems: Vec<String>) {
@@ -1315,6 +1369,37 @@ fn every_intent_has_a_control_or_a_reason() {
         "intent",
         &intent_items(&found),
         PENDING_INTENTS,
+    ));
+    assert_clean(problems);
+}
+
+#[test]
+fn the_main_window_has_its_regions_and_draws_its_states() {
+    let files = read_files();
+    let find = |name: &str| {
+        files
+            .html
+            .iter()
+            .find(|(n, _)| n == name)
+            .unwrap_or_else(|| panic!("{name} is missing"))
+            .1
+            .clone()
+    };
+    let js = &files
+        .js
+        .iter()
+        .find(|(n, _)| n == "mock.js")
+        .expect("mock.js")
+        .1;
+    let table = parse_states(js).unwrap_or_else(|e| panic!("{e}"));
+    let html = find("main.html");
+    let css: String = files.css.iter().map(|(_, text)| text.as_str()).collect();
+    let mut problems = region_problems(&html);
+    problems.extend(state_use_problems(
+        &html,
+        &css,
+        &table["main.html"],
+        PENDING_MAIN_KEYS,
     ));
     assert_clean(problems);
 }
@@ -1626,6 +1711,56 @@ fn self_test_the_pending_rule_runs_in_both_directions_for_tokens() {
     assert_caught(
         &pending_problems("token", &items, &["a", "b"]),
         "token a is used",
+    );
+}
+
+#[test]
+fn self_test_a_missing_region_or_an_undrawn_state_is_found() {
+    let page = r#"<div class="menu-bar"></div><div class="toolbar x"></div><nav class="tree tree-pane"></nav>
+<div class="summary"></div><div class="list"></div><div class="details"></div><div class="log-pane"></div><div class="status-bar"></div>"#;
+    assert_clean(region_problems(page));
+    assert_caught(
+        &region_problems(&page.replace("status-bar", "status")),
+        "no region `status-bar`",
+    );
+    // A class that only contains the name is not the region
+    assert_caught(
+        &region_problems(&page.replace("class=\"summary\"", "class=\"summary-label\"")),
+        "no region `summary`",
+    );
+
+    let keys: BTreeMap<String, Vec<String>> = [
+        (
+            "drag".to_string(),
+            vec!["none".to_string(), "row".to_string()],
+        ),
+        (
+            "menu".to_string(),
+            vec!["none".to_string(), "file".to_string()],
+        ),
+    ]
+    .into();
+    let drawn = r#"<div data-when-drag="row"></div>"#;
+    assert_clean(state_use_problems(drawn, "", &keys, &["menu"]));
+    assert_caught(
+        &state_use_problems("<div></div>", "", &keys, &["menu"]),
+        "does not draw drag=row",
+    );
+    // A value that only a stylesheet selects is drawn too
+    assert_clean(state_use_problems(
+        "<div></div>",
+        ":root[data-drag='row'] .a { color: red }",
+        &keys,
+        &["menu"],
+    ));
+    assert_caught(
+        &state_use_problems(
+            &format!(r#"{drawn}<div data-unless-menu="file"></div>"#),
+            "",
+            &keys,
+            &["menu"],
+        ),
+        "`menu` is in PENDING_MAIN_KEYS",
     );
 }
 

@@ -18,9 +18,9 @@ download state.
 | `base.css` | the reset, the fonts, the frame of a page, the focus ring |
 | `mock.js` | the state table and the code that applies a state from the URL hash |
 | `parts.css` | every part in every state, and the layout of the gallery sheets |
-| `window.css` | placement of the regions of a page, no values (not written yet) |
+| `window.css` | placement of the regions of the main window, no values |
 | `index.html`, `gallery.html` | the index of every linked state, and every part in every state |
-| `main.html`, `settings.html` | the window and the settings (not written yet) |
+| `main.html` | the main window; `settings.html` (the settings) is not written yet |
 | `../../tools/render-mock.ps1` | renders every link of `index.html` to a PNG |
 
 The pages open from the file system: no build step, no server, no network.
@@ -30,7 +30,9 @@ the file system, so a window page copies the symbols it draws from that sprite.
 `crates/dwso/tests/gui_mock.rs` checks the files as text, with no browser and no
 fonts. What no page uses yet is listed in the `PENDING_*` lists at the top of that
 test. A listed item must be unused and an unlisted item must be used, so the lists
-only shrink as pages are added.
+only shrink as pages are added. `main.html` is also checked for its eight regions
+and for a part that draws each non-default value of `view`, `lower`, `drag` and
+`notice`; the values of `dialog` and `menu` must not appear yet.
 
 ## Rendering
 
@@ -149,6 +151,41 @@ example `:root[data-drag='row'] .folder-row`.
 `index.html` links every page in both themes and every non-default value of every
 key, for example `href="main.html#theme=dark&dialog=add"`. The test requires one
 such link for each, and requires that a link points to a page that exists.
+
+## The main window
+
+`main.html` draws the window at its default size: menu bar and toolbar on top,
+the folder tree on the left over the full height, then the summary line, the
+list and, below a splitter, the details and the log side by side, and the status
+bar. It is one page whose states switch parts with `data-when-*` and
+`data-unless-*`: the `view` (folder, History, empty) changes the tree selection,
+toolbar, summary line, list, details, log and status bar together; `lower` removes
+the lower pane; `drag` shows the drop target (a folder row, or the list) and
+names the folder in the status bar; `notice` shows a message in the status bar.
+`dialog` and `menu` are not drawn yet, and no page uses their values.
+
+The sample data is what the program would show, so a number can be checked:
+
+- Three folders in the order of `Config::sorted_folder_entries` (a plain string
+  order, so `default` comes last). One folder downloads at a time, so all rows with
+  the status Downloading are in it. The tree shows the number of queued items.
+- A folder list holds queued items only: Pending, Downloading, Paused and Error.
+  Finished items leave it. The History view holds what the program stores there,
+  Completed and Deleted items of this session, in the order they were added.
+- Elapsed has a value for Downloading and Completed items. Remaining and speed
+  have one for Downloading items only (`DownloadTask::speed` and `eta_seconds`),
+  and speed is the average since the start. Every other cell shows a dash. A
+  download that was never started has no size and so no percentage.
+- Sizes and speeds use `format_size` and `format_speed`, durations use
+  `format_duration`. A row is consistent: speed is downloaded divided by elapsed,
+  remaining is what is left divided by that speed. The speed in the status bar is
+  the sum of the rows, and its limit is the number in the toolbar.
+- Log lines and error texts are the ones the program writes: `log_info`,
+  `log_warn` and `log_error` of the download manager, `HttpErrorInfo` for the
+  error and its advice. Response headers are never logged. Masked header values
+  read `<redacted>`.
+- The summary line, the tree, the status bar and the undo count (one for each
+  Deleted item of the History) agree with the rows.
 
 ## Showing a state in the gallery
 
