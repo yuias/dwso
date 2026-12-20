@@ -171,15 +171,20 @@ fn is_test_binary() -> bool {
 
 /// Whether `exe` lies where cargo keeps intermediate build output, which a real
 /// `dwso` never runs from: `target/<profile>/deps/`, or in newer cargo versions
-/// `target/<profile>/build/<package>/<hash>/out/`.
+/// `target/<profile>/build/<package>/<hash>/out/`. The hash is checked so that
+/// a program installed below some other `build/` directory does not match.
 fn is_cargo_intermediate(exe: &Path) -> bool {
-    let ancestor_is = |level, name: &str| {
+    let ancestor = |level| {
         exe.ancestors()
             .nth(level)
             .and_then(Path::file_name)
-            .is_some_and(|n| n == name)
+            .and_then(|n| n.to_str())
     };
-    ancestor_is(1, "deps") || (ancestor_is(1, "out") && ancestor_is(4, "build"))
+    let is_hash = |n: &str| n.len() == 16 && n.bytes().all(|b| b.is_ascii_hexdigit());
+    ancestor(1) == Some("deps")
+        || (ancestor(1) == Some("out")
+            && ancestor(2).is_some_and(is_hash)
+            && ancestor(4) == Some("build"))
 }
 
 #[cfg(test)]
@@ -192,13 +197,14 @@ mod tests {
         for (exe, expected) in [
             ("target/debug/deps/paths_isolation-0a1b.exe", true),
             (
-                "target/debug/build/dwso/0a1b/out/paths_isolation-0a1b.exe",
+                "target/debug/build/dwso/0123456789abcdef/out/paths_isolation-0a1b.exe",
                 true,
             ),
             ("target/debug/dwso.exe", false),
             ("target/release/dwso.exe", false),
             ("apps/dwso/dwso.exe", false),
             ("out/dwso.exe", false),
+            ("build/windows/x64/out/dwso.exe", false),
         ] {
             assert_eq!(is_cargo_intermediate(Path::new(exe)), expected, "{exe}");
         }
