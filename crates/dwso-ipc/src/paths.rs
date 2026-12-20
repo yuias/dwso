@@ -164,24 +164,45 @@ fn absolute_clean(p: &Path) -> Result<PathBuf> {
 }
 
 /// Unit tests set `cfg(test)`; integration-test and doctest binaries do not,
-/// but cargo builds all of them into `target/<profile>/deps/`, where a real
-/// `dwso` binary never runs from.
+/// so they are recognised by the directory cargo builds them into.
 fn is_test_binary() -> bool {
-    cfg!(test)
-        || std::env::current_exe()
-            .ok()
-            .and_then(|exe| {
-                exe.parent()
-                    .and_then(|p| p.file_name())
-                    .map(|n| n == "deps")
-            })
-            .unwrap_or(false)
+    cfg!(test) || std::env::current_exe().is_ok_and(|exe| is_cargo_intermediate(&exe))
+}
+
+/// Whether `exe` lies where cargo keeps intermediate build output, which a real
+/// `dwso` never runs from: `target/<profile>/deps/`, or in newer cargo versions
+/// `target/<profile>/build/<package>/<hash>/out/`.
+fn is_cargo_intermediate(exe: &Path) -> bool {
+    let ancestor_is = |level, name: &str| {
+        exe.ancestors()
+            .nth(level)
+            .and_then(Path::file_name)
+            .is_some_and(|n| n == name)
+    };
+    ancestor_is(1, "deps") || (ancestor_is(1, "out") && ancestor_is(4, "build"))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use tempfile::TempDir;
+
+    #[test]
+    fn both_cargo_layouts_count_as_test_binaries_and_installed_programs_do_not() {
+        for (exe, expected) in [
+            ("target/debug/deps/paths_isolation-0a1b.exe", true),
+            (
+                "target/debug/build/dwso/0a1b/out/paths_isolation-0a1b.exe",
+                true,
+            ),
+            ("target/debug/dwso.exe", false),
+            ("target/release/dwso.exe", false),
+            ("apps/dwso/dwso.exe", false),
+            ("out/dwso.exe", false),
+        ] {
+            assert_eq!(is_cargo_intermediate(Path::new(exe)), expected, "{exe}");
+        }
+    }
 
     fn fallback_dir() -> PathBuf {
         std::env::temp_dir().join(format!("dwso-test-config-{}", std::process::id()))

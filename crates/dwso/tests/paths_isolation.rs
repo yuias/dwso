@@ -1,5 +1,5 @@
 //! In an integration test binary `cfg!(test)` is false inside the library, so
-//! only the `deps` directory detection protects the real configuration.
+//! only the detection of cargo's build directory protects the real configuration.
 
 mod common;
 
