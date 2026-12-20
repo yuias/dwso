@@ -510,9 +510,12 @@ pub async fn handle_command(
             })
             .await
             {
-                Ok(()) => CommandResponse::Success {
-                    data: serde_json::json!({"status": "ok", "value": value}),
-                },
+                Ok(()) => {
+                    i18n::init(&value, Some(&state.config_dir.locales_dir()));
+                    CommandResponse::Success {
+                        data: serde_json::json!({"status": "ok", "value": value}),
+                    }
+                }
                 Err(e) => CommandResponse::Error(e),
             }
         }
@@ -1307,8 +1310,29 @@ mod tests {
         }
     }
 
-    // Reload sets the process-wide translator; tests reading it must be
-    // serialized under the same key.
+    // Changing the language and reloading set the process-wide translator;
+    // tests reading it must be serialized under the same key.
+    #[tokio::test]
+    #[serial_test::serial(i18n)]
+    async fn update_language_switches_the_messages_at_once() {
+        let _restore = RestoreEnglish;
+        i18n::init("en", None);
+        let (_env, state, manager) = fixture(Config::default());
+
+        let response = handle_command(
+            Command::UpdateLanguage {
+                value: "ja".to_string(),
+            },
+            state.clone(),
+            manager,
+        )
+        .await;
+
+        assert!(matches!(response, CommandResponse::Success { .. }));
+        assert_eq!(state.config.read().await.general.language, "ja");
+        assert_eq!(i18n::current().lang(), "ja");
+    }
+
     #[tokio::test]
     #[serial_test::serial(i18n)]
     async fn reload_config_applies_the_file_and_keeps_state_on_errors() {

@@ -2869,22 +2869,6 @@ impl TuiApp {
                 self.state.validation_error = None; // Clear error on success
                 tracing::info!("Application setting updated successfully");
 
-                if field == ApplicationSettingsField::Language {
-                    let language = self
-                        .state
-                        .app_state
-                        .config
-                        .read()
-                        .await
-                        .general
-                        .language
-                        .clone();
-                    i18n::init(
-                        &language,
-                        Some(&self.state.app_state.config_dir.locales_dir()),
-                    );
-                }
-
                 if field.requires_restart() {
                     self.state.status_message = Some(self.state.t_args(
                         "settings-restart-notice",
