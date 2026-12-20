@@ -1,3 +1,4 @@
+use crate::app::hosted::initial_folder_id;
 use crate::app::keybindings::{KeyAction, KeybindingResolver};
 use crate::app::state::AppState;
 use crate::download::http_client::DownloadInfo;
@@ -597,6 +598,8 @@ impl TuiState {
             self.folder_names.insert(id.clone(), name);
         }
         let entries = config.sorted_folder_entries();
+        let fallback_folder = (!config.folders.contains_key(&self.current_folder_id))
+            .then(|| initial_folder_id(&config));
         drop(config);
 
         // Snapshot for folder-picker dialogs (rendered without taking the lock).
@@ -607,6 +610,17 @@ impl TuiState {
             .map(|(id, _name)| FolderTreeItem::Folder(id))
             .chain(std::iter::once(FolderTreeItem::CompletedNode))
             .collect();
+
+        // The current folder was deleted, or is missing after a config reload.
+        // New downloads go to the folder the tree now shows as selected.
+        if let Some(folder_id) = fallback_folder {
+            self.current_folder_id = folder_id;
+            self.set_tree_index(
+                self.tree_selected_index
+                    .min(self.tree_items.len().saturating_sub(1)),
+            );
+            self.sync_current_folder_from_tree();
+        }
     }
 
     /// Get the currently selected tree item
@@ -1458,6 +1472,38 @@ mod tests {
         assert!(state.current_downloads().is_empty());
         state.move_tree_selection_down();
         assert_eq!(state.current_downloads().len(), 1);
+    }
+
+    #[tokio::test]
+    async fn deleting_the_current_folder_selects_the_one_the_tree_shows() {
+        let env = TestEnv::new();
+        let manager = test_manager(&env);
+        let mut config = Config::default();
+        for id in ["a", "b", "c"] {
+            let folder = Folder {
+                name: id.to_string(),
+                ..Folder::default()
+            };
+            config.folders.insert(id.to_string(), folder);
+        }
+        let mut state = TuiState::new(env.app_state(config), &BTreeMap::new());
+        state.update_downloads(&manager).await;
+        state.move_tree_selection_down();
+        state.sync_current_folder_from_tree();
+        assert_eq!(state.current_folder_id, "b");
+
+        state.app_state.config.write().await.folders.remove("b");
+        state.update_downloads(&manager).await;
+        assert_eq!(state.current_folder_id, "c");
+        assert_eq!(
+            state.selected_tree_item(),
+            Some(&FolderTreeItem::Folder("c".to_string()))
+        );
+
+        // The tree shows the history row now, so the first folder is taken.
+        state.app_state.config.write().await.folders.remove("c");
+        state.update_downloads(&manager).await;
+        assert_eq!(state.current_folder_id, "a");
     }
 
     // The translator is process-wide state, shared with the other tests that
