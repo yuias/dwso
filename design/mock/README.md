@@ -17,15 +17,45 @@ download state.
 | `tokens.css` | every colour and size value, with the reason for it |
 | `base.css` | the reset, the fonts, the frame of a page, the focus ring |
 | `mock.js` | the state table and the code that applies a state from the URL hash |
-| `parts.css` | every part in every state (not written yet) |
+| `parts.css` | every part in every state, and the layout of the gallery sheets |
 | `window.css` | placement of the regions of a page, no values (not written yet) |
-| `index.html`, `gallery.html`, `main.html`, `settings.html` | the pages (not written yet) |
+| `index.html`, `gallery.html` | the index of every linked state, and every part in every state |
+| `main.html`, `settings.html` | the window and the settings (not written yet) |
+| `../../tools/render-mock.ps1` | renders every link of `index.html` to a PNG |
 
 The pages open from the file system: no build step, no server, no network.
+`gallery.html` holds the sprite, one `<symbol>` for each icon, and is the source of
+every icon. A page cannot `<use>` a symbol from another file when it is opened from
+the file system, so a window page copies the symbols it draws from that sprite.
 `crates/dwso/tests/gui_mock.rs` checks the files as text, with no browser and no
 fonts. What no page uses yet is listed in the `PENDING_*` lists at the top of that
 test. A listed item must be unused and an unlisted item must be used, so the lists
 only shrink as pages are added.
+
+## Rendering
+
+    powershell -NoProfile -File tools/render-mock.ps1
+
+Windows PowerShell 5.1 and PowerShell 7 both run it. It opens every link of
+`index.html` in a headless Microsoft Edge or Google Chrome at 1120 by 700 CSS px
+and a scale of 2, one page at a time, and writes `target/mock-shots/<page>__<state>.png`
+(for example `main__theme-dark_dialog-add.png`), each 2240 by 1400 pixels. `-Only <regex>`
+renders the images whose name matches. A page with `data-page="gallery"` also gets
+`<name>-full.png`, as tall as the page: the page writes its height to
+`data-full-height` on `<html>`, the script reads it from the dumped DOM and renders a
+window of that height.
+
+The browser runs with a profile in a new temporary directory, which is removed at
+the end, so a browser that is already open is not used. A run that takes longer than
+30 s is ended, and only the processes of that profile are stopped. The script checks
+the size of every image from the PNG header, deletes an image before it is rendered
+again so that a stale file cannot pass, and exits 1 if any image failed. Headless
+Edge 160 returns the requested size without room for its own window frame; a browser
+that returns another size gets one more attempt with the window enlarged by the
+difference, and then fails. The page height and the size of the window are known only
+after the first layout (a script that reads the viewport at load sees a smaller window
+than the one rendered), so a page must not size anything from script. The pages use installed fonts, so the images show the
+system font on a machine without Segoe UI.
 
 ## Tokens
 
@@ -59,9 +89,9 @@ Colour roles:
 Hover is a translucent neutral overlay (`hover`, `press`). A selected row has an
 opaque tinted fill (`selected`) and an edge bar of `--selection-bar` in the accent,
 so it never looks like hover. A selected row draws no hover or press overlay.
-The folder row under a drag is an opaque fill (`drop-target`) with an accent
-outline of `--focus-ring`; a drag over the list is an accent outline around the
-list.
+The folder row under a drag is an opaque fill (`drop-target`) with a dashed accent
+outline of `--focus-ring`; a drag over the list is a dashed accent outline around the
+list. The dashes tell a drop target from the solid focus ring.
 
 ### Contrast
 
@@ -120,6 +150,22 @@ example `:root[data-drag='row'] .folder-row`.
 key, for example `href="main.html#theme=dark&dialog=add"`. The test requires one
 such link for each, and requires that a link points to a page that exists.
 
+## Showing a state in the gallery
+
+A part draws its state from the real pseudo-class (`:hover`, `:active`,
+`:focus-visible`) and from `data-force="hover|press|focus"` in the same selector
+list, so the gallery shows a state without a pointer and the two cannot differ.
+Selected is `aria-selected="true"`, an open menu or select is `aria-expanded="true"`,
+a checked box is `aria-checked="true"`, disabled is `disabled` or
+`aria-disabled="true"`, a rejected field is `aria-invalid="true"`, and a drag target
+is `data-drop`. A status is `data-status="<name>"` on the row or the icon.
+
+Hover and press are the translucent tokens laid over the part's own fill (a gradient
+layer over its background colour, or a plain background on a part that has none).
+Where two states would look alike on a fill, the press state also changes the border
+colour; the primary button, whose fill is the accent, shows hover and press as an
+inner ring of the ink colour (one line, then two) and moves its focus ring outside.
+
 ## The literal rule
 
 Only `tokens.css` holds a value.
@@ -149,8 +195,10 @@ Every control of a page (`main.html`, `settings.html`) says what it does:
 
 A control is every `<button>`, `<input>`, `<select>` and `<textarea>`, and every
 element whose class is in `CONTROL_CLASSES` in the test (`menu-bar-item`,
-`menu-item`, `folder-row`, `list-row`, `tab`, `splitter`). A new interactive class is
-added there. The gallery (`<body data-page="gallery">`) shows samples and needs no
+`menu-item`, `folder-row`, `list-row`, `tab`, `splitter`, `check`, `column-edge`).
+A new interactive class is added there. The check box is a `check` element with
+`role="checkbox"` and not a native input, so that the box and its mark follow the
+tokens; the same holds for the select (a `button`) and the number box (an `input`). The gallery (`<body data-page="gallery">`) shows samples and needs no
 annotation; its controls do not count as the control of an intent.
 
 The other direction is checked too: every intent has a control, or is in
