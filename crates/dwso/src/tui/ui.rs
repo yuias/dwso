@@ -753,10 +753,11 @@ fn render_status_bar(app: &TuiApp, f: &mut Frame, area: Rect) {
     let (left_content, right_content) = match app.state.ui_mode {
         UiMode::Normal => {
             // Quick actions for main screen
-            let undo_hint = if !app.state.delete_history.is_empty() {
+            let undo_len = app.session.undo_len();
+            let undo_hint = if undo_len > 0 {
                 let args = args! {
                     "key" => key(KeyAction::Undo),
-                    "count" => app.state.delete_history.len(),
+                    "count" => undo_len,
                 };
                 format!(" | {}", t_args("status-normal-undo", &args))
             } else {

@@ -422,10 +422,6 @@ pub struct TuiState {
     /// Context menu: selected menu item index
     pub context_menu_index: usize,
 
-    /// Undo stack of deleted downloads. Each entry is one delete *operation*
-    /// (a batch), so a multi-selection delete is undone as a single unit.
-    pub delete_history: Vec<Vec<DownloadTask>>,
-
     /// Download preview: information fetched from server
     pub preview_info: Option<DownloadInfo>,
 
@@ -555,7 +551,6 @@ impl TuiState {
             needs_redraw: true, // Initial render needed
             selected_downloads: HashSet::new(),
             context_menu_index: 0,
-            delete_history: Vec::new(),
             preview_info: None,
             table_state: RefCell::new(table_state),
             click_regions: RefCell::new(ClickableRegions::default()),

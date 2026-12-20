@@ -4,12 +4,11 @@
 
 use crate::app::bootstrap::{self, Core};
 use crate::app::config::{Config, DEFAULT_FOLDER_NAME};
-use crate::app::state::AppState;
 use crate::cli::error as exit_code;
-use crate::download::manager::DownloadManager;
 use crate::host::{self, Host, Refused};
 use crate::ipc::server;
 use crate::paths::ConfigDir;
+use crate::ui::session::Session;
 use anyhow::Result;
 use std::sync::Arc;
 use tokio::sync::Notify;
@@ -17,8 +16,7 @@ use tokio::task::JoinHandle;
 
 /// The engine of a front end, with its control pipe being served.
 pub struct HostedCore {
-    pub state: AppState,
-    pub manager: DownloadManager,
+    pub session: Session,
     pub pipe_name: String,
     /// Notified when a control-pipe client asks the host to shut down.
     pub shutdown: Arc<Notify>,
@@ -90,8 +88,7 @@ pub async fn start(dir: &ConfigDir, pipe_env: Option<&str>) -> Result<Start> {
     let shutdown = host.shutdown.clone();
     let server = server::serve(bound, Arc::new(host));
     Ok(Start::Ready(Box::new(HostedCore {
-        state,
-        manager,
+        session: Session::new(state, manager),
         pipe_name,
         shutdown,
         selected_folder,
@@ -105,7 +102,7 @@ impl HostedCore {
     pub async fn finish(self) -> Result<()> {
         self.server.abort();
         let _ = self.server.await;
-        self.manager.save_to_store().await
+        self.session.manager.save_to_store().await
     }
 }
 
@@ -187,7 +184,7 @@ mod tests {
         let core = ready(&env, &pipe).await;
         let task = DownloadTask::new("https://example.com/a.bin".into(), env.dir.path().into());
         let id = task.id;
-        core.manager.add_download(task).await;
+        core.session.manager.add_download(task).await;
         assert!(!env.dir.queue_file().exists());
 
         core.finish().await.unwrap();

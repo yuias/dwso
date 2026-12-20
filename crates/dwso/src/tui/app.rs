@@ -2,15 +2,14 @@ use super::events::TuiEvent;
 use super::state::{DeleteTarget, DetailsPosition, FocusPane, TuiState, UiMode};
 use crate::app::hosted::{self, HostedCore};
 use crate::app::keybindings::{KeyAction, KeyContext};
-use crate::app::state::AppState;
 use crate::cli;
 use crate::download::enqueue::{EnqueueOptions, EnqueueOutcome, build_task, enqueue};
-use crate::download::manager::DownloadManager;
 use crate::download::task::DownloadStatus;
 use crate::paths::ConfigDir;
 use crate::ui::command_i18n::localize_command_error;
 use crate::ui::item_edit;
 use crate::ui::queue_ops;
+use crate::ui::session::{Outcome, Session};
 use crate::util::i18n;
 use anyhow::Result;
 use crossterm::ExecutableCommand;
@@ -46,10 +45,19 @@ enum TextEdit {
     Ignored,
 }
 
+/// The report of a folder-wide or queue-wide action. A failed save is only
+/// logged, because returning it from an event handler would end the TUI.
+fn log_failed_save<T>(outcome: Outcome<T>) -> T {
+    if let Err(e) = &outcome.saved {
+        tracing::error!("Failed to save the queue: {e:#}");
+    }
+    outcome.report
+}
+
 /// Main TUI application
 pub struct TuiApp {
     pub state: TuiState,
-    pub manager: DownloadManager,
+    pub session: Session,
     pub should_quit: bool,
     /// Notified when a control-pipe client asks the host to shut down.
     pub shutdown: Arc<Notify>,
@@ -60,14 +68,10 @@ pub struct TuiApp {
 }
 
 impl TuiApp {
-    pub fn new(
-        app_state: AppState,
-        manager: DownloadManager,
-        keybindings: &BTreeMap<String, Vec<String>>,
-    ) -> Self {
+    pub fn new(session: Session, keybindings: &BTreeMap<String, Vec<String>>) -> Self {
         Self {
-            state: TuiState::new(app_state, keybindings),
-            manager,
+            state: TuiState::new(session.state.clone(), keybindings),
+            session,
             should_quit: false,
             shutdown: Arc::new(Notify::new()),
             selected_folder: Arc::default(),
@@ -78,7 +82,7 @@ impl TuiApp {
     /// An app over a started host, sharing its shutdown signal and the
     /// selected-folder slot its pipe host reads.
     pub fn from_core(core: &HostedCore, keybindings: &BTreeMap<String, Vec<String>>) -> Self {
-        let mut app = Self::new(core.state.clone(), core.manager.clone(), keybindings);
+        let mut app = Self::new(core.session.clone(), keybindings);
         app.state.control_pipe_name = Some(core.pipe_name.clone());
         app.state.current_folder_id = core.selected_folder.lock().unwrap().clone();
         app.shutdown = core.shutdown.clone();
@@ -98,7 +102,7 @@ impl TuiApp {
                 // Debounce UI updates: only update every 250ms to reduce CPU usage
                 let now = std::time::Instant::now();
                 if now.duration_since(self.last_update_time) >= Duration::from_millis(250) {
-                    self.state.update_downloads(&self.manager).await;
+                    self.state.update_downloads(&self.session.manager).await;
                     // Refresh the script-file cache only while settings or the
                     // folder editor is open (both show a script-file row list),
                     // so render/input paths can read it instead of scanning the
@@ -118,7 +122,7 @@ impl TuiApp {
                 // press. A deliberate single keypress still refreshes at once.
                 let now = std::time::Instant::now();
                 if now.duration_since(self.last_update_time) >= Duration::from_millis(50) {
-                    self.state.update_downloads(&self.manager).await;
+                    self.state.update_downloads(&self.session.manager).await;
                     self.last_update_time = now;
                 }
                 self.state.mark_dirty(); // Mark for redraw after input handling
@@ -453,7 +457,7 @@ impl TuiApp {
                 // Sync current_folder_id with tree selection
                 self.state.sync_current_folder_from_tree();
                 // Refresh downloads for the new folder
-                self.state.update_downloads(&self.manager).await;
+                self.state.update_downloads(&self.session.manager).await;
                 return Ok(());
             }
         }
@@ -893,13 +897,7 @@ impl TuiApp {
                         // CompletedNode yields no folder id, so it is a no-op there.
                         FocusPane::FolderTree => {
                             if let Some(folder_id) = self.state.selected_folder_id_from_tree() {
-                                self.manager
-                                    .start_folder_tasks(
-                                        folder_id,
-                                        self.state.app_state.script_sender.clone(),
-                                        self.state.app_state.config.clone(),
-                                    )
-                                    .await;
+                                log_failed_save(self.session.start_folder(folder_id).await);
                             }
                         }
                         // On the download list / details, `s` toggles start/pause.
@@ -914,23 +912,11 @@ impl TuiApp {
                     return Ok(());
                 }
                 KeyAction::ResumeAll => {
-                    let resumed = self
-                        .manager
-                        .resume_all(
-                            self.state.app_state.script_sender.clone(),
-                            self.state.app_state.config.clone(),
-                        )
-                        .await;
-                    if resumed > 0 {
-                        tracing::info!("Resumed {} downloads", resumed);
-                    }
+                    log_failed_save(self.session.resume_all().await);
                     return Ok(());
                 }
                 KeyAction::PauseAll => {
-                    let paused = self.manager.pause_all().await;
-                    if paused > 0 {
-                        tracing::info!("Paused {} downloads", paused);
-                    }
+                    log_failed_save(self.session.pause_all().await);
                     return Ok(());
                 }
                 KeyAction::OpenContextMenu => {
@@ -1256,8 +1242,12 @@ impl TuiApp {
             } else {
                 Command::ReloadConfig
             };
-            let response =
-                handle_command(command, self.state.app_state.clone(), self.manager.clone()).await;
+            let response = handle_command(
+                command,
+                self.state.app_state.clone(),
+                self.session.manager.clone(),
+            )
+            .await;
 
             match response {
                 CommandResponse::Success { .. } => {
@@ -1323,7 +1313,7 @@ impl TuiApp {
                                 let response = handle_command(
                                     command,
                                     self.state.app_state.clone(),
-                                    self.manager.clone(),
+                                    self.session.manager.clone(),
                                 )
                                 .await;
                                 if let CommandResponse::Error(err) = response {
@@ -1470,8 +1460,12 @@ impl TuiApp {
             use crate::ui::commands::{Command, CommandResponse, handle_command};
 
             let command = Command::ReloadScripts;
-            let response =
-                handle_command(command, self.state.app_state.clone(), self.manager.clone()).await;
+            let response = handle_command(
+                command,
+                self.state.app_state.clone(),
+                self.session.manager.clone(),
+            )
+            .await;
 
             match response {
                 CommandResponse::Success { .. } => {
@@ -1519,7 +1513,7 @@ impl TuiApp {
                             let response = handle_command(
                                 command,
                                 self.state.app_state.clone(),
-                                self.manager.clone(),
+                                self.session.manager.clone(),
                             )
                             .await;
                             if let CommandResponse::Error(err) = response {
@@ -1580,9 +1574,12 @@ impl TuiApp {
                     folder_id: folder_id.clone(),
                     value,
                 };
-                let response =
-                    handle_command(command, self.state.app_state.clone(), self.manager.clone())
-                        .await;
+                let response = handle_command(
+                    command,
+                    self.state.app_state.clone(),
+                    self.session.manager.clone(),
+                )
+                .await;
                 match response {
                     CommandResponse::Success { .. } => {
                         self.state.validation_error = None;
@@ -1612,9 +1609,12 @@ impl TuiApp {
                     folder_id: folder_id.clone(),
                     value,
                 };
-                let response =
-                    handle_command(command, self.state.app_state.clone(), self.manager.clone())
-                        .await;
+                let response = handle_command(
+                    command,
+                    self.state.app_state.clone(),
+                    self.session.manager.clone(),
+                )
+                .await;
                 match response {
                     CommandResponse::Success { .. } => {
                         self.state.validation_error = None;
@@ -1653,9 +1653,12 @@ impl TuiApp {
                     folder_id: folder_id.clone(),
                     value,
                 };
-                let response =
-                    handle_command(command, self.state.app_state.clone(), self.manager.clone())
-                        .await;
+                let response = handle_command(
+                    command,
+                    self.state.app_state.clone(),
+                    self.session.manager.clone(),
+                )
+                .await;
                 match response {
                     CommandResponse::Success { .. } => {
                         self.state.validation_error = None;
@@ -1683,9 +1686,12 @@ impl TuiApp {
                     folder_id: folder_id.clone(),
                     value,
                 };
-                let response =
-                    handle_command(command, self.state.app_state.clone(), self.manager.clone())
-                        .await;
+                let response = handle_command(
+                    command,
+                    self.state.app_state.clone(),
+                    self.session.manager.clone(),
+                )
+                .await;
                 match response {
                     CommandResponse::Success { .. } => {
                         self.state.validation_error = None;
@@ -1783,8 +1789,12 @@ impl TuiApp {
             folder_id: folder_id.clone(),
             value: !current,
         };
-        let response =
-            handle_command(command, self.state.app_state.clone(), self.manager.clone()).await;
+        let response = handle_command(
+            command,
+            self.state.app_state.clone(),
+            self.session.manager.clone(),
+        )
+        .await;
         match response {
             CommandResponse::Success { .. } => {
                 self.state.validation_error = None;
@@ -1821,8 +1831,12 @@ impl TuiApp {
             folder_id: folder_id.clone(),
             value: !current,
         };
-        let response =
-            handle_command(command, self.state.app_state.clone(), self.manager.clone()).await;
+        let response = handle_command(
+            command,
+            self.state.app_state.clone(),
+            self.session.manager.clone(),
+        )
+        .await;
         match response {
             CommandResponse::Success { .. } => {
                 self.state.validation_error = None;
@@ -1859,8 +1873,12 @@ impl TuiApp {
             folder_id: folder_id.clone(),
             value: !current,
         };
-        let response =
-            handle_command(command, self.state.app_state.clone(), self.manager.clone()).await;
+        let response = handle_command(
+            command,
+            self.state.app_state.clone(),
+            self.session.manager.clone(),
+        )
+        .await;
         match response {
             CommandResponse::Success { .. } => {
                 self.state.validation_error = None;
@@ -1902,8 +1920,12 @@ impl TuiApp {
             folder_id: folder_id.clone(),
             value: next,
         };
-        let response =
-            handle_command(command, self.state.app_state.clone(), self.manager.clone()).await;
+        let response = handle_command(
+            command,
+            self.state.app_state.clone(),
+            self.session.manager.clone(),
+        )
+        .await;
         match response {
             CommandResponse::Success { .. } => {
                 self.state.validation_error = None;
@@ -1954,8 +1976,12 @@ impl TuiApp {
                 folder_id: folder_id.clone(),
                 referrer: next,
             };
-            let response =
-                handle_command(command, self.state.app_state.clone(), self.manager.clone()).await;
+            let response = handle_command(
+                command,
+                self.state.app_state.clone(),
+                self.session.manager.clone(),
+            )
+            .await;
 
             match response {
                 CommandResponse::Success { .. } => {
@@ -1982,8 +2008,12 @@ impl TuiApp {
         drop(config);
 
         let command = Command::UpdateScriptsEnabled { value: new_value };
-        let response =
-            handle_command(command, self.state.app_state.clone(), self.manager.clone()).await;
+        let response = handle_command(
+            command,
+            self.state.app_state.clone(),
+            self.session.manager.clone(),
+        )
+        .await;
 
         match response {
             crate::ui::commands::CommandResponse::Success { .. } => {
@@ -2019,8 +2049,12 @@ impl TuiApp {
         drop(config);
 
         let command = Command::UpdateSkipDownloadPreview { value: new_value };
-        let response =
-            handle_command(command, self.state.app_state.clone(), self.manager.clone()).await;
+        let response = handle_command(
+            command,
+            self.state.app_state.clone(),
+            self.session.manager.clone(),
+        )
+        .await;
 
         match response {
             CommandResponse::Success { .. } => {
@@ -2045,8 +2079,12 @@ impl TuiApp {
         referrer.policy = referrer.policy.cycle_next();
 
         let command = Command::UpdateReferrer { referrer };
-        let response =
-            handle_command(command, self.state.app_state.clone(), self.manager.clone()).await;
+        let response = handle_command(
+            command,
+            self.state.app_state.clone(),
+            self.session.manager.clone(),
+        )
+        .await;
 
         match response {
             CommandResponse::Success { .. } => {
@@ -2125,24 +2163,13 @@ impl TuiApp {
         if folder_count > 0 && self.state.folder_picker_index < folder_count {
             let (folder_id, _display_name) = &folder_entries[self.state.folder_picker_index];
             let target_ids = self.state.get_target_download_ids();
-            let mut changed = false;
-            for id in target_ids {
-                if let Err(e) = self
-                    .manager
-                    .change_folder(id, folder_id.clone(), Some(&self.state.app_state.config))
-                    .await
-                {
-                    tracing::warn!("Failed to change folder for {}: {}", id, e);
-                } else {
-                    changed = true;
-                }
-            }
-            if changed {
+            let outcome = self.session.change_folder(&target_ids, folder_id).await;
+            if outcome.report.affected > 0 {
                 // Selection is global, not per-folder: leaving it set would carry
                 // the checkmarks into the destination folder and fan subsequent
                 // single-item actions out to every moved task.
                 self.state.clear_selections();
-                self.save_queue().await?;
+                outcome.saved?;
                 // The source list just shrank; keep the cursor in range.
                 self.state.adjust_selection_after_delete();
             }
@@ -2197,19 +2224,7 @@ impl TuiApp {
                     self.state.validation_error = Some(self.state.t(message_id));
                     return Ok(());
                 }
-                let header_edit = editor.header_edit();
-                let new_save_path = editor.new_save_path();
-                let report = item_edit::apply_item_edit(
-                    &self.manager,
-                    &editor.targets,
-                    header_edit.as_ref(),
-                    new_save_path.as_deref(),
-                    None,
-                )
-                .await;
-                if report.changed > 0 {
-                    self.save_queue().await?;
-                }
+                let report = self.session.edit_items(&editor).await.into_result()?;
                 let skipped = report.busy + report.not_found + report.failed;
                 self.state.status_message = if skipped > 0 {
                     Some(
@@ -2408,7 +2423,7 @@ impl TuiApp {
                 let target_ids = self.state.get_target_download_ids();
                 let mut urls = Vec::new();
                 for id in target_ids {
-                    if let Some(task) = self.manager.get_by_id(id).await {
+                    if let Some(task) = self.session.manager.get_by_id(id).await {
                         urls.push(task.url.clone());
                     }
                 }
@@ -2519,20 +2534,14 @@ impl TuiApp {
             FolderContextMenuAction::StartAll => {
                 // Start all pending downloads in the current folder
                 if let Some(folder_id) = self.state.selected_folder_id_from_tree() {
-                    self.manager
-                        .start_folder_tasks(
-                            folder_id,
-                            self.state.app_state.script_sender.clone(),
-                            self.state.app_state.config.clone(),
-                        )
-                        .await;
+                    log_failed_save(self.session.start_folder(folder_id).await);
                 }
                 self.state.ui_mode = UiMode::Normal;
             }
             FolderContextMenuAction::StopAll => {
                 // Stop all downloading tasks in the current folder
                 if let Some(folder_id) = self.state.selected_folder_id_from_tree() {
-                    self.manager.stop_folder_tasks(folder_id).await;
+                    log_failed_save(self.session.stop_folder(folder_id).await);
                 }
                 self.state.ui_mode = UiMode::Normal;
             }
@@ -2540,9 +2549,8 @@ impl TuiApp {
                 // Delete all downloads in the current folder
                 let mut busy_count = 0;
                 if let Some(folder_id) = self.state.selected_folder_id_from_tree() {
-                    busy_count = queue_ops::delete_folder_tasks(&self.manager, folder_id)
-                        .await
-                        .busy;
+                    busy_count =
+                        log_failed_save(self.session.delete_folder_tasks(folder_id).await).busy;
                 }
                 self.state.status_message = if busy_count > 0 {
                     Some(
@@ -2556,7 +2564,7 @@ impl TuiApp {
             }
             FolderContextMenuAction::ClearHistory => {
                 // Clear all history items
-                self.manager.clear_history().await;
+                self.session.clear_history().await;
                 self.state.ui_mode = UiMode::Normal;
             }
             FolderContextMenuAction::Cancel => {
@@ -2580,68 +2588,41 @@ impl TuiApp {
             return Ok(());
         }
 
-        let report = queue_ops::toggle_tasks(
-            &self.manager,
-            &self.state.app_state,
-            reference_id,
-            &target_ids,
-        )
-        .await;
-        self.state.status_message = if report.busy > 0 {
+        let outcome = self.session.toggle(reference_id, &target_ids).await;
+        self.state.status_message = if outcome.report.busy > 0 {
             Some(
                 self.state
-                    .t_args("status-normal-busy", &[("count", &report.busy)]),
+                    .t_args("status-normal-busy", &[("count", &outcome.report.busy)]),
             )
         } else {
             None
         };
-        self.save_queue().await?;
-        Ok(())
+        outcome.saved
     }
 
     /// Delete selected download(s) - supports multi-selection
     async fn delete_download(&mut self) -> Result<()> {
         let ids_to_delete = self.state.get_target_download_ids();
         if !ids_to_delete.is_empty() {
-            // The deleted tasks form one batch so undo restores them all.
-            let (batch, report) = queue_ops::delete_tasks(&self.manager, &ids_to_delete).await;
-            self.state.status_message = if report.busy > 0 {
+            let outcome = self.session.delete(&ids_to_delete).await;
+            self.state.status_message = if outcome.report.busy > 0 {
                 Some(
                     self.state
-                        .t_args("status-normal-busy", &[("count", &report.busy)]),
+                        .t_args("status-normal-busy", &[("count", &outcome.report.busy)]),
                 )
             } else {
                 None
             };
-            if !batch.is_empty() {
-                self.state.delete_history.push(batch);
-            }
             self.state.clear_selections();
-            self.save_queue().await?;
+            outcome.saved?;
             self.state.adjust_selection_after_delete();
         }
-
-        // Limit history size to prevent excessive memory usage
-        if self.state.delete_history.len() > queue_ops::MAX_UNDO_BATCHES {
-            let overflow = self.state.delete_history.len() - queue_ops::MAX_UNDO_BATCHES;
-            self.state.delete_history.drain(0..overflow);
-        }
-
         Ok(())
     }
 
     /// Undo last delete operation (restores the whole batch).
     async fn undo_delete(&mut self) -> Result<()> {
-        if let Some(batch) = self.state.delete_history.pop() {
-            let count = batch.len();
-            let report =
-                queue_ops::restore_tasks(&self.manager, &self.state.app_state, batch).await;
-            if report.affected > 0 {
-                self.save_queue().await?;
-            }
-            tracing::info!("Undid delete of {} download(s)", count);
-        }
-        Ok(())
+        self.session.undo_delete().await.saved
     }
 
     /// Retry failed download
@@ -2650,15 +2631,14 @@ impl TuiApp {
             && task.status == DownloadStatus::Error
         {
             let id = task.id;
-            queue_ops::retry_tasks(&self.manager, &self.state.app_state, &[id]).await;
-            self.save_queue().await?;
+            self.session.retry(&[id]).await.saved?;
         }
         Ok(())
     }
 
     /// Save queue to folder-based files
     pub async fn save_queue(&self) -> Result<()> {
-        self.manager.save_to_store().await
+        self.session.manager.save_to_store().await
     }
 
     /// Fetch download information from URL, sending `referrer` (if any) with
@@ -2745,7 +2725,7 @@ impl TuiApp {
         let response = handle_command(
             Command::CreateFolder,
             self.state.app_state.clone(),
-            self.manager.clone(),
+            self.session.manager.clone(),
         )
         .await;
 
@@ -2778,8 +2758,12 @@ impl TuiApp {
         let command = Command::DeleteFolder {
             folder_id: folder_id.to_string(),
         };
-        let response =
-            handle_command(command, self.state.app_state.clone(), self.manager.clone()).await;
+        let response = handle_command(
+            command,
+            self.state.app_state.clone(),
+            self.session.manager.clone(),
+        )
+        .await;
 
         match response {
             CommandResponse::Success { .. } => {
@@ -2971,8 +2955,12 @@ impl TuiApp {
         };
 
         // Execute command
-        let response =
-            handle_command(command, self.state.app_state.clone(), self.manager.clone()).await;
+        let response = handle_command(
+            command,
+            self.state.app_state.clone(),
+            self.session.manager.clone(),
+        )
+        .await;
 
         // Check response
         match response {
@@ -3025,7 +3013,15 @@ impl TuiApp {
     ) -> Result<()> {
         let folder_id = task.folder_id.clone();
 
-        match enqueue(&self.manager, &self.state.app_state, task, false, true).await {
+        match enqueue(
+            &self.session.manager,
+            &self.state.app_state,
+            task,
+            false,
+            true,
+        )
+        .await
+        {
             EnqueueOutcome::Duplicate => return Ok(()),
             EnqueueOutcome::Added {
                 started,
@@ -3064,7 +3060,7 @@ impl TuiApp {
 
         let count = urls.len();
         let report = queue_ops::add_urls(
-            &self.manager,
+            &self.session.manager,
             &self.state.app_state,
             queue_ops::AddRequest {
                 urls,
@@ -3112,11 +3108,11 @@ pub async fn start_hosted(dir: &ConfigDir, pipe_env: Option<&str>) -> Result<Sta
             return Ok(Start::Exit(refused.code));
         }
     };
-    let keybindings = core.state.config.read().await.keybindings.clone();
+    let keybindings = core.session.state.config.read().await.keybindings.clone();
     let mut app = TuiApp::from_core(&core, &keybindings);
 
     // Load downloads initially
-    app.state.update_downloads(&app.manager).await;
+    app.state.update_downloads(&app.session.manager).await;
     Ok(Start::Ready(Box::new(HostedTui { app, core })))
 }
 
@@ -3244,7 +3240,7 @@ mod tests {
         };
         config.folders.insert("default".to_string(), default_folder);
         let app_state = env.app_state(config);
-        TuiApp::new(app_state, test_manager(env), &keybindings)
+        TuiApp::new(Session::new(app_state, test_manager(env)), &keybindings)
     }
 
     #[tokio::test]
@@ -3289,7 +3285,7 @@ mod tests {
         .await
         .unwrap();
 
-        assert!(app.manager.get_all_downloads().await.is_empty());
+        assert!(app.session.manager.get_all_downloads().await.is_empty());
         assert_eq!(
             app.state.status_message.as_deref(),
             Some("1 URL(s) skipped: invalid range")
@@ -3300,7 +3296,7 @@ mod tests {
     async fn slash_starts_a_search_only_in_the_history_view() {
         let env = TestEnv::new();
         let mut app = test_app(&env, &[]);
-        app.state.update_downloads(&app.manager).await;
+        app.state.update_downloads(&app.session.manager).await;
 
         app.handle_normal_mode(KeyCode::Char('/'), KeyModifiers::NONE)
             .await
@@ -3367,14 +3363,17 @@ mod tests {
         ] {
             app.state.ui_mode = mode;
             app.handle_event(paste()).await.unwrap();
-            assert!(app.manager.get_all_downloads().await.is_empty(), "{mode:?}");
+            assert!(
+                app.session.manager.get_all_downloads().await.is_empty(),
+                "{mode:?}"
+            );
         }
 
         // A text field still receives the paste as text.
         app.state.ui_mode = UiMode::AddDownload;
         app.handle_event(paste()).await.unwrap();
         assert_eq!(app.state.input_buffer, "https://example.com/a.zip");
-        assert!(app.manager.get_all_downloads().await.is_empty());
+        assert!(app.session.manager.get_all_downloads().await.is_empty());
     }
 
     #[tokio::test]
@@ -3398,8 +3397,8 @@ mod tests {
             &*app.state.app_state.config.read().await,
             &EnqueueOptions::default(),
         );
-        app.manager.add_download(task).await;
-        app.state.update_downloads(&app.manager).await;
+        app.session.manager.add_download(task).await;
+        app.state.update_downloads(&app.session.manager).await;
 
         let mut terminal = Terminal::new(TestBackend::new(120, 40)).unwrap();
         terminal
@@ -3421,5 +3420,45 @@ mod tests {
             .find(|row| row.contains("archive.zip"))
             .expect("task row");
         assert!(row.contains("Pending"), "row without status: {row}");
+    }
+
+    #[tokio::test]
+    async fn delete_all_in_a_folder_is_saved_at_once() {
+        use crate::download::store;
+        use crate::tui::state::FolderContextMenuAction;
+
+        let env = TestEnv::new();
+        let mut app = test_app(&env, &[]);
+        let config = app.state.app_state.config.read().await.clone();
+        let folder_id = config.find_folder_id_by_name("default").unwrap();
+        let tasks: Vec<_> = ["a", "b"]
+            .iter()
+            .map(|name| {
+                build_task(
+                    &format!("https://example.com/{name}.zip"),
+                    &folder_id,
+                    &config,
+                    &EnqueueOptions::default(),
+                )
+            })
+            .collect();
+        store::save(&env.dir, &tasks).unwrap();
+        app.session.manager.load_from_store().await.unwrap();
+        let held: Vec<_> = store::load(&env.dir)
+            .unwrap()
+            .iter()
+            .map(|t| t.id)
+            .collect();
+        assert!(tasks.iter().all(|t| held.contains(&t.id)));
+        app.state.update_downloads(&app.session.manager).await;
+        app.state.tree_selected_index = 0;
+
+        app.execute_folder_menu_action(FolderContextMenuAction::DeleteAll)
+            .await
+            .unwrap();
+
+        assert!(app.session.manager.get_all_downloads().await.is_empty());
+        assert!(env.dir.queue_file().exists());
+        assert!(store::load(&env.dir).unwrap().is_empty());
     }
 }

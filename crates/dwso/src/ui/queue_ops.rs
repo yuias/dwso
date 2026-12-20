@@ -8,9 +8,6 @@ use crate::download::manager::{DownloadManager, StartOutcome};
 use crate::download::task::{DownloadStatus, DownloadTask};
 use uuid::Uuid;
 
-/// How many delete batches a front end keeps for undo.
-pub const MAX_UNDO_BATCHES: usize = 10;
-
 /// Outcome counts of an operation over several targets.
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct OpReport {
