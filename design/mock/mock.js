@@ -6,7 +6,9 @@
 // it. A part of a page that belongs to some states carries
 // `data-when-<key>="<value> [<value> ...]"`; a part that every other state
 // shows carries `data-unless-<key>="<value> ..."`. The script sets `hidden` on
-// the parts that do not match.
+// the parts that do not match. A row that is selected only in some states
+// carries `data-select-<key>="<value> ..."`; the script sets aria-selected on
+// it while one of those values is current.
 //
 // The first value of a key is its default. A key or value that is not listed
 // falls back to the default. The table is valid JSON between the two marker
@@ -15,13 +17,14 @@
 // BEGIN STATES
 const STATES = {
   "*": {
-    "theme": ["dark", "light"]
+    "theme": ["dark", "light"],
+    "density": ["compact", "comfortable"]
   },
   "gallery.html": {},
   "index.html": {},
   "main.html": {
     "view": ["folder", "history", "empty"],
-    "lower": ["shown", "hidden"],
+    "lower": ["shown", "details", "log", "hidden"],
     "drag": ["none", "row", "list"],
     "dialog": ["none", "add", "add-range", "preview", "preview-loading", "preview-failed", "edit", "edit-many", "delete", "delete-folder-tasks", "close-ask", "shortcuts", "about"],
     "menu": ["none", "file", "edit", "view", "run", "help", "row", "folder", "history"],
@@ -65,6 +68,21 @@ const STATES = {
           (unless === undefined || !unless.split(' ').includes(current[key]))
         );
       });
+    }
+
+    const selecting = Object.keys(keys)
+      .map((key) => `[data-select-${key}]`)
+      .join(', ');
+    for (const element of document.querySelectorAll(selecting)) {
+      const selected = Object.keys(keys).some((key) => {
+        const when = element.dataset['select' + capitalised(key)];
+        return when !== undefined && when.split(' ').includes(current[key]);
+      });
+      if (selected) {
+        element.setAttribute('aria-selected', 'true');
+      } else {
+        element.removeAttribute('aria-selected');
+      }
     }
   }
 

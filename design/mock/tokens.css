@@ -65,11 +65,35 @@
   --menu-item-height: 24px; /* one menu row */
   --menu-width: 240px; /* fits the longest label with its shortcut key */
   --dialog-width: 480px; /* the Add and edit dialogs; the URL field needs the room */
+  --dialog-wide-width: 640px; /* the shortcut list: two columns of key and action */
   --dialog-padding: 16px; /* edge of the dialog surface */
   --dialog-control-height: 28px; /* a field inside a dialog */
   --dialog-button-height: 28px; /* a dialog button; the same height as a field so they line up in one row */
   --settings-width: 760px; /* the settings dialog, with its tab list and field columns */
   --settings-height: 540px; /* the settings dialog */
+}
+
+/*
+ * Density "comfortable": a little roomier rows, bars and controls. Only the
+ * size tokens that set those heights are written again; text sizes, spacing
+ * and every colour stay. Each value is at least the compact one above, so a
+ * part never gets smaller, and the nesting still holds: an icon button is
+ * lower than its bar, and a pane title holds a control-sized close button.
+ */
+:root[data-density='comfortable'] {
+  --menu-bar-height: 32px; /* the compact 28 px plus the 4 px that every other row gains */
+  --toolbar-height: 40px; /* holds the 32 px icon button with a 4 px margin */
+  --icon-btn-size: 32px; /* a toolbar button: the 16 px icon with an 8 px margin */
+  --control-height: 28px; /* a field or small button in the workspace; still inside the menu bar and the pane title */
+  --row-height: 26px; /* a list, tree or log row */
+  --header-height: 28px; /* the column header and the pane title; holds the 28 px close button */
+  --summary-height: 28px; /* the summary line above the list */
+  --status-bar-height: 28px; /* the bar at the bottom */
+  --tab-height: 32px; /* a tab with room for its underline */
+  --lower-height: 236px; /* the log shows eight lines of 26 px under its title, and the details hold an error box and six rows in less */
+  --menu-item-height: 28px; /* one menu row */
+  --dialog-control-height: 32px; /* a field inside a dialog */
+  --dialog-button-height: 32px; /* a dialog button; the same height as a field */
 }
 
 :root[data-theme='dark'] {

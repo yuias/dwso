@@ -10,7 +10,8 @@ The window is a classic download manager layout in a current style: menu bar and
 toolbar, a folder tree on the left, the download list on the right, details and
 log below, a status bar. It is dense (12 px text, 22 px rows) and is meant for
 daily use: calm neutral surfaces, one accent, and a status colour for each
-download state.
+download state. A second density, "comfortable", makes rows, bars and controls a
+little roomier (26 px rows) with the same text size and colours.
 
 | File | Holds |
 | --- | --- |
@@ -20,7 +21,7 @@ download state.
 | `parts.css` | every part in every state, and the layout of the gallery sheets |
 | `window.css` | placement of the regions of the main window, no values |
 | `index.html`, `gallery.html` | the index of every linked state, and every part in every state |
-| `main.html` | the main window; `settings.html` (the settings) is not written yet |
+| `main.html` | the main window with its menus, dialogs and drop feedback; `settings.html` (the settings) is not written yet |
 | `../../tools/render-mock.ps1` | renders every link of `index.html` to a PNG |
 
 The pages open from the file system: no build step, no server, no network.
@@ -31,8 +32,9 @@ the file system, so a window page copies the symbols it draws from that sprite.
 fonts. What no page uses yet is listed in the `PENDING_*` lists at the top of that
 test. A listed item must be unused and an unlisted item must be used, so the lists
 only shrink as pages are added. `main.html` is also checked for its eight regions
-and for a part that draws each non-default value of `view`, `lower`, `drag` and
-`notice`; the values of `dialog` and `menu` must not appear yet.
+and for a part that draws each non-default value of `view`, `lower`, `drag`,
+`notice`, `dialog`, `menu` and `density`; every value of `dialog` is one dialog
+with a close button and a footer with the default button.
 
 ## Rendering
 
@@ -61,11 +63,16 @@ system font on a machine without Segoe UI.
 
 ## Tokens
 
-`tokens.css` has three blocks and only `--name: value;` lines.
+`tokens.css` has four blocks and only `--name: value;` lines.
 
 - `:root` holds sizes, type and numbers, with no colour.
 - `:root[data-theme='dark']` and `:root[data-theme='light']` hold the colours.
   Both blocks have the same names.
+- `:root[data-density='comfortable']` writes again the sizes that set the height of
+  rows, bars and controls (the list in `COMFORTABLE_TOKENS` in the test). Every value
+  is whole px and at least the compact one, and a control still fits in the bar or
+  pane that holds it, in both densities. Text sizes, spacing and colours are not
+  in it.
 
 Colours are `oklch(L C H)`, or `oklch(L C H / A)` for the translucent tokens
 (`hover`, `press`, `scrim`, the shadows), and stay inside sRGB. Sizes are whole px.
@@ -133,14 +140,17 @@ Pressing `T` on any page switches the theme.
 A part of a page that belongs to some states carries
 `data-when-<key>="<value> [<value> ...]"`; a part that every other state shows
 carries `data-unless-<key>="<value> ..."`. `mock.js` sets `hidden` on a part whose
-conditions do not all hold. Styles may also follow the attributes of `<html>`, for
+conditions do not all hold. A row that is selected only in some states carries
+`data-select-<key>="<value> ..."`, and `mock.js` sets `aria-selected` on it then
+(the dialogs for several items show three selected rows). Styles may also follow the attributes of `<html>`, for
 example `:root[data-drag='row'] .folder-row`.
 
 | Page | Key | Values (the first is the default) |
 | --- | --- | --- |
 | every page | `theme` | `dark`, `light` |
+| every page | `density` | `compact`, `comfortable` |
 | `main.html` | `view` | `folder`, `history`, `empty` |
-| | `lower` | `shown`, `hidden` |
+| | `lower` | `shown`, `details`, `log`, `hidden` |
 | | `drag` | `none`, `row`, `list` |
 | | `dialog` | `none`, `add`, `add-range`, `preview`, `preview-loading`, `preview-failed`, `edit`, `edit-many`, `delete`, `delete-folder-tasks`, `close-ask`, `shortcuts`, `about` |
 | | `menu` | `none`, `file`, `edit`, `view`, `run`, `help`, `row`, `folder`, `history` |
@@ -148,9 +158,11 @@ example `:root[data-drag='row'] .folder-row`.
 | `settings.html` | `tab` | `general`, `downloads`, `scripts`, `folders`, `appearance` |
 | | `state` | `normal`, `error`, `delete-folder` |
 
-`index.html` links every page in both themes and every non-default value of every
-key, for example `href="main.html#theme=dark&dialog=add"`. The test requires one
-such link for each, and requires that a link points to a page that exists.
+`index.html` links every page in both themes, every non-default value of every
+key of the page, for example `href="main.html#theme=dark&dialog=add"`, and the
+default state of every page with `density=comfortable`. The test requires one such
+link for each, requires that a link points to a page that exists, and refuses a
+link that combines `density=comfortable` with another non-default state.
 
 ## The main window
 
@@ -159,10 +171,28 @@ the folder tree on the left over the full height, then the summary line, the
 list and, below a splitter, the details and the log side by side, and the status
 bar. It is one page whose states switch parts with `data-when-*` and
 `data-unless-*`: the `view` (folder, History, empty) changes the tree selection,
-toolbar, summary line, list, details, log and status bar together; `lower` removes
-the lower pane; `drag` shows the drop target (a folder row, or the list) and
-names the folder in the status bar; `notice` shows a message in the status bar.
-`dialog` and `menu` are not drawn yet, and no page uses their values.
+toolbar, summary line, list, details, log and status bar together; `drag` shows the
+drop target (a folder row, or the list) and names the folder in the status bar;
+`notice` shows a message in the status bar.
+
+`lower` names the pane or panes of the lower area that stay: `shown` is details and
+log side by side, `details` and `log` one pane over the full width, `hidden` neither,
+and then the list takes the height. Each pane has its own close button, and the
+View menu has one checked item for each.
+
+`menu` opens one of the menus: five of the menu bar (each is anchored to its bar
+item, which shows the open state) and three context menus at the pointer (the
+row, a folder and History). The menus hold only what the content table lists, each
+with its key from the Keyboard section; an item that cannot apply to the selection is
+drawn disabled (the selected row is the last one, so Move down and Move to bottom
+are). The row menu shows the submenu of Change folder open.
+
+`dialog` shows one dialog over a scrim. A dialog is one surface: a title with a
+close button, fields on one left edge with the label above, and the actions at the
+bottom right. A long URL is cut with an ellipsis. Where data is lost for good (all
+items of a folder, quitting while downloads run) the default button, drawn as the
+primary one, is Cancel; deleting selected items can be undone, so Delete is the
+default there.
 
 The sample data is what the program would show, so a number can be checked:
 
@@ -176,8 +206,9 @@ The sample data is what the program would show, so a number can be checked:
   have one for Downloading items only (`DownloadTask::speed` and `eta_seconds`),
   and speed is the average since the start. Every other cell shows a dash. A
   download that was never started has no size and so no percentage.
-- Sizes and speeds use `format_size` and `format_speed`, durations use
-  `format_duration`. A row is consistent: speed is downloaded divided by elapsed,
+- Sizes and speeds use `format_size` and `format_speed`, and elapsed and remaining
+  time are written `h:mm:ss` (`0:15:44`) everywhere in the window; the test refuses
+  the old forms such as `15m 44s`. A row is consistent: speed is downloaded divided by elapsed,
   remaining is what is left divided by that speed. The speed in the status bar is
   the sum of the rows, and its limit is the number in the toolbar.
 - Log lines and error texts are the ones the program writes: `log_info`,
@@ -240,5 +271,5 @@ annotation; its controls do not count as the control of an intent.
 
 The other direction is checked too: every intent has a control, or is in
 `NO_CONTROL` in the test with the reason. `focus` is sent when the selection
-changes, and `preview` by the Add dialog after Add, so neither has a control of its
-own.
+changes, so it has no control of its own. The Add button of the Add dialog sends
+`add`, or `preview` first when the preview setting is on, so it names both.

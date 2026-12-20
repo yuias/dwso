@@ -46,34 +46,17 @@ const INTENTS: &[&str] = &[
 ];
 
 /// Intents that no control sends, each with the reason.
-const NO_CONTROL: &[(&str, &str)] = &[
-    (
-        "focus",
-        "sent when the selection changes; the rows are the controls",
-    ),
-    (
-        "preview",
-        "sent by the Add dialog after Add, when the preview setting is on",
-    ),
-];
+const NO_CONTROL: &[(&str, &str)] = &[(
+    "focus",
+    "sent when the selection changes; the rows are the controls",
+)];
 
 /// Intents that no page has a control for yet.
 const PENDING_INTENTS: &[&str] = &[
-    "add",
-    "retry",
-    "delete",
-    "change_folder",
-    "edit_items",
-    "open_folder",
-    "start_folder",
-    "stop_folder",
-    "delete_folder_tasks",
-    "clear_history",
     "apply_settings",
     "delete_folder",
     "reload_config",
     "reload_scripts",
-    "quit",
 ];
 
 /// Roles of a control that stays in the window and sends no intent.
@@ -109,9 +92,8 @@ const CONTROL_CLASSES: &[&str] = &[
 /// both themes; `<page>#<key>` is every non-default value of that key in both
 /// themes.
 const PENDING_STATES: &[&str] = &[
-    "main.html#dialog",
-    "main.html#menu",
     "settings.html",
+    "settings.html#density",
     "settings.html#tab",
     "settings.html#state",
 ];
@@ -129,7 +111,7 @@ const MAIN_REGIONS: &[&str] = &[
 ];
 
 /// Keys of `main.html` that no page draws yet. None of their values may be used.
-const PENDING_MAIN_KEYS: &[&str] = &["dialog", "menu"];
+const PENDING_MAIN_KEYS: &[&str] = &[];
 
 /// Tokens that no file reads yet.
 const PENDING_TOKENS: &[&str] = &["settings-height", "settings-width", "well"];
@@ -140,8 +122,26 @@ const REQUIRED_SHARED: &str = "font-ui font-log text-sm text-md text-lg leading-
     window-min-width window-min-height menu-bar-height toolbar-height icon-btn-size icon-size \
     control-height number-box-width row-height header-height summary-height \
     status-bar-height tab-height tree-width lower-height splitter-size progress-height \
-    scrollbar-width check-size menu-item-height menu-width dialog-width dialog-padding \
-    dialog-control-height dialog-button-height settings-width settings-height";
+    scrollbar-width check-size menu-item-height menu-width dialog-width dialog-wide-width \
+    dialog-padding dialog-control-height dialog-button-height settings-width settings-height";
+
+/// The size tokens that the density "comfortable" may write again: the heights of
+/// rows, bars and controls. Text sizes, spacing and colours stay as they are.
+const COMFORTABLE_TOKENS: &[&str] = &[
+    "menu-bar-height",
+    "toolbar-height",
+    "icon-btn-size",
+    "control-height",
+    "row-height",
+    "header-height",
+    "summary-height",
+    "status-bar-height",
+    "tab-height",
+    "lower-height",
+    "menu-item-height",
+    "dialog-control-height",
+    "dialog-button-height",
+];
 
 const REQUIRED_COLOURS: &str = "frame chrome surface field well popup control selected \
     drop-target line border input-border scrollbar progress-track text muted faint accent \
@@ -250,9 +250,11 @@ struct Tokens {
     shared: BTreeMap<String, String>,
     dark: BTreeMap<String, String>,
     light: BTreeMap<String, String>,
+    /// The sizes of the density "comfortable", which replace the ones of `shared`.
+    comfortable: BTreeMap<String, String>,
 }
 
-/// `tokens.css` has three blocks and holds only `--name: value;` lines.
+/// `tokens.css` has four blocks and holds only `--name: value;` lines.
 fn parse_tokens(css: &str) -> Result<Tokens, String> {
     let css = strip_css_comments(css);
     let block = re(r"(?s)([^{}]+)\{([^{}]*)\}");
@@ -265,6 +267,7 @@ fn parse_tokens(css: &str) -> Result<Tokens, String> {
             ":root" => &mut tokens.shared,
             ":root[data-theme='dark']" => &mut tokens.dark,
             ":root[data-theme='light']" => &mut tokens.light,
+            ":root[data-density='comfortable']" => &mut tokens.comfortable,
             other => return Err(format!("tokens.css has an unexpected block `{other}`")),
         };
         if !seen_blocks.insert(selector.clone()) {
@@ -290,8 +293,8 @@ fn parse_tokens(css: &str) -> Result<Tokens, String> {
     if block.replace_all(&css, "").trim() != "" {
         return Err("tokens.css has text outside its blocks".to_string());
     }
-    if seen_blocks.len() != 3 {
-        return Err("tokens.css needs the blocks :root, dark and light".to_string());
+    if seen_blocks.len() != 4 {
+        return Err("tokens.css needs the blocks :root, dark, light and comfortable".to_string());
     }
     Ok(tokens)
 }
@@ -461,6 +464,62 @@ fn token_problems(css: &str) -> Vec<String> {
         }
         if !name.starts_with("font-") && !name.starts_with("weight-") && !value.ends_with("px") {
             problems.push(format!("--{name}: `{value}` is not a size in px"));
+        }
+    }
+
+    if tokens.comfortable.is_empty() {
+        problems.push("the comfortable block holds no token".to_string());
+    }
+    let whole_px = re(r"^(\d+)px$");
+    let px_value = |value: &str| -> Option<u32> {
+        whole_px
+            .captures(value)
+            .and_then(|caps| caps[1].parse().ok())
+    };
+    for (name, value) in &tokens.comfortable {
+        if !COMFORTABLE_TOKENS.contains(&name.as_str()) {
+            problems.push(format!(
+                "comfortable: --{name} is not a size that the density may change"
+            ));
+            continue;
+        }
+        let Some(compact) = tokens.shared.get(name) else {
+            problems.push(format!("comfortable: --{name} is not in :root"));
+            continue;
+        };
+        match (px_value(value), px_value(compact)) {
+            (Some(comfortable), Some(compact_px)) if comfortable < compact_px => {
+                problems.push(format!(
+                    "comfortable: --{name} is {value}, less than the compact {compact}"
+                ));
+            }
+            (Some(_), _) => {}
+            (None, _) => problems.push(format!("comfortable: --{name}: `{value}` is not whole px")),
+        }
+    }
+    // A part must fit in the bar or pane that holds it, in either density.
+    for (density, changed) in [
+        ("compact", None),
+        ("comfortable", Some(&tokens.comfortable)),
+    ] {
+        let size = |name: &str| {
+            changed
+                .and_then(|map| map.get(name))
+                .or_else(|| tokens.shared.get(name))
+                .and_then(|value| px_value(value))
+        };
+        for (inner, outer, strictly_inside) in [
+            ("control-height", "header-height", false),
+            ("control-height", "menu-bar-height", false),
+            ("icon-btn-size", "toolbar-height", true),
+        ] {
+            if let (Some(a), Some(b)) = (size(inner), size(outer))
+                && (a > b || (strictly_inside && a == b))
+            {
+                problems.push(format!(
+                    "{density}: --{inner} ({a}px) does not fit in --{outer} ({b}px)"
+                ));
+            }
         }
     }
 
@@ -988,6 +1047,11 @@ fn parse_states(js: &str) -> Result<StateTable, String> {
     if themes.map(Vec::as_slice) != Some(&["dark".to_string(), "light".to_string()][..]) {
         return Err("\"*\" must hold theme: [\"dark\", \"light\"]".to_string());
     }
+    let densities = table.get("*").and_then(|keys| keys.get("density"));
+    if densities.map(Vec::as_slice) != Some(&["compact".to_string(), "comfortable".to_string()][..])
+    {
+        return Err("\"*\" must hold density: [\"compact\", \"comfortable\"]".to_string());
+    }
     for (page, keys) in &table {
         if page != "*" && !page.ends_with(".html") {
             return Err(format!("`{page}` is not a page name"));
@@ -1039,27 +1103,36 @@ fn broken_link_problems(
         .collect()
 }
 
-/// Every page except the index has its default state in both themes, and
-/// every non-default value of every key in both themes. An item is
-/// `<page>` or `<page>#<key>`; the numbers are the links found and wanted.
+/// Every page except the index has its default state in both themes, every
+/// non-default value of every key in both themes, and its default state in the
+/// density "comfortable" in both themes. An item is `<page>`, `<page>#<key>` or
+/// `<page>#density`; the numbers are the links found and wanted.
 fn state_items(
     table: &StateTable,
     links: &[(String, BTreeMap<String, String>)],
 ) -> BTreeMap<String, (usize, usize)> {
-    // The default state of a page is a link whose keys other than the theme are
-    // absent or at their defaults; a link to a dialog does not count as the page.
-    let is_default = |page: &str, params: &BTreeMap<String, String>| {
-        params
-            .iter()
-            .all(|(k, v)| k == "theme" || table[page].get(k).is_some_and(|values| values[0] == *v))
+    let densities = &table["*"]["density"];
+    // The default state of a page is a link whose keys other than the theme and
+    // the density are absent or at their defaults; a link to a dialog does not
+    // count as the page. A link without a density is the first density.
+    let is_default = |page: &str, params: &BTreeMap<String, String>, density: &str| {
+        params.get("density").unwrap_or(&densities[0]) == density
+            && params.iter().all(|(k, v)| {
+                k == "theme"
+                    || k == "density"
+                    || table[page].get(k).is_some_and(|values| values[0] == *v)
+            })
     };
-    let has = |page: &str, theme: &str, extra: Option<(&str, &str)>| {
+    let has = |page: &str, theme: &str, density: &str, extra: Option<(&str, &str)>| {
         links.iter().any(|(p, params)| {
             p == page
                 && params.get("theme").map(String::as_str) == Some(theme)
                 && match extra {
-                    None => is_default(page, params),
-                    Some((k, v)) => params.get(k).map(String::as_str) == Some(v),
+                    None => is_default(page, params, density),
+                    Some((k, v)) => {
+                        params.get(k).map(String::as_str) == Some(v)
+                            && params.get("density").unwrap_or(&densities[0]) == density
+                    }
                 }
         })
     };
@@ -1069,15 +1142,23 @@ fn state_items(
         if page == "*" || page == "index.html" {
             continue;
         }
-        let found = themes.iter().filter(|t| has(page, t, None)).count();
+        let found = themes
+            .iter()
+            .filter(|t| has(page, t, &densities[0], None))
+            .count();
         items.insert(page.clone(), (found, themes.len()));
+        let found = themes
+            .iter()
+            .filter(|t| has(page, t, &densities[1], None))
+            .count();
+        items.insert(format!("{page}#density"), (found, themes.len()));
         for (key, values) in keys {
             let mut have = 0;
             let mut total = 0;
             for value in &values[1..] {
                 for theme in themes {
                     total += 1;
-                    have += usize::from(has(page, theme, Some((key, value))));
+                    have += usize::from(has(page, theme, &densities[0], Some((key, value))));
                 }
             }
             if total > 0 {
@@ -1086,6 +1167,31 @@ fn state_items(
         }
     }
     items
+}
+
+/// A link in the density "comfortable" shows the default state of a page: the
+/// other states are checked in the first density only.
+fn density_link_problems(
+    table: &StateTable,
+    links: &[(String, BTreeMap<String, String>)],
+) -> Vec<String> {
+    let comfortable = &table["*"]["density"][1];
+    links
+        .iter()
+        .filter(|(page, params)| {
+            params.get("density") == Some(comfortable)
+                && table.get(page).is_some_and(|keys| {
+                    params.iter().any(|(k, v)| {
+                        k != "theme"
+                            && k != "density"
+                            && keys.get(k).is_none_or(|values| values[0] != *v)
+                    })
+                })
+        })
+        .map(|(page, params)| {
+            format!("index.html links {page} in the density {comfortable} with {params:?}, not its default state")
+        })
+        .collect()
 }
 
 // --------------------------------------------------------- controls
@@ -1239,6 +1345,60 @@ fn state_use_problems(
     problems
 }
 
+/// A duration reads `h:mm:ss`, as in `0:15:44`, wherever the window shows one.
+/// The old forms (`15m 44s`, a cell that holds only `11s`) are found.
+fn duration_problems(name: &str, html: &str) -> Vec<String> {
+    let html = strip_html_comments(html);
+    re(r">\s*\d+s\s*<|\b\d+h \d+m\b|\b\d+m \d+s\b")
+        .find_iter(&html)
+        .map(|found| {
+            format!(
+                "{name}: duration `{}` is not written h:mm:ss",
+                found.as_str().trim_matches(['<', '>', ' '])
+            )
+        })
+        .collect()
+}
+
+/// Each value of `dialog` is one element with `role="dialog"` and
+/// `data-when-dialog`; it has a close button and a footer with the default
+/// button, and no dialog is drawn twice.
+fn dialog_problems(html: &str, values: &[String]) -> Vec<String> {
+    let html = strip_html_comments(html);
+    let mut problems = Vec::new();
+    let mut seen = BTreeSet::new();
+    let opening = re(r#"<div class="dialog[^"]*" role="dialog" data-when-dialog="([^"]*)""#);
+    let starts: Vec<(usize, String)> = opening
+        .captures_iter(&html)
+        .map(|c| (c.get(0).map_or(0, |m| m.start()), c[1].to_string()))
+        .collect();
+    for (index, (start, name)) in starts.iter().enumerate() {
+        let end = starts.get(index + 1).map_or(html.len(), |(next, _)| *next);
+        let block = &html[*start..end];
+        if !seen.insert(name.clone()) {
+            problems.push(format!("main.html draws the dialog `{name}` twice"));
+        }
+        if !values.contains(name) {
+            problems.push(format!("main.html draws the unknown dialog `{name}`"));
+        }
+        for (needle, what) in [
+            ("data-ui=\"close\"", "a close button"),
+            ("class=\"dialog-footer\"", "a footer"),
+            ("btn-primary", "a default button"),
+        ] {
+            if !block.contains(needle) {
+                problems.push(format!("the dialog `{name}` lacks {what}"));
+            }
+        }
+    }
+    for value in values.iter().filter(|v| *v != "none") {
+        if !seen.contains(value) {
+            problems.push(format!("main.html does not draw the dialog `{value}`"));
+        }
+    }
+    problems
+}
+
 // ================================================================ tests
 
 fn assert_clean(problems: Vec<String>) {
@@ -1337,6 +1497,7 @@ fn every_state_of_mock_js_is_linked_in_both_themes() {
         .unwrap_or_default();
     let pages: Vec<&str> = files.html.iter().map(|(n, _)| n.as_str()).collect();
     let mut problems = broken_link_problems(&links, &pages);
+    problems.extend(density_link_problems(&table, &links));
     problems.extend(pending_problems(
         "state",
         &state_items(&table, &links),
@@ -1394,13 +1555,31 @@ fn the_main_window_has_its_regions_and_draws_its_states() {
     let table = parse_states(js).unwrap_or_else(|e| panic!("{e}"));
     let html = find("main.html");
     let css: String = files.css.iter().map(|(_, text)| text.as_str()).collect();
+    let mut keys = table["main.html"].clone();
+    keys.insert("density".to_string(), table["*"]["density"].clone());
     let mut problems = region_problems(&html);
-    problems.extend(state_use_problems(
-        &html,
-        &css,
-        &table["main.html"],
-        PENDING_MAIN_KEYS,
-    ));
+    problems.extend(state_use_problems(&html, &css, &keys, PENDING_MAIN_KEYS));
+    problems.extend(dialog_problems(&html, &keys["dialog"]));
+    assert_clean(problems);
+}
+
+#[test]
+fn durations_read_h_mm_ss() {
+    let files = read_files();
+    let mut problems: Vec<String> = files
+        .html
+        .iter()
+        .flat_map(|(name, html)| duration_problems(name, html))
+        .collect();
+    let main = &files
+        .html
+        .iter()
+        .find(|(n, _)| n == "main.html")
+        .expect("main.html")
+        .1;
+    if !re(r">[0-9]:[0-9]{2}:[0-9]{2}<").is_match(main) {
+        problems.push("main.html shows no duration in the form 0:15:44".to_string());
+    }
     assert_clean(problems);
 }
 
@@ -1445,6 +1624,36 @@ fn self_test_token_rules_fail_on_a_bad_file() {
             "--hover: oklch(1 0 0)",
         )),
         "--hover must be translucent",
+    );
+    // The density block: a smaller value, a size it may not change, a fraction, a
+    // part that no longer fits in its bar, and an unknown block name
+    assert_caught(
+        &token_problems(&changed(&css, "--row-height: 26px", "--row-height: 20px")),
+        "less than the compact",
+    );
+    assert_caught(
+        &token_problems(&changed(&css, "--row-height: 26px", "--text-md: 26px")),
+        "not a size that the density may change",
+    );
+    assert_caught(
+        &token_problems(&changed(&css, "--row-height: 26px", "--row-height: 26.5px")),
+        "not whole px",
+    );
+    assert_caught(
+        &token_problems(&changed(
+            &css,
+            "--header-height: 28px",
+            "--header-height: 24px",
+        )),
+        "does not fit in --header-height",
+    );
+    assert_caught(
+        &token_problems(&changed(
+            &css,
+            ":root[data-density='comfortable'] {",
+            ":root[data-density='cosy'] {",
+        )),
+        "unexpected block",
     );
     assert_caught(&token_problems(".a { --a: 1px; }"), "unexpected block");
     assert_caught(
@@ -1631,7 +1840,7 @@ fn self_test_an_intent_without_a_control_is_found() {
 fn self_test_a_state_without_a_link_is_found() {
     let js = r#"
 const STATES = {
-  "*": { "theme": ["dark", "light"] },
+  "*": { "theme": ["dark", "light"], "density": ["compact", "comfortable"] },
   "index.html": {},
   "main.html": {
     "dialog": ["none", "add"]
@@ -1645,6 +1854,8 @@ const STATES = {
         link("light", ""),
         link("dark", "&dialog=add"),
         link("light", "&dialog=add"),
+        link("dark", "&density=comfortable"),
+        link("light", "&density=comfortable"),
     ]
     .concat();
     assert_clean(pending_problems(
@@ -1657,6 +1868,8 @@ const STATES = {
         link("dark", ""),
         link("light", ""),
         link("dark", "&dialog=add"),
+        link("dark", "&density=comfortable"),
+        link("light", "&density=comfortable"),
     ]
     .concat();
     let items = state_items(&table, &index_links(&without_light));
@@ -1669,6 +1882,34 @@ const STATES = {
         &pending_problems("state", &items, &["main.html#dialog"]),
         "remove it from the PENDING list",
     );
+
+    // The roomier density needs its own link for the default state
+    let without_density = [
+        link("dark", ""),
+        link("light", ""),
+        link("dark", "&dialog=add"),
+        link("light", "&dialog=add"),
+    ]
+    .concat();
+    assert_caught(
+        &pending_problems(
+            "state",
+            &state_items(&table, &index_links(&without_density)),
+            &[],
+        ),
+        "state main.html#density is missing (0 of 2)",
+    );
+    // A dialog in the roomier density is not wanted, and does not count either
+    let dialog_in_comfort = [
+        link("dark", "&dialog=add&density=comfortable"),
+        link("light", "&dialog=add&density=comfortable"),
+    ]
+    .concat();
+    assert_caught(
+        &density_link_problems(&table, &index_links(&dialog_in_comfort)),
+        "not its default state",
+    );
+    assert_clean(density_link_problems(&table, &index_links(&complete)));
 
     // A link to a dialog is not the default state of the page
     let only_dialogs = [link("dark", "&dialog=add"), link("light", "&dialog=add")].concat();
@@ -1687,6 +1928,9 @@ const STATES = {
 
     // The table itself must be well formed
     assert!(parse_states(&js.replace("\"dark\", \"light\"", "\"light\", \"dark\"")).is_err());
+    assert!(
+        parse_states(&js.replace(", \"density\": [\"compact\", \"comfortable\"]", "")).is_err()
+    );
     assert!(parse_states(&js.replace("[\"none\", \"add\"]", "[\"none\", \"none\"]")).is_err());
     assert!(parse_states(&js.replace("\"dialog\"", "\"theme\"")).is_err());
 }
@@ -1765,6 +2009,54 @@ fn self_test_a_missing_region_or_an_undrawn_state_is_found() {
 }
 
 #[test]
+fn self_test_a_duration_in_the_old_form_or_a_broken_dialog_is_found() {
+    assert_clean(duration_problems(
+        "a.html",
+        r#"<div class="col num">0:15:44</div><p>Retrying in 10 seconds</p>"#,
+    ));
+    assert_caught(
+        &duration_problems("a.html", r#"<div class="col num">15m 44s</div>"#),
+        "duration `15m 44s`",
+    );
+    assert_caught(
+        &duration_problems("a.html", r#"<div class="col num">11s</div>"#),
+        "duration `11s`",
+    );
+    assert_caught(
+        &duration_problems("a.html", r#"<div class="col num">1h 2m</div>"#),
+        "duration `1h 2m`",
+    );
+
+    let values: Vec<String> = ["none", "add", "about"].map(String::from).to_vec();
+    let dialog = |name: &str, inner: &str| {
+        format!(r#"<div class="dialog" role="dialog" data-when-dialog="{name}">{inner}</div>"#)
+    };
+    let whole = r#"<button data-ui="close"></button><div class="dialog-footer"><button class="btn btn-primary"></button></div>"#;
+    let page = [dialog("add", whole), dialog("about", whole)].concat();
+    assert_clean(dialog_problems(&page, &values));
+    assert_caught(
+        &dialog_problems(&dialog("add", whole), &values),
+        "does not draw the dialog `about`",
+    );
+    assert_caught(
+        &dialog_problems(&[page.clone(), dialog("add", whole)].concat(), &values),
+        "`add` twice",
+    );
+    assert_caught(
+        &dialog_problems(&[page.clone(), dialog("zoom", whole)].concat(), &values),
+        "unknown dialog `zoom`",
+    );
+    let no_default = whole.replace("btn-primary", "x");
+    assert_caught(
+        &dialog_problems(
+            &[dialog("add", &no_default), dialog("about", whole)].concat(),
+            &values,
+        ),
+        "`add` lacks a default button",
+    );
+}
+
+#[test]
 fn the_real_state_table_parses() {
     let files = read_files();
     let js = &files
@@ -1775,4 +2067,8 @@ fn the_real_state_table_parses() {
         .1;
     let table = parse_states(js).unwrap_or_else(|e| panic!("{e}"));
     assert!(table["main.html"]["dialog"].contains(&"close-ask".to_string()));
+    assert_eq!(
+        table["main.html"]["lower"],
+        ["shown", "details", "log", "hidden"]
+    );
 }

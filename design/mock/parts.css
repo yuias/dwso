@@ -356,6 +356,7 @@
   box-shadow: var(--shadow-popup);
 }
 .menu-item {
+  position: relative;
   display: flex;
   align-items: center;
   gap: var(--space-3);
@@ -369,6 +370,9 @@
   background: var(--hover);
 }
 .menu-item:is(:active, [data-force='press']):not([aria-disabled='true']) {
+  background: var(--press);
+}
+.menu-item[aria-expanded='true']:not([aria-disabled='true']) {
   background: var(--press);
 }
 .menu-item[aria-disabled='true'] {
@@ -399,6 +403,7 @@
   color: var(--faint);
 }
 .menu-sub {
+  display: flex;
   margin-left: auto;
   color: var(--muted);
 }
@@ -406,6 +411,31 @@
   height: var(--hairline);
   margin: var(--space-1) var(--space-2);
   background: var(--border);
+}
+/* A menu of a window page floats over the panes, so it is placed by its
+   anchor: under its menu bar item, beside its item (a submenu) or at the
+   pointer (a context menu, which the page positions with left and top). */
+.menu-float,
+.menu-anchor > .menu,
+.menu-item > .menu {
+  position: absolute;
+  z-index: 2;
+}
+.menu-anchor {
+  position: relative;
+  display: flex;
+}
+.menu-anchor > .menu {
+  top: calc(100% + var(--space-1));
+  left: 0;
+}
+.menu-anchor:has(> .menu:not([hidden])) > .menu-bar-item {
+  background: var(--press);
+  box-shadow: inset 0 0 0 var(--hairline) var(--muted);
+}
+.menu-item > .menu {
+  top: calc((var(--space-1) + var(--hairline)) * -1);
+  left: calc(100% + var(--space-1));
 }
 
 /* ------------------------------------------------- menu bar, toolbar */
@@ -451,6 +481,10 @@
 }
 .tool-spacer {
   flex: 1;
+}
+.tool-label {
+  margin: 0 var(--space-1) 0 var(--space-2);
+  color: var(--muted);
 }
 
 /* ------------------------------------------------------------ splitter */
@@ -1011,6 +1045,93 @@ button.status-item:is(:active, [data-force='press']) {
 .dialog-footer .push {
   margin-left: auto;
 }
+.dialog-layer {
+  position: absolute;
+  inset: 0;
+  z-index: 3;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--scrim);
+}
+.dialog[data-wide] {
+  width: var(--dialog-wide-width);
+}
+.dialog-text {
+  color: var(--text);
+}
+.dialog-hint {
+  color: var(--muted);
+  font-size: var(--text-sm);
+}
+/* A field of a dialog with the sentence that belongs to it below, tighter than
+   the gap between two fields */
+.form-row .dialog-hint {
+  margin-top: var(--space-1);
+}
+/* Facts of a download as label and value; a long value is cut with an ellipsis */
+.fact-grid {
+  display: grid;
+  grid-template-columns: 12ch minmax(0, 1fr);
+  align-items: baseline;
+  gap: var(--space-3) var(--space-5);
+}
+.fact-label {
+  color: var(--muted);
+}
+.fact-value {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.fact-value[data-muted] {
+  color: var(--muted);
+}
+/* The names a confirmation is about: one row each, cut with an ellipsis */
+.dialog-list {
+  background: var(--field);
+  border: var(--hairline) solid var(--border);
+  border-radius: var(--radius-md);
+}
+.dialog-list-row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  height: var(--row-height);
+  padding: 0 var(--space-3);
+}
+/* A message that belongs to the dialog's task and does not stop it */
+.dialog-note {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-3);
+  padding: var(--space-3);
+  background: var(--error-soft);
+  border-radius: var(--radius-md);
+}
+.dialog-note .icon {
+  margin-top: calc((var(--leading-md) - var(--icon-size)) / 2);
+  color: var(--status-error);
+}
+.key-grid {
+  display: grid;
+  grid-auto-flow: column;
+  grid-template-columns: 1fr 1fr;
+  grid-template-rows: repeat(var(--x-rows), auto);
+  gap: var(--space-1) var(--space-6);
+}
+.key-row {
+  display: grid;
+  grid-template-columns: 15ch minmax(0, 1fr);
+  align-items: center;
+  height: var(--row-height);
+}
+.key-cap {
+  color: var(--muted);
+  font-size: var(--text-sm);
+}
 :is(.dialog, [data-size='dialog']) .btn {
   height: var(--dialog-button-height);
 }
@@ -1221,7 +1342,7 @@ body[data-page='index'] {
   gap: var(--space-5);
 }
 .index-row .index-page {
-  width: 14ch;
+  width: 28ch;
   color: var(--muted);
 }
 .index-title {
