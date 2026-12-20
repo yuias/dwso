@@ -1,0 +1,181 @@
+/*
+ * Every colour and size of the mock is written here and nowhere else. Each
+ * value carries the reason for it. Colours are oklch inside sRGB, sizes are whole px. Surfaces, lines
+ * and text are exact greys (chroma 0); the only hues are the one accent, the
+ * status and log colours, the error colour and the tinted row fills.
+ *
+ * Contrast floors, enforced by crates/dwso/tests/gui_mock.rs in both themes:
+ * text 4.5:1 on every surface it is drawn on, graphics 3:1 (icons, focus ring,
+ * field borders, scrollbar, progress bar). Disabled text is the one exception:
+ * it is held at 3:1 and is never used for anything that must be read.
+ */
+:root {
+  /* Type */
+  --font-ui: 'Segoe UI', 'Yu Gothic UI', system-ui, sans-serif; /* the Windows interface font, with Japanese glyphs from the second family */
+  --font-log: 'Consolas', 'MS Gothic', monospace; /* the log is fixed-width; Japanese messages fall back to the second family */
+  --text-sm: 11px; /* shortcut keys in menus and secondary values in dense panes */
+  --text-md: 12px; /* default workspace text */
+  --text-lg: 14px; /* dialog titles */
+  --leading-md: 16px; /* line box of 12 px text */
+  --weight-regular: 400; /* running text */
+  --weight-strong: 600; /* titles and the selected tab. There is no 500: the interface font has no such face */
+
+  /* Space: a 2 px base with steps that widen slowly, so dense rows stay tight. */
+  --space-1: 2px; /* gap between a control and its neighbour */
+  --space-2: 4px; /* inner padding of small controls */
+  --space-3: 6px; /* padding of fields and rows */
+  --space-4: 8px; /* gap between groups in a bar */
+  --space-5: 12px; /* padding of a pane */
+  --space-6: 16px; /* gap between dialog blocks and the dialog padding */
+
+  /* Radii: panes stay square. Larger ones look heavy on 22 px rows */
+  --radius-sm: 3px; /* progress bar, check box and small marks */
+  --radius-md: 4px; /* fields, buttons, rows and the hover fill of a flat button */
+  --radius-lg: 8px; /* menus and dialogs */
+
+  /* Lines and states */
+  --hairline: 1px; /* separators and control borders */
+  --focus-ring: 2px; /* thick enough to see on a dark pane */
+  --selection-bar: 3px; /* edge bar of a selected row: the cue that hover does not have */
+
+  /* The page of the mock is the default window; the minimum is the smallest window */
+  --page-width: 1120px; /* default window width */
+  --page-height: 700px; /* default window height */
+  --window-min-width: 720px; /* smallest window width */
+  --window-min-height: 480px; /* smallest window height */
+
+  /* Part sizes: the workspace is dense, the dialogs a little roomier. */
+  --menu-bar-height: 28px; /* the row of File, Edit, View, Run, Help */
+  --toolbar-height: 36px; /* an icon button with a 4 px margin */
+  --icon-btn-size: 28px; /* a toolbar button: the 16 px icon with a 6 px margin */
+  --icon-size: 16px; /* the grid of the drawn icons */
+  --control-height: 24px; /* a field, select or small button in the workspace. 12 px text needs the room above and below */
+  --number-box-width: 56px; /* the box with the number of simultaneous downloads */
+  --row-height: 22px; /* a list, tree or log row */
+  --header-height: 24px; /* the column header of the list */
+  --summary-height: 24px; /* the summary line above the list */
+  --status-bar-height: 24px; /* the bar at the bottom */
+  --tab-height: 28px; /* a tab with room for its underline */
+  --tree-width: 200px; /* the folder tree at the default size */
+  --lower-height: 188px; /* the details and log pane at the default size */
+  --splitter-size: 5px; /* the hit area of a splitter; its line is one hairline */
+  --progress-height: 10px; /* the bar in the Progress column */
+  --scrollbar-width: 10px; /* the thickness of a scrollbar */
+  --check-size: 14px; /* a check box */
+  --menu-item-height: 24px; /* one menu row */
+  --menu-width: 240px; /* fits the longest label with its shortcut key */
+  --dialog-width: 480px; /* the Add and edit dialogs; the URL field needs the room */
+  --dialog-padding: 16px; /* edge of the dialog surface */
+  --dialog-control-height: 28px; /* a field inside a dialog */
+  --dialog-button-height: 28px; /* a dialog button; the same height as a field so they line up in one row */
+  --settings-width: 760px; /* the settings dialog, with its tab list and field columns */
+  --settings-height: 540px; /* the settings dialog */
+}
+
+:root[data-theme='dark'] {
+  /* Surfaces. Each step is at least 0.02 apart in lightness */
+  --frame: oklch(0.145 0 0); /* the lines between panes and the window background */
+  --chrome: oklch(0.26 0 0); /* menu bar, toolbar, summary line and status bar: one step above the panes, so the bars frame the work area */
+  --surface: oklch(0.225 0 0); /* the folder tree and the lower pane */
+  --field: oklch(0.19 0 0); /* the list, the log and the fields read as recessed */
+  --well: oklch(0.27 0 0); /* dialog cards and raised groups */
+  --popup: oklch(0.25 0 0); /* menus and dialogs float above the panes */
+  --control: oklch(0.30 0 0); /* the face of a button */
+  --selected: oklch(0.325 0.055 255); /* a selected row. Tinted toward the accent, because a neutral fill is too close to the hover fill; it also carries the edge bar */
+  --drop-target: oklch(0.29 0.09 255); /* the folder row under a drag. Opaque, so text keeps its contrast on it; the accent outline marks it as a target */
+  --line: oklch(0.29 0 0); /* separators inside a pane */
+  --border: oklch(0.37 0 0); /* edges of popups, dialogs and buttons */
+  --input-border: oklch(0.62 0 0); /* edges of fields, selects and check boxes: 3:1 against every surface a field sits on */
+  --scrollbar: oklch(0.55 0 0); /* the scrollbar thumb: 3:1 against the list and the panes */
+  --progress-track: oklch(0.32 0 0); /* the empty part of a progress bar; the fill is the accent */
+
+  /* Text */
+  --text: oklch(0.93 0 0); /* primary text */
+  --muted: oklch(0.74 0 0); /* secondary text, placeholders and unselected tabs: 4.5:1 also on a pressed menu item and a pressed bar button */
+  --faint: oklch(0.58 0 0); /* disabled text only: 3:1 against the button face. Never use it for text that must be read */
+
+  /* The one accent: blue, hue 255, which is far from the completed green */
+  --accent: oklch(0.70 0.13 255); /* focus ring, selection edge bar, progress fill, primary button and tab underline */
+  --accent-text: oklch(0.80 0.10 255); /* accent-coloured text such as a link; lighter so it reads on every surface */
+  --on-accent: oklch(0.17 0.03 255); /* ink on the accent fill */
+
+  /* Download status: one colour each, also used as text. Each pair is at least 0.08 apart in OKLab, and every status has its own icon shape as well */
+  --status-pending: oklch(0.72 0 0); /* waiting: neutral, so it is the quietest */
+  --status-downloading: oklch(0.74 0.12 240); /* active: near the accent, because the accent is the colour of what is happening */
+  --status-paused: oklch(0.76 0.14 65); /* amber */
+  --status-completed: oklch(0.72 0.17 150); /* green */
+  --status-error: oklch(0.74 0.15 25); /* red: 4.5:1 on the selected row */
+  --status-deleted: oklch(0.72 0.12 320); /* violet: History only */
+
+  /* Log levels, each its own token so the log can change without moving a status */
+  --log-info: oklch(0.80 0 0); /* plain message; between text and muted so the other two stand out */
+  --log-warn: oklch(0.78 0.13 75); /* amber, a little yellower than paused */
+  --log-error: oklch(0.74 0.15 22); /* red */
+
+  /* Messages */
+  --error: oklch(0.74 0.15 22); /* a rejected field and the error message in the status bar */
+  --error-soft: oklch(0.30 0.07 25); /* fill behind the error text of a download and behind an error notice */
+
+  /* Overlays: translucent, so they work over any base. A selected row draws no hover or press overlay, so a selected row keeps its contrast */
+  --hover: oklch(1 0 0 / 0.07); /* the hover fill of a row or a flat control */
+  --press: oklch(1 0 0 / 0.12); /* the pressed fill */
+  --scrim: oklch(0 0 0 / 0.5); /* dims the window behind a dialog */
+
+  /* Shadows: one layer, offsets and blur in whole px, no backdrop blur */
+  --shadow-popup: 0px 8px 24px oklch(0 0 0 / 0.45); /* menus lift off the panes */
+  --shadow-dialog: 0px 16px 44px oklch(0 0 0 / 0.55); /* a dialog is the highest layer */
+}
+
+:root[data-theme='light'] {
+  /* Surfaces */
+  --frame: oklch(0.86 0 0); /* the lines between panes and the window background */
+  --chrome: oklch(0.95 0 0); /* menu bar, toolbar, summary line and status bar: one step below the panes in lightness, as the dark bars are one step above */
+  --surface: oklch(0.97 0 0); /* the folder tree and the lower pane */
+  --field: oklch(1 0 0); /* the list, the log and the fields are the lightest */
+  --well: oklch(0.93 0 0); /* dialog cards and raised groups */
+  --popup: oklch(1 0 0); /* menus and dialogs; the shadow carries their edge */
+  --control: oklch(1 0 0); /* the face of a button */
+  --selected: oklch(0.885 0.05 255); /* a selected row, tinted as in the dark theme; 0.05 is just under the 0.057 that sRGB holds at this lightness */
+  --drop-target: oklch(0.93 0.034 255); /* the folder row under a drag; opaque, see the dark theme */
+  --line: oklch(0.89 0 0); /* separators inside a pane */
+  --border: oklch(0.84 0 0); /* edges of popups, dialogs and buttons */
+  --input-border: oklch(0.58 0 0); /* edges of fields, selects and check boxes; 3:1 against every surface a field sits on */
+  --scrollbar: oklch(0.62 0 0); /* the scrollbar thumb; 3:1 against the list and the panes */
+  --progress-track: oklch(0.90 0 0); /* the empty part of a progress bar; the fill is the accent */
+
+  /* Text */
+  --text: oklch(0.21 0 0); /* primary text */
+  --muted: oklch(0.47 0 0); /* secondary text, placeholders and unselected tabs */
+  --faint: oklch(0.60 0 0); /* disabled text only: 3:1 against the raised group fill. Never use it for text that must be read */
+
+  /* The one accent: blue, hue 255 */
+  --accent: oklch(0.52 0.15 255); /* focus ring, selection edge bar, progress fill, primary button and tab underline */
+  --accent-text: oklch(0.47 0.14 255); /* accent-coloured text such as a link */
+  --on-accent: oklch(1 0 0); /* white ink on the accent fill */
+
+  /* Download status: these colours also carry text, so they are dark enough for 4.5:1 */
+  --status-pending: oklch(0.48 0 0); /* waiting: neutral */
+  --status-downloading: oklch(0.47 0.105 245); /* active: near the accent */
+  --status-paused: oklch(0.48 0.10 70); /* amber */
+  --status-completed: oklch(0.47 0.11 150); /* green */
+  --status-error: oklch(0.50 0.20 25); /* red: 4.5:1 on the selected row */
+  --status-deleted: oklch(0.49 0.13 315); /* violet: History only */
+
+  /* Log levels */
+  --log-info: oklch(0.40 0 0); /* plain message; between text and muted */
+  --log-warn: oklch(0.47 0.10 65); /* amber, a little yellower than paused */
+  --log-error: oklch(0.50 0.17 28); /* red */
+
+  /* Messages */
+  --error: oklch(0.50 0.17 22); /* a rejected field and the error message in the status bar */
+  --error-soft: oklch(0.94 0.03 25); /* fill behind the error text of a download and behind an error notice */
+
+  /* Overlays. A selected row draws no hover or press overlay */
+  --hover: oklch(0 0 0 / 0.05); /* the hover fill of a row or a flat control */
+  --press: oklch(0 0 0 / 0.09); /* the pressed fill */
+  --scrim: oklch(0.25 0 0 / 0.3); /* dims the window behind a dialog */
+
+  /* Shadows */
+  --shadow-popup: 0px 8px 24px oklch(0.25 0 0 / 0.18); /* menus lift off the panes */
+  --shadow-dialog: 0px 10px 30px oklch(0.25 0 0 / 0.18); /* a dialog is the highest layer */
+}
