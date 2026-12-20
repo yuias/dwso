@@ -1,14 +1,12 @@
 use super::events::TuiEvent;
 use super::state::{DeleteTarget, DetailsPosition, FocusPane, TuiState, UiMode};
-use crate::app::bootstrap::{self, Core};
+use crate::app::hosted::{self, HostedCore};
 use crate::app::keybindings::{KeyAction, KeyContext};
 use crate::app::state::AppState;
 use crate::cli;
 use crate::download::enqueue::{EnqueueOptions, EnqueueOutcome, build_task, enqueue};
 use crate::download::manager::DownloadManager;
 use crate::download::task::DownloadStatus;
-use crate::host::{self, Host};
-use crate::ipc::server;
 use crate::paths::ConfigDir;
 use crate::ui::command_i18n::localize_command_error;
 use crate::ui::item_edit;
@@ -77,6 +75,17 @@ impl TuiApp {
         }
     }
 
+    /// An app over a started host, sharing its shutdown signal and the
+    /// selected-folder slot its pipe host reads.
+    pub fn from_core(core: &HostedCore, keybindings: &BTreeMap<String, Vec<String>>) -> Self {
+        let mut app = Self::new(core.state.clone(), core.manager.clone(), keybindings);
+        app.state.control_pipe_name = Some(core.pipe_name.clone());
+        app.state.current_folder_id = core.selected_folder.lock().unwrap().clone();
+        app.shutdown = core.shutdown.clone();
+        app.selected_folder = core.selected_folder.clone();
+        app
+    }
+
     /// Handle a TUI event
     pub async fn handle_event(&mut self, event: TuiEvent) -> Result<()> {
         match event {
@@ -120,10 +129,7 @@ impl TuiApp {
     }
 
     fn publish_selected_folder(&self) {
-        let mut selected = self.selected_folder.lock().unwrap();
-        if *selected != self.state.current_folder_id {
-            selected.clone_from(&self.state.current_folder_id);
-        }
+        hosted::publish_selected_folder(&self.selected_folder, &self.state.current_folder_id);
     }
 
     /// Refresh the cached list of script files from the configured directory.
@@ -3085,7 +3091,7 @@ impl TuiApp {
 /// A [`TuiApp`] that serves the control pipe of its config directory.
 pub struct HostedTui {
     pub app: TuiApp,
-    server: tokio::task::JoinHandle<()>,
+    core: HostedCore,
 }
 
 /// What [`start_hosted`] produced.
@@ -3096,70 +3102,27 @@ pub enum Start {
     Exit(i32),
 }
 
-/// Claims the control pipe, loads the core, and builds the app and the pipe
-/// server around it. Needs no terminal, so tests drive it directly.
-///
-/// The pipe is claimed first: a second instance exits 4 without reading or
-/// writing `config.toml` or `queue.json`. A file that fails to load ends
-/// start-up with exit 1, so the TUI never edits on top of a file it could not
-/// read; dropping the claim frees the pipe again.
+/// Starts the host (see [`hosted::start`]) and builds the app around it. Needs
+/// no terminal, so tests drive it directly.
 pub async fn start_hosted(dir: &ConfigDir, pipe_env: Option<&str>) -> Result<Start> {
-    let bound = match host::claim_pipe(dir, pipe_env).await {
-        Ok(bound) => bound,
-        Err(refused) => {
+    let core = match hosted::start(dir, pipe_env).await? {
+        hosted::Start::Ready(core) => *core,
+        hosted::Start::Refused(refused) => {
             eprintln!("{}", refused.message);
             return Ok(Start::Exit(refused.code));
         }
     };
-    let core = bootstrap::init_core(dir).await?;
-    if let Some(error) = core.config_error.as_ref().or(core.queue_error.as_ref()) {
-        eprintln!("Error: {error}");
-        return Ok(Start::Exit(cli::error::ERROR));
-    }
-    let Core {
-        state,
-        manager,
-        queue_error,
-        ..
-    } = core;
-    let pipe = bound.name().to_string();
-
-    let keybindings = state.config.read().await.keybindings.clone();
-    let mut app = TuiApp::new(state.clone(), manager.clone(), &keybindings);
-    app.state.control_pipe_name = Some(pipe.clone());
-
-    // Set initial current_folder_id to the "default" folder's UUID
-    {
-        let config = state.config.read().await;
-        if let Some(default_id) = config.find_folder_id_by_name("default") {
-            app.state.current_folder_id = default_id;
-        } else if let Some((first_id, _)) = config.sorted_folder_entries().first() {
-            app.state.current_folder_id = first_id.clone();
-        }
-    }
+    let keybindings = core.state.config.read().await.keybindings.clone();
+    let mut app = TuiApp::from_core(&core, &keybindings);
 
     // Load downloads initially
     app.state.update_downloads(&app.manager).await;
-    app.publish_selected_folder();
-
-    // `state` carries the save lock the manager was built with, so pipe
-    // requests and the TUI's own saves are ordered by one lock.
-    let mut host = Host::new(state, manager, pipe);
-    // Always `None` today: a queue that failed to load ended start-up above.
-    host.queue_load_error = queue_error;
-    host.selected_folder = Some(app.selected_folder.clone());
-    app.shutdown = host.shutdown.clone();
-    let server = server::serve(bound, Arc::new(host));
-    Ok(Start::Ready(Box::new(HostedTui { app, server })))
+    Ok(Start::Ready(Box::new(HostedTui { app, core })))
 }
 
 impl HostedTui {
-    /// Stops the pipe server, then saves the queue once, so no request can
-    /// race the final save.
     async fn finish(self) -> Result<()> {
-        self.server.abort();
-        let _ = self.server.await;
-        self.app.save_queue().await
+        self.core.finish().await
     }
 }
 

@@ -171,7 +171,7 @@ The workspace has three crates under `crates/`. Paths below `src/` are in
 | `src/download`          | Queues, retries, circuit breaker, one download attempt, HTTP client |
 | `src/file`              | Moving files, file metadata (file names are in `dwso-ipc`) |
 | `src/script`            | Script engine; `vm.rs` is the only interface to the JavaScript runtime, `vm_deno.rs` implements it on deno_core |
-| `src/app`               | Settings, `config.toml`, logging |
+| `src/app`               | Settings, `config.toml`, logging, start-up of the TUI host |
 | `src/ipc`               | Re-exports the pipe code from `dwso-ipc` |
 | `src/util`, `locales`   | URL helpers, messages (`i18n.rs`; the message files are in the root `locales/`) |
 
