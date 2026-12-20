@@ -69,29 +69,38 @@ impl Host {
     }
 }
 
+/// Start-up that ended before a front end existed. The front end decides where
+/// `message` is shown.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Refused {
+    /// The process exit code.
+    pub code: i32,
+    pub message: String,
+}
+
 /// Claims the control pipe of `dir`, the single-instance lock of a host (the
 /// TUI or the daemon). Call it before loading `config.toml` or `queue.json`, so
-/// a second host exits without touching either. On failure the message is
-/// already printed and the `Err` is the process exit code.
-pub async fn claim_pipe(dir: &ConfigDir, pipe_env: Option<&str>) -> Result<BoundPipe, i32> {
-    let pipe = crate::ipc::protocol::pipe_name(dir, pipe_env).map_err(|e| {
-        eprintln!("Error: {e}");
-        exit_code::ERROR
-    })?;
+/// a second host exits without touching either.
+pub async fn claim_pipe(dir: &ConfigDir, pipe_env: Option<&str>) -> Result<BoundPipe, Refused> {
+    let refused = |code, message| Refused { code, message };
+    let pipe = crate::ipc::protocol::pipe_name(dir, pipe_env)
+        .map_err(|e| refused(exit_code::ERROR, format!("Error: {e}")))?;
     server::bind(&pipe).await.map_err(|e| match e {
         BindError::AlreadyRunning { pid } => {
             let pid = pid.map_or_else(|| "unknown".to_string(), |pid| pid.to_string());
-            eprintln!("Error: dwso is already running (pid {pid}) for this config directory");
-            exit_code::ALREADY_RUNNING
+            refused(
+                exit_code::ALREADY_RUNNING,
+                format!("Error: dwso is already running (pid {pid}) for this config directory"),
+            )
         }
-        BindError::InvalidName(reason) => {
-            eprintln!("Error: invalid pipe name {pipe:?}: {reason}");
-            exit_code::ERROR
-        }
-        BindError::Io(e) => {
-            eprintln!("Error: failed to bind the control pipe: {e}");
-            exit_code::ERROR
-        }
+        BindError::InvalidName(reason) => refused(
+            exit_code::ERROR,
+            format!("Error: invalid pipe name {pipe:?}: {reason}"),
+        ),
+        BindError::Io(e) => refused(
+            exit_code::ERROR,
+            format!("Error: failed to bind the control pipe: {e}"),
+        ),
     })
 }
 
@@ -834,6 +843,27 @@ mod tests {
 
     fn fixture() -> (TestEnv, Host) {
         fixture_with(|_| {}, ManagerSettings::default())
+    }
+
+    #[tokio::test]
+    async fn a_second_claim_is_refused_with_the_message_to_show() {
+        let env = TestEnv::new();
+        let pipe = format!(r"\\.\pipe\dwso-test-{}", uuid::Uuid::new_v4());
+        let Ok(_bound) = claim_pipe(&env.dir, Some(&pipe)).await else {
+            panic!("the first claim must succeed");
+        };
+
+        let refused = claim_pipe(&env.dir, Some(&pipe)).await.err();
+
+        // No server answers on the claimed pipe yet, so the pid is unknown.
+        assert_eq!(
+            refused,
+            Some(Refused {
+                code: exit_code::ALREADY_RUNNING,
+                message: "Error: dwso is already running (pid unknown) for this config directory"
+                    .to_string(),
+            })
+        );
     }
 
     fn task_with_status(env: &TestEnv, status: DownloadStatus) -> DownloadTask {

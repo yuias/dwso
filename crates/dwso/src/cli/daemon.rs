@@ -79,7 +79,10 @@ async fn resume_if_auto_start(id: Uuid, state: &AppState, manager: &DownloadMana
 pub async fn run(dir: &ConfigDir, pipe_env: Option<&str>) -> Result<i32> {
     let bound = match host::claim_pipe(dir, pipe_env).await {
         Ok(bound) => bound,
-        Err(code) => return Ok(code),
+        Err(refused) => {
+            eprintln!("{}", refused.message);
+            return Ok(refused.code);
+        }
     };
 
     let core = bootstrap::init_core(dir).await?;

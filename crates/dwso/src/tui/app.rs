@@ -3106,7 +3106,10 @@ pub enum Start {
 pub async fn start_hosted(dir: &ConfigDir, pipe_env: Option<&str>) -> Result<Start> {
     let bound = match host::claim_pipe(dir, pipe_env).await {
         Ok(bound) => bound,
-        Err(code) => return Ok(Start::Exit(code)),
+        Err(refused) => {
+            eprintln!("{}", refused.message);
+            return Ok(Start::Exit(refused.code));
+        }
     };
     let core = bootstrap::init_core(dir).await?;
     if let Some(error) = core.config_error.as_ref().or(core.queue_error.as_ref()) {
