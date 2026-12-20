@@ -187,14 +187,6 @@ pub fn is_valid_filename(name: &str) -> bool {
     !name.is_empty() && crate::file::naming::sanitize_filename(name) == name
 }
 
-/// Sets `Referer` on a newly built task when `referrer` (trimmed) is non-empty; no-op otherwise.
-pub fn apply_add_referrer(task: &mut DownloadTask, referrer: &str) {
-    let trimmed = referrer.trim();
-    if !trimmed.is_empty() {
-        task.set_header("Referer", trimmed);
-    }
-}
-
 /// Outcome of applying an edit to several targets.
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct ItemEditReport {
@@ -384,15 +376,6 @@ mod tests {
         assert_eq!(ItemEditorField::Referrer.next(), ItemEditorField::SavePath);
         assert_eq!(ItemEditorField::SavePath.prev(), ItemEditorField::Referrer);
         assert_eq!(ItemEditorField::Referrer.prev(), ItemEditorField::SavePath);
-    }
-
-    #[test]
-    fn add_referrer_sets_trimmed_header_only_when_non_empty() {
-        let mut task = task_with_headers(&[]);
-        apply_add_referrer(&mut task, "   ");
-        assert_eq!(find_header(&task, "Referer"), None);
-        apply_add_referrer(&mut task, "  https://a.example/  ");
-        assert_eq!(find_header(&task, "Referer"), Some("https://a.example/"));
     }
 
     async fn manager_with_task(headers: &[(&str, &str)]) -> (TestEnv, DownloadManager, Uuid) {

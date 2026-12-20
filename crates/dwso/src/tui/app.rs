@@ -3,7 +3,6 @@ use super::state::{DeleteTarget, DetailsPosition, FocusPane, TuiState, UiMode};
 use crate::app::hosted::{self, HostedCore};
 use crate::app::keybindings::{KeyAction, KeyContext};
 use crate::cli;
-use crate::download::enqueue::{EnqueueOptions, EnqueueOutcome, build_task, enqueue};
 use crate::download::task::DownloadStatus;
 use crate::paths::ConfigDir;
 use crate::ui::command_i18n::localize_command_error;
@@ -556,24 +555,8 @@ impl TuiApp {
         let Some(label) = clicked else {
             return Ok(());
         };
-        if label == "confirm" && !self.state.input_buffer.is_empty() {
-            // Confirm and add download (same logic as Enter key)
-            let url = self.state.input_buffer.clone();
-            let config = self.state.app_state.config.read().await;
-            let mut task = build_task(
-                &url,
-                &self.state.current_folder_id,
-                &config,
-                &EnqueueOptions::default(),
-            );
-            drop(config);
-            item_edit::apply_add_referrer(&mut task, &self.state.add_referrer);
-            self.add_download_with_auto_start(task).await?;
-            self.state.ui_mode = UiMode::Normal;
-            self.state.input_buffer.clear();
-            self.state.add_referrer.clear();
-            self.state.add_referrer_focused = false;
-            self.state.preview_info = None;
+        if label == "confirm" {
+            self.confirm_preview().await?;
         } else {
             // Cancel - return to add download mode
             self.state.ui_mode = UiMode::AddDownload;
@@ -1034,74 +1017,22 @@ impl TuiApp {
                         config.general.skip_download_preview
                     };
 
-                    // For multiple URLs, always skip individual previews
-                    let is_batch = urls_to_add.len() > 1;
-
-                    if skip_preview || is_batch {
-                        // Add downloads directly without preview
-                        // Create all tasks first while holding the config lock
-                        let referrer = self.state.add_referrer.clone();
-                        let tasks: Vec<_> = {
-                            let config = self.state.app_state.config.read().await;
-                            let folder_id = self.state.current_folder_id.clone();
-                            urls_to_add
-                                .iter()
-                                .map(|url| {
-                                    let mut task = build_task(
-                                        url,
-                                        &folder_id,
-                                        &config,
-                                        &EnqueueOptions::default(),
-                                    );
-                                    item_edit::apply_add_referrer(&mut task, &referrer);
-                                    task
+                    match urls_to_add.as_slice() {
+                        [url] if !skip_preview => {
+                            // Without an answer the preview dialog says so.
+                            self.state.preview_info = self
+                                .session
+                                .preview(url, &self.state.add_referrer)
+                                .await
+                                .inspect_err(|e| {
+                                    tracing::error!("Failed to fetch download info: {e}");
                                 })
-                                .collect()
-                        };
-
-                        // Now add all tasks (config lock is released)
-                        for task in tasks {
-                            self.add_download_with_auto_start(task).await?;
+                                .ok();
+                            self.state.preview_url.clone_from(url);
+                            self.state.ui_mode = UiMode::DownloadPreview;
                         }
-
-                        if is_batch {
-                            tracing::info!(
-                                "Added {} downloads from URL pattern",
-                                urls_to_add.len()
-                            );
-                        }
-
-                        self.state.ui_mode = UiMode::Normal;
-                        self.state.input_buffer.clear();
-                        self.state.add_referrer.clear();
-                        self.state.add_referrer_focused = false;
-                    } else if let Some(single_url) = urls_to_add.into_iter().next() {
-                        // Single URL with preview
-                        let referrer = self.state.add_referrer.clone();
-                        let referrer = if referrer.trim().is_empty() {
-                            None
-                        } else {
-                            Some(referrer.trim())
-                        };
-                        match self.fetch_download_info(&single_url, referrer).await {
-                            Ok(info) => {
-                                self.state.preview_info = Some(info);
-                                self.state.ui_mode = UiMode::DownloadPreview;
-                                // Keep input_buffer and add_referrer for the preview dialog
-                            }
-                            Err(e) => {
-                                tracing::error!("Failed to fetch download info: {}", e);
-                                // Still show preview with error info
-                                self.state.preview_info = None;
-                                self.state.ui_mode = UiMode::DownloadPreview;
-                            }
-                        }
-                    } else {
-                        // No URLs to add (e.g. an invalid range pattern) — back to normal.
-                        self.state.ui_mode = UiMode::Normal;
-                        self.state.input_buffer.clear();
-                        self.state.add_referrer.clear();
-                        self.state.add_referrer_focused = false;
+                        // Several URLs are never previewed one by one.
+                        urls => self.add_from_dialog(urls).await?,
                     }
                 } else {
                     self.state.ui_mode = UiMode::Normal;
@@ -2636,37 +2567,34 @@ impl TuiApp {
         Ok(())
     }
 
-    /// Save queue to folder-based files
-    pub async fn save_queue(&self) -> Result<()> {
-        self.session.manager.save_to_store().await
+    /// Adds the previewed URL and closes the preview.
+    async fn confirm_preview(&mut self) -> Result<()> {
+        self.state.preview_info = None;
+        let url = std::mem::take(&mut self.state.preview_url);
+        self.add_from_dialog(&[url]).await
     }
 
-    /// Fetch download information from URL, sending `referrer` (if any) with
-    /// the preview HEAD request so a server that gates on Referer previews
-    /// correctly.
-    async fn fetch_download_info(
-        &self,
-        url: &str,
-        referrer: Option<&str>,
-    ) -> Result<crate::download::http_client::DownloadInfo> {
-        use crate::download::http_client::{HttpClient, HttpOptions};
-
-        let (user_agent, options) = {
-            let config = self.state.app_state.config.read().await;
-            (
-                config.download.user_agent.clone(),
-                HttpOptions::from_network(&config.network),
+    /// Adds `urls` with the referrer of the add dialog, then closes the dialog.
+    async fn add_from_dialog(&mut self, urls: &[String]) -> Result<()> {
+        let result = self
+            .session
+            .add(
+                urls,
+                &self.state.add_referrer,
+                &self.state.current_folder_id,
             )
-        };
-
-        let client = HttpClient::new(&options)?;
-        let headers = HttpClient::build_headers(
-            Some(&user_agent),
-            referrer,
-            &std::collections::HashMap::new(),
-        )?;
-
-        client.get_info(url, &headers).await
+            .await;
+        self.state.ui_mode = UiMode::Normal;
+        self.state.input_buffer.clear();
+        self.state.add_referrer.clear();
+        self.state.add_referrer_focused = false;
+        match result {
+            Ok(outcome) => outcome.saved,
+            Err(e) => {
+                self.state.status_message = Some(localize_command_error(&i18n::current(), &e));
+                Ok(())
+            }
+        }
     }
 
     /// Handle download preview mode
@@ -2683,30 +2611,7 @@ impl TuiApp {
             .resolve_in(KeyContext::Dialog, key, mods);
         match action {
             Some(KeyAction::SelectItem) => {
-                // Confirm and add download
-                if !self.state.input_buffer.is_empty() {
-                    let url = self.state.input_buffer.clone();
-                    let config = self.state.app_state.config.read().await;
-
-                    // Use new_with_folder to apply folder defaults
-                    let mut task = build_task(
-                        &url,
-                        &self.state.current_folder_id,
-                        &config,
-                        &EnqueueOptions::default(),
-                    );
-                    drop(config); // Release read lock before async operations
-                    item_edit::apply_add_referrer(&mut task, &self.state.add_referrer);
-
-                    self.add_download_with_auto_start(task).await?;
-                }
-
-                // Clean up and return to normal mode
-                self.state.ui_mode = UiMode::Normal;
-                self.state.input_buffer.clear();
-                self.state.add_referrer.clear();
-                self.state.add_referrer_focused = false;
-                self.state.preview_info = None;
+                self.confirm_preview().await?;
             }
             Some(KeyAction::Back) => {
                 // Cancel and return to add download mode
@@ -3006,81 +2911,28 @@ impl TuiApp {
         Ok(())
     }
 
-    /// Add download task and auto-start if folder setting enabled
-    async fn add_download_with_auto_start(
-        &mut self,
-        task: crate::download::task::DownloadTask,
-    ) -> Result<()> {
-        let folder_id = task.folder_id.clone();
-
-        match enqueue(
-            &self.session.manager,
-            &self.state.app_state,
-            task,
-            false,
-            true,
-        )
-        .await
+    /// Adds a pasted URL, expanding a range such as `[001-010]`.
+    async fn add_download_from_paste(&mut self, url: &str) -> Result<()> {
+        match self
+            .session
+            .register_urls(&[url.to_string()], &self.state.current_folder_id)
+            .await
         {
-            EnqueueOutcome::Duplicate => return Ok(()),
-            EnqueueOutcome::Added {
-                started,
-                start_error,
-                ..
-            } => {
-                if started {
-                    tracing::debug!("Auto-started download in folder '{}'", folder_id);
-                } else if let Some(e) = start_error {
-                    // The task stays queued as Pending; refusing to start it must
-                    // not abort the whole add.
-                    tracing::warn!("Auto-start failed in folder '{}': {}", folder_id, e);
+            Ok(outcome) => {
+                let count = outcome.report.invalid_ranges;
+                if count > 0 {
+                    self.state.status_message = Some(
+                        self.state
+                            .t_args("status-add-invalid-range", &[("count", &count)]),
+                    );
                 }
+                outcome.saved
+            }
+            Err(e) => {
+                self.state.status_message = Some(localize_command_error(&i18n::current(), &e));
+                Ok(())
             }
         }
-
-        self.save_queue().await?;
-        Ok(())
-    }
-
-    /// Add download task from pasted/dropped URL
-    async fn add_download_from_paste(&mut self, url: &str) -> Result<()> {
-        let folder_id = self.state.current_folder_id.clone();
-
-        // Expand URL patterns (e.g., [001-010]) into multiple URLs. An invalid
-        // or oversized range expands to nothing and adds nothing, as on the
-        // CLI and the control pipe.
-        let urls = crate::util::url_expansion::expand_url(url);
-        if urls.is_empty() {
-            self.state.status_message = Some(
-                self.state
-                    .t_args("status-add-invalid-range", &[("count", &1)]),
-            );
-            return Ok(());
-        }
-
-        let count = urls.len();
-        let report = queue_ops::add_urls(
-            &self.session.manager,
-            &self.state.app_state,
-            queue_ops::AddRequest {
-                urls,
-                folder_id: folder_id.clone(),
-                options: EnqueueOptions::default(),
-                immediate: false,
-            },
-        )
-        .await;
-        if !report.added.is_empty() {
-            self.save_queue().await?;
-        }
-
-        tracing::debug!(
-            "Auto-added {} download(s) from paste/D&D to folder '{}'",
-            count,
-            folder_id
-        );
-
-        Ok(())
     }
 }
 
@@ -3219,6 +3071,7 @@ pub async fn run_tui(dir: &ConfigDir, pipe_env: Option<&str>) -> Result<i32> {
 mod tests {
     use super::*;
     use crate::app::config::{Config, Folder};
+    use crate::download::enqueue::{EnqueueOptions, build_task};
     use crate::download::manager::test_support::{TestEnv, test_manager};
     use ratatui::backend::TestBackend;
 
@@ -3420,6 +3273,37 @@ mod tests {
             .find(|row| row.contains("archive.zip"))
             .expect("task row");
         assert!(row.contains("Pending"), "row without status: {row}");
+    }
+
+    #[tokio::test]
+    async fn confirming_a_preview_adds_the_previewed_url() {
+        let server = wiremock::MockServer::start().await;
+        let env = TestEnv::new();
+        let mut app = test_app(&env, &[]);
+        app.state
+            .app_state
+            .config
+            .write()
+            .await
+            .general
+            .skip_download_preview = false;
+        app.state.current_folder_id = "default".to_string();
+        app.state.ui_mode = UiMode::AddDownload;
+        app.state.input_buffer = format!("{}/a[5-5].zip", server.uri());
+
+        // Shift+Enter expands the range to a single URL, which is previewed.
+        app.handle_input_mode(KeyCode::Enter, KeyModifiers::SHIFT)
+            .await
+            .unwrap();
+        assert_eq!(app.state.ui_mode, UiMode::DownloadPreview);
+        app.handle_download_preview_mode(KeyCode::Enter, KeyModifiers::NONE)
+            .await
+            .unwrap();
+
+        assert_eq!(app.state.ui_mode, UiMode::Normal);
+        let tasks = app.session.manager.get_all_downloads().await;
+        assert_eq!(tasks.len(), 1);
+        assert_eq!(tasks[0].url, format!("{}/a5.zip", server.uri()));
     }
 
     #[tokio::test]

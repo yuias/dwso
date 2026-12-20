@@ -4,11 +4,17 @@
 //! no queue logic itself.
 
 use crate::app::state::AppState;
+use crate::download::enqueue::EnqueueOptions;
+use crate::download::http_client::{DownloadInfo, HttpClient, HttpOptions};
 use crate::download::manager::{DownloadManager, TaskBusy};
 use crate::download::task::DownloadTask;
+use crate::ui::commands::CommandError;
 use crate::ui::item_edit::{ItemEditReport, ItemEditorState, apply_item_edit};
-use crate::ui::queue_ops::{self, OpReport};
+use crate::ui::queue_ops::{self, AddRequest, OpReport};
+use crate::util::url_expansion::expand_url;
+use crate::util::url_input::MAX_URLS_PER_REGISTRATION;
 use anyhow::Result;
+use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 use uuid::Uuid;
 
@@ -30,6 +36,21 @@ impl<T> Outcome<T> {
     pub fn into_result(self) -> Result<T> {
         self.saved.map(|()| self.report)
     }
+}
+
+/// What became of the URLs given to [`Session::add`] or
+/// [`Session::register_urls`].
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct AddSummary {
+    pub added: usize,
+    /// Refused because the folder prevents duplicate URLs.
+    pub duplicates: usize,
+    /// URLs with an invalid or too large range; they add nothing.
+    pub invalid_ranges: usize,
+    /// Start failures of added downloads; those stay queued as Pending.
+    pub start_errors: Vec<String>,
+    /// URLs beyond [`MAX_URLS_PER_REGISTRATION`] were left out.
+    pub truncated: bool,
 }
 
 /// The engine of a front end plus its undo stack. Clones share both.
@@ -57,6 +78,100 @@ impl Session {
         } else {
             Ok(())
         }
+    }
+
+    /// Adds each URL as it is written to `folder_id`, with `referrer` unless it
+    /// is blank, and starts it if the folder auto-starts. Saves once if
+    /// anything was added. An unknown folder is refused, because no list would
+    /// show its queue.
+    pub async fn add(
+        &self,
+        urls: &[String],
+        referrer: &str,
+        folder_id: &str,
+    ) -> Result<Outcome<AddSummary>, CommandError> {
+        if !self
+            .state
+            .config
+            .read()
+            .await
+            .folders
+            .contains_key(folder_id)
+        {
+            return Err(CommandError::FolderNotFound {
+                folder: folder_id.to_string(),
+            });
+        }
+        let report = queue_ops::add_urls(
+            &self.manager,
+            &self.state,
+            AddRequest {
+                urls: urls
+                    .iter()
+                    .take(MAX_URLS_PER_REGISTRATION)
+                    .cloned()
+                    .collect(),
+                folder_id: folder_id.to_string(),
+                options: EnqueueOptions {
+                    referrer: non_blank(referrer).map(str::to_string),
+                    ..EnqueueOptions::default()
+                },
+                immediate: false,
+            },
+        )
+        .await;
+        let saved = self.save_if(!report.added.is_empty()).await;
+        Ok(Outcome {
+            report: AddSummary {
+                added: report.added.len(),
+                duplicates: report.duplicates,
+                invalid_ranges: 0,
+                start_errors: report.start_errors,
+                truncated: urls.len() > MAX_URLS_PER_REGISTRATION,
+            },
+            saved,
+        })
+    }
+
+    /// Adds pasted or dropped URLs to `folder_id`, expanding ranges such as
+    /// `[1-10]`.
+    pub async fn register_urls(
+        &self,
+        urls: &[String],
+        folder_id: &str,
+    ) -> Result<Outcome<AddSummary>, CommandError> {
+        let mut expanded = Vec::new();
+        let mut invalid_ranges = 0;
+        for url in urls {
+            let urls = expand_url(url);
+            if urls.is_empty() {
+                invalid_ranges += 1;
+            } else if expanded.len() <= MAX_URLS_PER_REGISTRATION {
+                // Past the limit only the invalid ranges are still counted;
+                // `add` cuts the list and reports it.
+                expanded.extend(urls);
+            }
+        }
+        let mut outcome = self.add(&expanded, "", folder_id).await?;
+        outcome.report.invalid_ranges = invalid_ranges;
+        Ok(outcome)
+    }
+
+    /// Asks the server about `url` without downloading it. `referrer` is sent
+    /// unless it is blank, for servers that check it. Any HTTP status gives
+    /// `Ok`; an error means the request could not be built or sent.
+    pub async fn preview(&self, url: &str, referrer: &str) -> Result<DownloadInfo> {
+        let (user_agent, options) = {
+            let config = self.state.config.read().await;
+            (
+                config.download.user_agent.clone(),
+                HttpOptions::from_network(&config.network),
+            )
+        };
+        let client = HttpClient::new(&options)?;
+        let headers =
+            HttpClient::build_headers(Some(&user_agent), non_blank(referrer), &HashMap::new())?;
+        client.get_info(url, &headers).await
     }
 
     /// Starts or pauses `targets`, decided by `reference` (see
@@ -238,6 +353,11 @@ impl Session {
     }
 }
 
+/// `text` without surrounding whitespace, or `None` if nothing is left.
+fn non_blank(text: &str) -> Option<&str> {
+    Some(text.trim()).filter(|t| !t.is_empty())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -345,5 +465,96 @@ mod tests {
         assert_eq!(outcome.report.affected, 2);
         outcome.saved.unwrap();
         assert!(store::load(&env.dir).unwrap().is_empty());
+    }
+
+    fn urls(urls: &[&str]) -> Vec<String> {
+        urls.iter().map(ToString::to_string).collect()
+    }
+
+    #[tokio::test]
+    async fn add_sets_the_referrer_counts_duplicates_and_saves() {
+        let env = TestEnv::new();
+        let session = session(&env).await;
+        session
+            .state
+            .config
+            .write()
+            .await
+            .folders
+            .get_mut(FOLDER)
+            .unwrap()
+            .prevent_duplicate_url = true;
+
+        let outcome = session
+            .add(
+                // Not expanded: `add` takes URLs literally.
+                &urls(&["https://example.com/a[1-2].zip"; 2]),
+                " https://example.com/page ",
+                FOLDER,
+            )
+            .await
+            .unwrap();
+
+        outcome.saved.unwrap();
+        assert_eq!(
+            outcome.report,
+            AddSummary {
+                added: 1,
+                duplicates: 1,
+                ..AddSummary::default()
+            }
+        );
+        let saved = store::load(&env.dir).unwrap();
+        assert_eq!(saved.len(), 1);
+        assert_eq!(saved[0].url, "https://example.com/a[1-2].zip");
+        assert_eq!(
+            saved[0].headers.get("Referer").map(String::as_str),
+            Some("https://example.com/page")
+        );
+        assert_eq!(non_blank("  "), None);
+    }
+
+    #[tokio::test]
+    async fn register_counts_invalid_ranges_and_cuts_at_the_limit() {
+        let env = TestEnv::new();
+        let session = session(&env).await;
+
+        let outcome = session
+            .register_urls(
+                &urls(&[
+                    "https://example.com/a[1-600].zip",
+                    "https://example.com/b[1-600].zip",
+                    "https://example.com/c[5-1].zip",
+                ]),
+                FOLDER,
+            )
+            .await
+            .unwrap();
+
+        assert_eq!(
+            outcome.report,
+            AddSummary {
+                added: MAX_URLS_PER_REGISTRATION,
+                invalid_ranges: 1,
+                truncated: true,
+                ..AddSummary::default()
+            }
+        );
+    }
+
+    #[tokio::test]
+    async fn an_unknown_folder_is_refused_and_nothing_is_added() {
+        let env = TestEnv::new();
+        let session = session(&env).await;
+
+        let result = session
+            .register_urls(&urls(&["https://example.com/a.zip"]), "deleted")
+            .await;
+
+        assert!(matches!(
+            result.err(),
+            Some(CommandError::FolderNotFound { folder }) if folder == "deleted"
+        ));
+        assert!(session.manager.get_all_downloads().await.is_empty());
     }
 }

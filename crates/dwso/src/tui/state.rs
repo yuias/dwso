@@ -425,6 +425,10 @@ pub struct TuiState {
     /// Download preview: information fetched from server
     pub preview_info: Option<DownloadInfo>,
 
+    /// Download preview: the URL that was asked about and that confirming adds.
+    /// It differs from `input_buffer` when a range expanded to one URL.
+    pub preview_url: String,
+
     /// Table state for ratatui widget (RefCell for interior mutability)
     table_state: RefCell<TableState>,
 
@@ -552,6 +556,7 @@ impl TuiState {
             selected_downloads: HashSet::new(),
             context_menu_index: 0,
             preview_info: None,
+            preview_url: String::new(),
             table_state: RefCell::new(table_state),
             click_regions: RefCell::new(ClickableRegions::default()),
             folder_context_menu_index: 0,

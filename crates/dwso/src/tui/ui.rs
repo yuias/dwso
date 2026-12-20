@@ -2144,7 +2144,7 @@ fn render_download_preview_dialog(app: &TuiApp, f: &mut Frame, area: Rect) {
                 .add_modifier(Modifier::BOLD)
                 .fg(Color::Cyan),
         ),
-        Span::raw(&app.state.input_buffer),
+        Span::raw(&app.state.preview_url),
     ]));
     lines.push(Line::from(""));
 
@@ -2153,7 +2153,7 @@ fn render_download_preview_dialog(app: &TuiApp, f: &mut Frame, area: Rect) {
         // Filename
         let filename = info.filename.clone().unwrap_or_else(|| {
             app.state
-                .input_buffer
+                .preview_url
                 .split('/')
                 .next_back()
                 .unwrap_or("download")
