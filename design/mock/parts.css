@@ -806,6 +806,10 @@
 .list-row[aria-selected='true'] .num {
   color: var(--text);
 }
+/* The track is as light as the selected fill, so it is drawn as an overlay there */
+.list-row[aria-selected='true'] .progress {
+  background: var(--press);
+}
 
 .scrollbar {
   position: absolute;
@@ -1282,6 +1286,9 @@ button.status-item:is(:active, [data-force='press']) {
   align-items: center;
   justify-content: space-between;
   font-weight: var(--weight-strong);
+}
+.settings-card-title .btn {
+  font-weight: var(--weight-regular);
 }
 
 .settings-folders {

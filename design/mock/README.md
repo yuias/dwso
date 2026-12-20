@@ -215,8 +215,9 @@ The sample data is what the program would show, so a number can be checked:
   `log_warn` and `log_error` of the download manager, `HttpErrorInfo` for the
   error and its advice. Response headers are never logged. Masked header values
   read `<redacted>`.
-- The summary line, the tree, the status bar and the undo count (one for each
-  Deleted item of the History) agree with the rows.
+- The summary line, the tree and the status bar agree with the rows. The undo count
+  is the number of deletions that can be undone; deleting several items at once
+  counts as one.
 
 ## The settings
 

@@ -1448,12 +1448,12 @@ fn expected() -> Expected {
         .map(|field| (snake_case(&format!("{field:?}")), en.t(field.label_key())))
         .collect();
     // The failing command is the one that sets `max active folders` to 2, with
-    // 2 per folder and 3 downloads in all
+    // 3 per folder and 3 downloads in all
     let validation = ValidationError::ConcurrencyConstraint {
         max_concurrent: 3,
-        per_folder: 2,
+        per_folder: 3,
         parallel: 2,
-        calculated: 4,
+        calculated: 6,
     };
     let rejected = localize_command_error(
         &en,
@@ -1816,10 +1816,7 @@ fn settings_problems(html: &str, tabs: &[String]) -> Vec<String> {
         }
     }
     for (needle, what) in [
-        (
-            "data-intent=\"reload_config\">Reload config<",
-            "Reload config",
-        ),
+        (" disabled>Reload config<", "Reload config"),
         ("data-intent=\"apply_settings\">OK<", "OK"),
         ("data-ui=\"close\">Cancel<", "Cancel"),
     ] {
@@ -2653,7 +2650,7 @@ fn self_test_a_wrong_settings_page_is_found() {
     );
     // The rejected value: another text, a second rejected field, the tab not marked
     assert_caught(
-        &broken("= 4 &gt; max", "= 5 &gt; max"),
+        &broken("= 6 &gt; max", "= 5 &gt; max"),
         "the rejected value says",
     );
     assert_caught(
