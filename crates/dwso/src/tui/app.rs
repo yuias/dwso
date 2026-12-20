@@ -137,11 +137,7 @@ impl TuiApp {
 
     /// Refresh the cached list of script files from the configured directory.
     async fn refresh_script_files_cache(&mut self) {
-        let dir = {
-            let config = self.state.app_state.config.read().await;
-            config.scripts.directory.clone()
-        };
-        self.state.cached_script_files = crate::script::loader::scan_script_files(&dir);
+        self.state.cached_script_files = self.session.script_files().await;
 
         // The script rows are flattened onto the end of the field list, so a
         // shrunk file list can leave the selected row index past the end.

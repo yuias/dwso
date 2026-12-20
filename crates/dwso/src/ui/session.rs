@@ -8,6 +8,7 @@ use crate::download::enqueue::EnqueueOptions;
 use crate::download::http_client::{DownloadInfo, HttpClient, HttpOptions};
 use crate::download::manager::{DownloadManager, TaskBusy};
 use crate::download::task::DownloadTask;
+use crate::script::loader::scan_script_files;
 use crate::ui::commands::CommandError;
 use crate::ui::item_edit::{ItemEditReport, ItemEditorState, apply_item_edit};
 use crate::ui::queue_ops::{self, AddRequest, OpReport};
@@ -347,6 +348,16 @@ impl Session {
         }
     }
 
+    /// The names of the script files, sorted. A relative script directory is
+    /// below the config directory, as for the script engine.
+    pub async fn script_files(&self) -> Vec<String> {
+        let dir = self
+            .state
+            .config_dir
+            .resolve_relative(&self.state.config.read().await.scripts.directory);
+        scan_script_files(&dir)
+    }
+
     /// Clears the history. Nothing is saved: the queue file holds no history.
     pub async fn clear_history(&self) {
         self.manager.clear_history().await;
@@ -556,5 +567,16 @@ mod tests {
             Some(CommandError::FolderNotFound { folder }) if folder == "deleted"
         ));
         assert!(session.manager.get_all_downloads().await.is_empty());
+    }
+
+    #[tokio::test]
+    async fn script_files_are_read_from_the_config_directory() {
+        let env = TestEnv::new();
+        let session = session(&env).await;
+        let scripts = env.dir.path().join("scripts");
+        std::fs::create_dir(&scripts).unwrap();
+        std::fs::write(scripts.join("rename.js"), "").unwrap();
+
+        assert_eq!(session.script_files().await, ["rename.js"]);
     }
 }
