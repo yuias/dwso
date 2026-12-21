@@ -49,9 +49,9 @@ pub struct Host {
     /// is set, mutating requests are refused: the queue store will not save over
     /// the broken file, so an `ok` reply would promise a change that is lost.
     pub queue_load_error: Option<String>,
-    /// The folder selected in the TUI, when the TUI is the host. An `add` that
-    /// names no folder (the browser bridge sends none) goes there instead of
-    /// to the default folder.
+    /// The folder selected in the window or the TUI, when one of them is the
+    /// host. An `add` that names no folder (the browser bridge sends none) goes
+    /// there instead of to the default folder.
     pub selected_folder: Option<Arc<std::sync::Mutex<String>>>,
 }
 

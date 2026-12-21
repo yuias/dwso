@@ -1,5 +1,5 @@
 #![cfg(windows)]
-//! The window as a process: `dwso --gui` against a throwaway config directory
+//! The window as a process: plain `dwso` against a throwaway config directory
 //! and pipe. No window is ever shown: `DWSO_GUI_EXIT_AFTER_FRAMES` keeps it
 //! hidden, and every output is piped, so no message box can open either.
 
@@ -39,7 +39,7 @@ fn write_config(env: &TestEnv) {
 
 fn gui(env: &TestEnv, frames: &str) -> std::process::Command {
     let mut command = env.command();
-    command.arg("--gui").arg("-v").env(FRAMES, frames);
+    command.arg("-v").env(FRAMES, frames);
     command
 }
 
@@ -96,7 +96,7 @@ impl Window {
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
         let started = Instant::now();
-        let mut child = command.spawn().expect("spawn dwso --gui");
+        let mut child = command.spawn().expect("spawn dwso");
         // Read on their own threads, so that a chatty child never blocks on a
         // full pipe.
         let mut stdout = child.stdout.take().expect("stdout pipe");

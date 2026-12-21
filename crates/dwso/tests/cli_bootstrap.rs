@@ -47,6 +47,12 @@ fn command_points_at_the_env() {
         .and_then(|(_, value)| value);
     assert_eq!(pipe, Some(OsStr::new(&env.pipe)));
     assert!(env.pipe.starts_with(r"\\.\pipe\dwso-test-"));
+    // Plain `dwso` opens the window; this keeps it hidden and short.
+    let frames = command
+        .get_envs()
+        .find(|(name, _)| *name == OsStr::new("DWSO_GUI_EXIT_AFTER_FRAMES"))
+        .and_then(|(_, value)| value);
+    assert_eq!(frames, Some(OsStr::new("1")));
 }
 
 #[test]
@@ -76,6 +82,8 @@ fn usage_errors_exit_with_2() {
         &["move", "abc", "--to-top", "--to-bottom"],
         &["bridge", "install"],
         &["--tui", "--headless"],
+        // The flag of the window's first versions is gone; plain `dwso` is the window.
+        &["--gui"],
     ] {
         let output = run({
             let mut command = env.command();
@@ -109,30 +117,66 @@ fn empty_config_path_is_a_usage_error_not_a_crash() {
 }
 
 #[test]
+fn help_names_the_window_the_tui_and_the_daemon() {
+    let env = TestEnv::new();
+    let output = run({
+        let mut command = env.command();
+        command.arg("--help");
+        command
+    });
+    assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
+    let text = stdout(&output);
+    assert!(text.contains("opens the window"), "{text}");
+    assert!(text.contains("--tui"), "{text}");
+    assert!(text.contains("--headless"), "{text}");
+    assert!(!text.contains("--gui"), "{text}");
+}
+
+#[test]
 fn tui_refuses_to_start_on_a_broken_file() {
     // The error comes before the terminal is touched, so no TTY is needed.
-    // Plain `dwso` and `dwso --tui` are the same start.
-    for args in [&[][..], &["--tui"]] {
-        for file in ["config.toml", "queue.json"] {
-            let env = TestEnv::new();
-            std::fs::write(env.config.path().join(file), "{ not valid").expect("write broken file");
-            let output = run({
-                let mut command = env.command();
-                command.args(args);
-                command
-            });
-            assert_eq!(
-                output.status.code(),
-                Some(1),
-                "{args:?} {file}: {}",
-                stderr(&output)
-            );
-            assert!(
-                stderr(&output).contains(file),
-                "{args:?} {file}: {}",
-                stderr(&output)
-            );
-        }
+    for file in ["config.toml", "queue.json"] {
+        let env = TestEnv::new();
+        std::fs::write(env.config.path().join(file), "{ not valid").expect("write broken file");
+        let output = run({
+            let mut command = env.command();
+            command.arg("--tui");
+            command
+        });
+        assert_eq!(output.status.code(), Some(1), "{file}: {}", stderr(&output));
+        assert!(
+            stderr(&output).contains(file),
+            "{file}: {}",
+            stderr(&output)
+        );
+    }
+}
+
+#[test]
+fn plain_dwso_refuses_to_start_on_a_broken_file_before_any_window_exists() {
+    // The error comes before the window loop is built. Stderr is a pipe, so
+    // the error goes there and no message box opens.
+    for file in ["config.toml", "queue.json"] {
+        let env = TestEnv::new();
+        std::fs::write(env.config.path().join(file), "{ not valid").expect("write broken file");
+        // `-v` so that a drawn frame would be logged.
+        let output = run({
+            let mut command = env.command();
+            command.arg("-v");
+            command
+        });
+        assert_eq!(output.status.code(), Some(1), "{file}: {}", stderr(&output));
+        assert!(
+            stderr(&output).contains(file),
+            "{file}: {}",
+            stderr(&output)
+        );
+        assert!(
+            !log_lines(&env)
+                .iter()
+                .any(|line| line["msg"] == "console detached" || line["msg"] == "first frame drawn"),
+            "{file}: a window was opened"
+        );
     }
 }
 

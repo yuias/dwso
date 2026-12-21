@@ -51,12 +51,17 @@ impl TestEnv {
     /// resolve the real config directory nor reach a real host's pipe. The
     /// test-binary guard in `paths::resolve` does not cover processes started
     /// from `CARGO_BIN_EXE_dwso`, so every spawning test goes through here.
+    ///
+    /// Plain `dwso` opens the window, so `DWSO_GUI_EXIT_AFTER_FRAMES` is set
+    /// as well: a test that leaves out its mode argument gets a window that is
+    /// never shown and ends after one frame. Other modes ignore the variable.
     pub fn command(&self) -> Command {
         let mut command = Command::new(env!("CARGO_BIN_EXE_dwso"));
         command
             .arg("--config")
             .arg(self.config.path())
             .env("DWSO_PIPE", &self.pipe)
+            .env("DWSO_GUI_EXIT_AFTER_FRAMES", "1")
             .env_remove(dwso::paths::ENV_CONFIG_DIR);
         command
     }

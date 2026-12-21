@@ -18,13 +18,13 @@ enum Mode {
 }
 
 fn mode(cli: &Cli) -> Mode {
-    // `--tui`, `--gui` and `--headless` are ignored with a subcommand; without
-    // one, the TUI is the default and `--tui` only names it.
-    match (&cli.command, cli.headless, cli.gui) {
+    // `--tui` and `--headless` are ignored with a subcommand; without any of
+    // them the window opens.
+    match (&cli.command, cli.headless, cli.tui) {
         (Some(_), _, _) => Mode::Command,
         (None, true, _) => Mode::Daemon,
-        (None, false, true) => Mode::Gui,
-        (None, false, false) => Mode::Tui,
+        (None, false, true) => Mode::Tui,
+        (None, false, false) => Mode::Gui,
     }
 }
 
