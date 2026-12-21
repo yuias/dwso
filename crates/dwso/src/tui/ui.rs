@@ -1677,14 +1677,14 @@ fn render_folder_details(app: &TuiApp, f: &mut Frame, area: Rect) {
                     display_name.clone(),
                 ));
 
-                // Field 1: Save Path
+                // Field 1: Save path
                 detail_lines.push(make_field_line(
                     1,
                     &app.state.t("settings-folder-save-path"),
                     folder_config.save_path.display().to_string(),
                 ));
 
-                // Field 2: Auto-Date Directory
+                // Field 2: Auto-date directory
                 let auto_date_str = if folder_config.auto_date_directory {
                     app.state.t("settings-value-enabled")
                 } else {
@@ -1696,7 +1696,7 @@ fn render_folder_details(app: &TuiApp, f: &mut Frame, area: Rect) {
                     auto_date_str,
                 ));
 
-                // Field 3: Auto-Start Downloads
+                // Field 3: Auto-start downloads
                 let auto_start_str = if folder_config.auto_start_downloads {
                     app.state.t("settings-value-enabled")
                 } else {
@@ -1708,7 +1708,7 @@ fn render_folder_details(app: &TuiApp, f: &mut Frame, area: Rect) {
                     auto_start_str,
                 ));
 
-                // Field 4: Prevent Duplicate URL
+                // Field 4: Prevent duplicate URL
                 let prevent_dup_str = if folder_config.prevent_duplicate_url {
                     app.state.t("settings-value-enabled")
                 } else {
@@ -1732,7 +1732,7 @@ fn render_folder_details(app: &TuiApp, f: &mut Frame, area: Rect) {
                     scripts_status,
                 ));
 
-                // Field 6: Max Concurrent
+                // Field 6: Max concurrent
                 let max_concurrent_str = folder_config
                     .max_concurrent
                     .map(|n| n.to_string())
@@ -1743,7 +1743,7 @@ fn render_folder_details(app: &TuiApp, f: &mut Frame, area: Rect) {
                     max_concurrent_str,
                 ));
 
-                // Field 7: User Agent
+                // Field 7: User agent
                 let user_agent_str = folder_config
                     .user_agent
                     .clone()
@@ -1754,7 +1754,7 @@ fn render_folder_details(app: &TuiApp, f: &mut Frame, area: Rect) {
                     user_agent_str,
                 ));
 
-                // Field 8: Referrer Policy
+                // Field 8: Referrer policy
                 let referrer_policy_str = match &folder_config.referrer {
                     Some(referrer) => referrer_text(&app.state, referrer),
                     None => app.state.t("settings-value-inherit"),

@@ -184,11 +184,11 @@ fn two_changes_and_ok_send_one_request_with_exactly_these_differences_and_wait_f
     let mut harness = harness(open_world("en"), PAGE, None);
     harness.run();
     harness
-        .get_by_role_and_label(Role::CheckBox, "Skip Download Preview")
+        .get_by_role_and_label(Role::CheckBox, "Skip download preview")
         .click();
     harness.run();
     click_tab(&mut harness, "Downloads");
-    type_into(&mut harness, "Max Concurrent Per Folder", "2");
+    type_into(&mut harness, "Max concurrent per folder", "2");
     press_ok(&mut harness);
 
     let world = harness.state();
@@ -252,7 +252,7 @@ fn a_refused_draft_marks_its_tab_and_shows_the_text_at_its_field() {
     let mut harness = harness(open_world("en"), PAGE, None);
     harness.run();
     click_tab(&mut harness, "Downloads");
-    type_into(&mut harness, "Max Active Folders", "2");
+    type_into(&mut harness, "Max active folders", "2");
     click_tab(&mut harness, "General");
     press_ok(&mut harness);
     let error = SettingsError {
@@ -276,7 +276,7 @@ fn a_refused_draft_marks_its_tab_and_shows_the_text_at_its_field() {
         .iter()
         .find(|text| text.text.contains("constraint"))
         .expect("the message is drawn");
-    let field = harness.get_by_role_and_label(Role::TextInput, "Max Active Folders");
+    let field = harness.get_by_role_and_label(Role::TextInput, "Max active folders");
     let (field, message) = (field.rect(), message.rect);
     assert!(message.top() >= field.bottom() && message.top() - field.bottom() < 8.0);
     assert_eq!(message.left().round(), field.left().round());
@@ -297,7 +297,7 @@ fn a_refusal_that_no_row_shows_is_in_the_note_and_none_is_silent() {
     let mut harness = harness(open_world("en"), PAGE, None);
     harness.run();
     click_tab(&mut harness, "Downloads");
-    type_into(&mut harness, "Max Concurrent Downloads", "1");
+    type_into(&mut harness, "Max concurrent downloads", "1");
     press_ok(&mut harness);
     // The core names a folder's limit, which the folder editor shows; the
     // dialog shows the text where it can, and the target is no excuse for
@@ -339,7 +339,7 @@ fn a_refusal_that_no_row_shows_is_in_the_note_and_none_is_silent() {
         );
         // Send again, so the next refusal has a request to answer.
         click_tab(&mut harness, "Downloads");
-        type_into(&mut harness, "Max Concurrent Downloads", "1");
+        type_into(&mut harness, "Max concurrent downloads", "1");
         press_ok(&mut harness);
     }
 }
@@ -349,7 +349,7 @@ fn text_that_is_no_number_sends_nothing_and_shows_the_message_at_its_field() {
     let mut harness = harness(open_world("en"), PAGE, None);
     harness.run();
     click_tab(&mut harness, "Downloads");
-    type_into(&mut harness, "Retry Count", "abc");
+    type_into(&mut harness, "Retry count", "abc");
     press_ok(&mut harness);
     assert!(applications(harness.state()).is_empty());
     assert!(
@@ -358,7 +358,7 @@ fn text_that_is_no_number_sends_nothing_and_shows_the_message_at_its_field() {
             .any(|text| text.text == "Invalid number: 'abc'. Enter a whole number.")
     );
     // The same for a font size, which must lie in its range, on its own tab.
-    type_into(&mut harness, "Retry Count", "4");
+    type_into(&mut harness, "Retry count", "4");
     click_tab(&mut harness, "Appearance");
     type_into(&mut harness, "Interface font size", "99");
     press_ok(&mut harness);
@@ -371,7 +371,7 @@ fn text_that_is_no_number_sends_nothing_and_shows_the_message_at_its_field() {
     );
     // An empty box of an optional number is a value: not set.
     click_tab(&mut harness, "Downloads");
-    type_into(&mut harness, "Max Concurrent Per Folder", "");
+    type_into(&mut harness, "Max concurrent per folder", "");
     click_tab(&mut harness, "Appearance");
     type_into(&mut harness, "Interface font size", "14");
     press_ok(&mut harness);
@@ -408,7 +408,7 @@ fn escape_drops_the_draft_and_reload_config_waits_for_a_clean_draft_and_idle_dow
             .any(|output| matches!(output, Output::Intent(Intent::ReloadConfig)))
     );
     harness
-        .get_by_role_and_label(Role::CheckBox, "Skip Download Preview")
+        .get_by_role_and_label(Role::CheckBox, "Skip download preview")
         .click();
     harness.run();
     assert!(reload(&harness));
@@ -523,7 +523,7 @@ fn the_dialog_opens_only_when_asked_and_keeps_its_changes_through_a_reload() {
 
     // The user types; a snapshot, a notice and the answer of a reload come.
     click_tab(&mut harness, "Downloads");
-    type_into(&mut harness, "Retry Count", "9");
+    type_into(&mut harness, "Retry count", "9");
     let world = harness.state_mut();
     let snapshot = Arc::new(world.snapshot.clone());
     world
@@ -892,14 +892,14 @@ fn the_editor_has_every_field_of_a_folder_and_a_value_is_inherited_until_it_is_c
     // typing a number makes it the folder's own; Inherit goes back.
     choose_folder(&mut harness, "Movies");
     assert_eq!(draft_folder(&harness, "k1").max_concurrent, None);
-    let limit = harness.get_by_role_and_label(Role::TextInput, "Max Concurrent");
+    let limit = harness.get_by_role_and_label(Role::TextInput, "Max concurrent");
     assert_eq!(limit.value().as_deref(), Some("3"));
     assert!(
         harness
             .query_by_role_and_label(Role::Button, "Inherit")
             .is_none()
     );
-    type_into(&mut harness, "Max Concurrent", "2");
+    type_into(&mut harness, "Max concurrent", "2");
     assert_eq!(draft_folder(&harness, "k1").max_concurrent, Some(2));
     harness
         .get_by_role_and_label(Role::Button, "Inherit")
@@ -1125,7 +1125,7 @@ fn a_delete_asks_first_cancel_is_the_default_and_a_deleted_folder_leaves_no_comm
     // OK sends no command for the folder that is gone.
     click_tab(&mut harness, "General");
     harness
-        .get_by_role_and_label(Role::CheckBox, "Skip Download Preview")
+        .get_by_role_and_label(Role::CheckBox, "Skip download preview")
         .click();
     harness.run();
     press_ok(&mut harness);
@@ -1160,7 +1160,7 @@ fn the_scripts_tab_switches_files_and_reloads_the_list_with_the_config() {
     // Off again: the same as the config had.
     assert!(!settings(&harness).draft().is_changed());
     harness
-        .get_by_role_and_label(Role::CheckBox, "Scripts Enabled")
+        .get_by_role_and_label(Role::CheckBox, "Scripts enabled")
         .click();
     harness.run();
     assert!(settings(&harness).draft().is_changed());
@@ -1229,7 +1229,7 @@ fn a_refusal_of_a_folder_shows_its_text_at_the_field_of_that_folder() {
         .expect("the text is drawn");
     // It is under the limit of the default folder, which the editor now shows.
     let limit = harness
-        .get_by_role_and_label(Role::TextInput, "Max Concurrent")
+        .get_by_role_and_label(Role::TextInput, "Max concurrent")
         .rect();
     assert_eq!(limit.height().round(), 28.0);
     assert!(message.rect.top() >= limit.bottom());
@@ -1238,7 +1238,7 @@ fn a_refusal_of_a_folder_shows_its_text_at_the_field_of_that_folder() {
 
 fn type_into_skip_preview(harness: &mut Harness<'_, World>) {
     harness
-        .get_by_role_and_label(Role::CheckBox, "Skip Download Preview")
+        .get_by_role_and_label(Role::CheckBox, "Skip download preview")
         .click();
     harness.run();
 }
@@ -1359,11 +1359,11 @@ fn screens() {
             // The mock's draft has 2 folders at a time, which 3 per folder and a
             // total of 3 do not allow.
             harness
-                .get_by_role_and_label(Role::TextInput, "Max Active Folders")
+                .get_by_role_and_label(Role::TextInput, "Max active folders")
                 .click();
             harness.run();
             harness
-                .get_by_role_and_label(Role::TextInput, "Max Active Folders")
+                .get_by_role_and_label(Role::TextInput, "Max active folders")
                 .type_text("2");
             harness.run();
             harness.get_by_role_and_label(Role::Button, "OK").click();
