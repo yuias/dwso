@@ -8,7 +8,7 @@ use crate::gui::icons::{self, Icon};
 use crate::gui::style::Look;
 use crate::gui::style::colour::Oklch;
 use crate::gui::style::tokens::{
-    FOCUS_RING, HAIRLINE, ICON_SIZE, RADIUS_MD, SELECTION_BAR, SPACE_3, SPLITTER_SIZE,
+    FOCUS_RING, HAIRLINE, ICON_SIZE, RADIUS_MD, RADIUS_SM, SELECTION_BAR, SPACE_3, SPLITTER_SIZE,
 };
 use egui::emath::GuiRounding;
 use egui::text::{LayoutJob, TextWrapping};
@@ -130,6 +130,69 @@ pub fn pane_title(painter: &Painter, rect: Rect, look: &Look, font: FontId, text
     );
     let line = Rect::from_min_max(pos2(rect.left(), rect.bottom() - HAIRLINE), rect.max);
     painter.rect_filled(line, 0.0, p.line.to_color32());
+}
+
+/// The title of a lower pane with its close button at the end. Gives whether
+/// the button was clicked. `close` names the button, which is also its tooltip.
+pub fn closable_pane_title(
+    ui: &mut Ui,
+    id: Id,
+    rect: Rect,
+    look: &Look,
+    title: &str,
+    close: &str,
+) -> bool {
+    pane_title(ui.painter(), rect, look, strong_font(ui), title);
+    let side = look.sizes.control_height;
+    let button = Rect::from_center_size(
+        pos2(rect.right() - SPACE_3 - side / 2.0, rect.center().y),
+        vec2(side, side),
+    );
+    icon_button(ui, id, button, Icon::Close, close, true, look).clicked()
+}
+
+/// The bar of a download: the track, and over it the share that is done. A bar
+/// on a selected row has an overlay for a track, because the usual track is as
+/// light as that row's fill.
+pub fn progress_bar(
+    painter: &Painter,
+    rect: Rect,
+    look: &Look,
+    share: Option<f32>,
+    on_selected: bool,
+) {
+    let p = look.palette;
+    let radius = CornerRadius::same(RADIUS_SM as u8);
+    let track = if on_selected {
+        p.press
+    } else {
+        p.progress_track
+    };
+    painter.rect_filled(rect, radius, track.to_color32());
+    if let Some(share) = share {
+        let fill = Rect::from_min_size(rect.min, vec2(rect.width() * share, rect.height()));
+        painter.rect_filled(fill, radius, p.accent.to_color32());
+    }
+}
+
+/// One line of text in `area`, cut with an ellipsis. The whole text is the
+/// tooltip of a text that was cut, and only then a part is made for the pointer.
+pub fn tipped_text(
+    ui: &Ui,
+    id: Id,
+    text: &str,
+    font: FontId,
+    colour: Color32,
+    area: Rect,
+    align: Align,
+) -> Rect {
+    let galley = elided(ui.painter(), text, font, colour, area.width());
+    let cut = galley.elided;
+    let rect = paint_text(ui.painter(), galley, area, align);
+    if cut {
+        ui.interact(rect, id, Sense::hover()).on_hover_text(text);
+    }
+    rect
 }
 
 /// The direction of a splitter's line.

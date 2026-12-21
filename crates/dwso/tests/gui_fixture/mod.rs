@@ -5,8 +5,9 @@
 #![allow(dead_code)]
 
 use crate::offscreen::OffscreenRenderer;
+use chrono::{Local, TimeZone, Utc};
 use dwso::app::config::Gui;
-use dwso::download::task::DownloadStatus;
+use dwso::download::task::{DownloadStatus, DownloadTask, LogEntry, LogLevel};
 use dwso::gui::style::LookState;
 use dwso::gui::view::{Frame, Output, ViewState, rows_of, window};
 use dwso::ui::intent::UiEvent;
@@ -102,14 +103,10 @@ impl Item {
     }
 }
 
-fn running(
-    name: &'static str,
-    size: u64,
-    downloaded: u64,
-    elapsed: u64,
-    remaining: u64,
-    speed: f64,
-) -> Item {
+/// A running download. Its speed is what the engine reports, the average
+/// since the start, so a row is consistent and the sum of the speeds is the
+/// one that the status bar shows.
+fn running(name: &'static str, size: u64, downloaded: u64, elapsed: u64, remaining: u64) -> Item {
     Item {
         name,
         status: DownloadStatus::Downloading,
@@ -117,7 +114,7 @@ fn running(
         downloaded,
         elapsed: Some(elapsed),
         remaining: Some(remaining),
-        speed: Some(speed * MIB),
+        speed: Some(downloaded as f64 / elapsed as f64),
         retries: 0,
     }
 }
@@ -174,7 +171,6 @@ pub fn mock() -> Snapshot {
             bytes(322.50, MIB),
             195,
             944,
-            1.7,
         ),
         running(
             "documentary-s01e03-2160p.mkv",
@@ -182,7 +178,6 @@ pub fn mock() -> Snapshot {
             bytes(1.02, GIB),
             552,
             1720,
-            1.9,
         ),
         running(
             "lecture-recording-2026-11.mp4",
@@ -190,7 +185,6 @@ pub fn mock() -> Snapshot {
             bytes(301.40, MIB),
             170,
             62,
-            1.8,
         ),
         waiting("concert-2025-live-1080p.mp4", Pending, None, 0),
         waiting("short-film-directors-cut.mp4", Pending, None, 0),
@@ -265,14 +259,100 @@ pub fn mock() -> Snapshot {
             .map(|(item, number)| item.row(number))
             .collect()
     };
-    snapshot(
-        vec![
-            folder("k1", "Movies", rows(&movies, 100)),
-            folder("k2", "Music", rows(&music, 200)),
-            folder("k3", "default", rows(&default, 300)),
-        ],
-        rows(&history, 400),
-    )
+    Snapshot {
+        // The mock's status bar offers Undo for two deletions.
+        undo_batches: 2,
+        ..snapshot(
+            vec![
+                folder("k1", "Movies", rows(&movies, 100)),
+                folder("k2", "Music", rows(&music, 200)),
+                folder("k3", "default", rows(&default, 300)),
+            ],
+            rows(&history, 400),
+        )
+    }
+}
+
+/// The secret that the mock's Error row sends as a cookie. No drawn text or
+/// tooltip may contain it.
+pub const COOKIE_SECRET: &str = "sid=7f3a9c0b51d2e8a4";
+
+/// A log line at a local time of the day, so that the image shows the same
+/// times in every time zone.
+pub fn log_line(level: LogLevel, time: (u32, u32, u32), message: &str) -> LogEntry {
+    let local = Local
+        .with_ymd_and_hms(2026, 12, 21, time.0, time.1, time.2)
+        .single()
+        .expect("a time that exists");
+    LogEntry {
+        timestamp: local.with_timezone(&Utc),
+        level,
+        message: message.to_string(),
+    }
+}
+
+/// The task behind a row of the list, as the engine sends it for the focus.
+/// The Error row and the first row of History are the two tasks that
+/// `main.html` shows details and a log for.
+pub fn task_of(row: &Row) -> DownloadTask {
+    use LogLevel::{Error, Info};
+    let mut task = DownloadTask::new(row.url.clone(), PathBuf::from("downloads"));
+    task.id = row.id;
+    task.filename = row.name.clone();
+    task.status = row.status;
+    task.size = row.size;
+    task.downloaded = row.downloaded;
+    task.retry_count = row.retries;
+    // A new task starts with a line of its own; the mock's logs are complete.
+    task.logs.clear();
+    if row.name == ERROR_ROW {
+        task.url = "https://cdn.example.com/videos/sample-video-4k.mkv".to_string();
+        task.save_path = PathBuf::from(r"\\example-nas\media\Movies");
+        task.set_header("Referer", "https://example.com/watch");
+        task.set_header("Cookie", COOKIE_SECRET);
+        task.error_message = Some("HTTP 404 - Not Found".to_string());
+        task.last_status_code = Some(404);
+        let failed = |attempt: u32, time: (u32, u32, u32)| {
+            [
+                log_line(Info, time, "Server info: size=unknown, resume=false"),
+                log_line(Info, time, "Starting fresh download (same file)"),
+                log_line(
+                    Error,
+                    time,
+                    &format!("Download failed (attempt {attempt}): HTTP 404 - Not Found"),
+                ),
+            ]
+        };
+        task.logs.extend(failed(2, (14, 2, 16)));
+        task.logs
+            .push(log_line(Info, (14, 2, 16), "Retrying in 10 seconds..."));
+        task.logs.extend(failed(3, (14, 2, 26)));
+        task.logs
+            .push(log_line(Error, (14, 2, 26), "Max retries (3) exceeded"));
+    } else if row.name == FIRST_HISTORY_ROW {
+        task.url = "https://example.com/notes.pdf".to_string();
+        task.save_path = PathBuf::from(r"\\example-nas\media\Downloads");
+        task.set_header("Referer", "https://example.com/docs");
+        task.set_header("Accept-Language", "en-US");
+        let time = |second| (14, 11, second);
+        task.logs = vec![
+            log_line(Info, time(3), "Download task created in folder 'default'"),
+            log_line(
+                Info,
+                time(5),
+                "Starting download: https://example.com/notes.pdf",
+            ),
+            log_line(
+                Info,
+                time(5),
+                "Server info: size=19293798 bytes, resume=true",
+            ),
+            log_line(Info, time(5), "Filename from server: notes.pdf"),
+            log_line(Info, time(5), "Starting fresh download"),
+            log_line(Info, time(16), "Download completed successfully: notes.pdf"),
+        ];
+    }
+    task
 }
 
 /// The same data without a single download.
@@ -318,6 +398,7 @@ impl World {
             .unwrap_or_else(|| panic!("no row {name}"))
             .id;
         self.state.selection.click(rows, id);
+        self.follow_focus();
     }
 
     /// Control-clicks the row of the shown list that has this name.
@@ -329,6 +410,17 @@ impl World {
             .unwrap_or_else(|| panic!("no row {name}"))
             .id;
         self.state.selection.toggle(rows, id);
+        self.follow_focus();
+    }
+
+    /// The core answers a change of the focus with a snapshot that carries
+    /// the focused task; this does the same.
+    pub fn follow_focus(&mut self) {
+        let focus = self.state.selection.focus();
+        let rows = rows_of(&self.snapshot, &self.state.view);
+        self.snapshot.focused = focus
+            .and_then(|id| rows.iter().find(|row| row.id == id))
+            .map(|row| Arc::new(task_of(row)));
     }
 
     /// The window of the same snapshot with other `[gui]` values.

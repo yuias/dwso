@@ -11,14 +11,14 @@ use crate::gui::style::Look;
 use crate::gui::style::tokens::{
     COLUMN_DOWNLOADED, COLUMN_ELAPSED, COLUMN_PROGRESS, COLUMN_REMAINING, COLUMN_RETRIES,
     COLUMN_SIZE, COLUMN_SPEED, FOCUS_RING, HAIRLINE, ICON_SIZE, PERCENT_WIDTH, PROGRESS_HEIGHT,
-    RADIUS_SM, SPACE_2, SPACE_3, SPACE_6, SPLITTER_SIZE,
+    SPACE_2, SPACE_3, SPACE_6, SPLITTER_SIZE,
 };
 use crate::ui::queue_view::QueueView;
 use crate::ui::snapshot::Row;
 use crate::util::format::{format_size, format_speed};
 use egui::{
-    Align, CornerRadius, CursorIcon, FontId, Id, Painter, Rect, Role, ScrollArea, Sense, Ui,
-    UiBuilder, WidgetInfo, pos2, vec2,
+    Align, CursorIcon, FontId, Id, Painter, Rect, Role, ScrollArea, Sense, Ui, UiBuilder,
+    WidgetInfo, pos2, vec2,
 };
 use uuid::Uuid;
 
@@ -30,7 +30,7 @@ pub const NAME_MIN_WIDTH: f32 = 160.0;
 pub const COLUMN_MIN_WIDTH: f32 = COLUMN_RETRIES;
 
 /// A cell without a value.
-const DASH: &str = "\u{2013}";
+pub(super) const DASH: &str = "\u{2013}";
 
 /// The ids of the header texts, in the order of the columns.
 const LABELS: [&str; 8] = [
@@ -114,8 +114,13 @@ pub fn row_id(row: Uuid) -> Id {
 /// The whole percent of a download, rounded down so that 100 appears only
 /// when it is complete. `None` where the size is not known.
 pub fn percent(row: &Row) -> Option<u64> {
-    let size = u128::from(row.size.filter(|size| *size > 0)?);
-    Some((u128::from(row.downloaded).min(size) * 100 / size) as u64)
+    percent_of(row.downloaded, row.size)
+}
+
+/// [`percent`] for a download that is not a row, such as the focused task.
+pub fn percent_of(downloaded: u64, size: Option<u64>) -> Option<u64> {
+    let size = u128::from(size.filter(|size| *size > 0)?);
+    Some((u128::from(downloaded).min(size) * 100 / size) as u64)
 }
 
 /// What a row shows in each column after the name, as the mock writes them.
@@ -369,16 +374,12 @@ fn paint_row(
             rect.center().y + PROGRESS_HEIGHT / 2.0,
         ),
     );
-    let radius = CornerRadius::same(RADIUS_SM as u8);
-    // The track is as light as the selected fill, so it is an overlay there.
-    let track = if selected { p.press } else { p.progress_track };
-    painter.rect_filled(bar, radius, track.to_color32());
-    if let Some(size) = row.size.filter(|size| *size > 0) {
-        // The exact share, so that a bar is full only when the file is.
-        let share = (row.downloaded.min(size) as f64 / size as f64) as f32;
-        let fill = Rect::from_min_size(bar.min, vec2(bar.width() * share, bar.height()));
-        painter.rect_filled(fill, radius, p.accent.to_color32());
-    }
+    // The exact share, so that a bar is full only when the file is.
+    let share = row
+        .size
+        .filter(|size| *size > 0)
+        .map(|size| (row.downloaded.min(size) as f64 / size as f64) as f32);
+    parts::progress_bar(painter, bar, look, share, selected);
 
     NameCell {
         rect: rect_of_name,

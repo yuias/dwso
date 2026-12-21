@@ -1,0 +1,339 @@
+//! The details pane: what is known of the focused download. Everything is laid
+//! out by hand on the grid of the mock (a label, a value, a second label and
+//! its value on the first row, then rows whose value spans the width), and the
+//! pane scrolls when its height does not hold the rows.
+
+use super::{Frame, list};
+use crate::download::http_errors::HttpErrorInfo;
+use crate::download::task::{DownloadStatus, DownloadTask};
+use crate::gui::icons::{self, Icon};
+use crate::gui::parts;
+use crate::gui::style::Look;
+use crate::gui::style::tokens::{
+    ICON_SIZE, PROGRESS_HEIGHT, RADIUS_MD, SPACE_1, SPACE_2, SPACE_3, SPACE_4,
+};
+use crate::ui::item_edit::{find_header, masked_headers};
+use crate::util::format::format_size;
+use crate::util::i18n::Translator;
+use egui::{Align, CornerRadius, Id, Rect, ScrollArea, Ui, UiBuilder, pos2, vec2};
+
+/// The width of the bar of the Progress row.
+const BAR_WIDTH: f32 = 160.0;
+
+/// The error of a download as the pane shows it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ErrorBox {
+    /// `HTTP 404 - Not Found`; none for an error without an HTTP status.
+    pub title: Option<String>,
+    /// The advice for the status, or the error text itself.
+    pub text: String,
+}
+
+/// The error box of `task`, if it has an error. The explanation belongs to the
+/// last HTTP status, and only an error status (4xx, 5xx) has one: the server
+/// answered 200 for a download that later lost its connection, and that
+/// status says nothing about the failure, so the error text is shown.
+pub fn error_box(task: &DownloadTask) -> Option<ErrorBox> {
+    let error = task.error_message.as_ref()?;
+    Some(
+        match task
+            .last_status_code
+            .filter(|code| (400..600).contains(code))
+        {
+            Some(code) => {
+                let info = HttpErrorInfo::from_status(code);
+                ErrorBox {
+                    title: Some(info.format()),
+                    text: info.suggestion,
+                }
+            }
+            None => ErrorBox {
+                title: None,
+                text: error.clone(),
+            },
+        },
+    )
+}
+
+/// The lines of the Headers row, one for each header with its value masked
+/// where it is sensitive. Every drawn text and tooltip of a header comes from
+/// these strings.
+pub fn header_lines(task: &DownloadTask) -> Vec<String> {
+    masked_headers(task)
+        .into_iter()
+        .map(|(name, value)| format!("{name}: {value}"))
+        .collect()
+}
+
+/// The task whose details are shown: the focused one of the snapshot, as long
+/// as it is also the focus of the list. The snapshot follows a change of the
+/// focus a little later, and meanwhile the old task must not be shown.
+fn shown_task<'a>(frame: &'a Frame<'_>) -> Option<&'a DownloadTask> {
+    let task = frame.snapshot.focused.as_deref()?;
+    (frame.state.selection.focus() == Some(task.id)).then_some(task)
+}
+
+/// Draws the pane in `rect`.
+pub fn show(ui: &mut Ui, rect: Rect, frame: &mut Frame<'_>) {
+    let (look, t) = (frame.look, &*frame.snapshot.translator);
+    let title = Rect::from_min_size(rect.min, vec2(rect.width(), look.sizes.header_height));
+    if parts::closable_pane_title(
+        ui,
+        Id::unique(("pane", "details")),
+        title,
+        look,
+        &t.t("gui-details"),
+        &t.t("gui-hide-details"),
+    ) {
+        frame.state.panes.details = false;
+    }
+
+    let Some(task) = shown_task(frame) else {
+        return;
+    };
+    let body = Rect::from_min_max(title.left_bottom(), rect.max);
+    ui.scope_builder(UiBuilder::new().max_rect(body), |ui| {
+        ScrollArea::vertical()
+            .id_salt("details")
+            .auto_shrink(false)
+            .show(ui, |ui| paint(ui, task, look, t));
+    });
+}
+
+fn paint(ui: &mut Ui, task: &DownloadTask, look: &Look, t: &Translator) {
+    let p = look.palette;
+    let row = look.sizes.row_height;
+    let font = parts::body_font(ui);
+    let origin = ui.max_rect().min;
+    let width = ui.max_rect().width();
+    let error = error_box(task);
+    let headers = header_lines(task);
+
+    let lines = 5 + headers.len();
+    let height = 2.0 * SPACE_2
+        + row * lines as f32
+        + if error.is_some() {
+            row + 2.0 * SPACE_1
+        } else {
+            0.0
+        };
+    ui.expand_to_include_rect(Rect::from_min_size(origin, vec2(width, height)));
+    let painter = ui.painter().clone();
+
+    // The grid of the mock: two label columns that are as wide as their
+    // labels, and two value columns that share the rest.
+    let labels = [
+        t.t("gui-detail-status"),
+        t.t("gui-column-progress"),
+        t.t("dialog-add-download-url"),
+        t.t("dialog-item-edit-save-path"),
+        t.t("dialog-item-edit-referrer"),
+        t.t("settings-folder-headers"),
+    ];
+    let size_label = t.t("gui-column-size");
+    let measure = |text: &str| {
+        painter
+            .layout_no_wrap(text.to_owned(), font.clone(), p.muted.to_color32())
+            .size()
+            .x
+    };
+    let first = labels
+        .iter()
+        .map(|label| measure(label))
+        .fold(0.0, f32::max);
+    let second = measure(&size_label);
+    let left = origin.x + SPACE_3;
+    let inner = (width - 2.0 * SPACE_3).max(0.0);
+    let value_1 = left + first + SPACE_4;
+    let share = ((inner - first - second - 3.0 * SPACE_4) / 2.0).max(0.0);
+    let label_2 = value_1 + share + SPACE_4;
+    let value_2 = label_2 + second + SPACE_4;
+    let wide = (left + inner - value_1).max(0.0);
+
+    let cell = |x: f32, y: f32, w: f32| Rect::from_min_size(pos2(x, y), vec2(w.max(0.0), row));
+    let mut n = 0;
+    let mut tip_id = || {
+        n += 1;
+        Id::unique(("detail", n))
+    };
+    let label = |ui: &Ui, id: Id, text: &str, at: Rect| {
+        parts::tipped_text(
+            ui,
+            id,
+            text,
+            font.clone(),
+            p.muted.to_color32(),
+            at,
+            Align::Min,
+        );
+    };
+    let value = |ui: &Ui, id: Id, text: &str, colour: egui::Color32, at: Rect| {
+        parts::tipped_text(ui, id, text, font.clone(), colour, at, Align::Min)
+    };
+
+    let mut y = origin.y + SPACE_2;
+
+    // Status and size.
+    let waiting = task.status == DownloadStatus::Downloading && task.started_at.is_none();
+    let status = if waiting {
+        DownloadStatus::Pending
+    } else {
+        task.status
+    };
+    let status_text = t.t(if waiting {
+        "gui-status-waiting"
+    } else {
+        match status {
+            DownloadStatus::Pending => "gui-status-pending",
+            DownloadStatus::Downloading => "gui-status-downloading",
+            DownloadStatus::Paused => "gui-status-paused",
+            DownloadStatus::Completed => "gui-status-completed",
+            DownloadStatus::Error => "gui-status-error",
+            DownloadStatus::Deleted => "gui-status-deleted",
+        }
+    });
+    let colour = parts::status_colour(look, status).to_color32();
+    label(ui, tip_id(), &labels[0], cell(left, y, first));
+    icons::paint(
+        &painter,
+        parts::status_icon(status),
+        parts::icon_rect(pos2(value_1 + ICON_SIZE / 2.0, y + row / 2.0)),
+        colour,
+    );
+    let at = value_1 + ICON_SIZE + SPACE_3;
+    value(
+        ui,
+        tip_id(),
+        &status_text,
+        colour,
+        cell(at, y, share - ICON_SIZE - SPACE_3),
+    );
+    label(ui, tip_id(), &size_label, cell(label_2, y, second));
+    let size = task
+        .size
+        .map_or_else(|| list::DASH.to_string(), format_size);
+    value(
+        ui,
+        tip_id(),
+        &size,
+        p.text.to_color32(),
+        cell(value_2, y, share),
+    );
+    y += row;
+
+    // The error box spans the width, with a margin above and below.
+    if let Some(error) = &error {
+        y += SPACE_1;
+        let at = Rect::from_min_size(pos2(left, y), vec2(inner, row));
+        painter.rect_filled(
+            at,
+            CornerRadius::same(RADIUS_MD as u8),
+            p.error_soft.to_color32(),
+        );
+        icons::paint(
+            &painter,
+            Icon::Error,
+            parts::icon_rect(pos2(at.left() + SPACE_3 + ICON_SIZE / 2.0, at.center().y)),
+            p.status_error.to_color32(),
+        );
+        let mut x = at.left() + SPACE_3 + ICON_SIZE + SPACE_3;
+        let end = at.right() - SPACE_3;
+        let strong = parts::strong_font(ui);
+        if let Some(title) = &error.title {
+            let galley = parts::elided(&painter, title, strong, p.text.to_color32(), end - x);
+            let shown = parts::paint_text(
+                &painter,
+                galley,
+                Rect::from_min_max(pos2(x, at.top()), pos2(end, at.bottom())),
+                Align::Min,
+            );
+            x = shown.right() + SPACE_3;
+        }
+        let colour = if error.title.is_some() {
+            p.muted
+        } else {
+            p.text
+        };
+        value(
+            ui,
+            tip_id(),
+            &error.text,
+            colour.to_color32(),
+            Rect::from_min_max(pos2(x, at.top()), pos2(end.max(x), at.bottom())),
+        );
+        y += row + SPACE_1;
+    }
+
+    // Progress: the bar, then the share and what is downloaded.
+    label(ui, tip_id(), &labels[1], cell(left, y, first));
+    let bar = Rect::from_center_size(
+        pos2(value_1 + BAR_WIDTH.min(wide) / 2.0, y + row / 2.0),
+        vec2(BAR_WIDTH.min(wide), PROGRESS_HEIGHT),
+    );
+    let done = list::percent_of(task.downloaded, task.size);
+    let fraction = task
+        .size
+        .filter(|size| *size > 0)
+        .map(|size| (task.downloaded.min(size) as f64 / size as f64) as f32);
+    parts::progress_bar(&painter, bar, look, fraction, false);
+    let progress = match done {
+        Some(done) => format!("{done}% ({})", format_size(task.downloaded)),
+        None => format_size(task.downloaded),
+    };
+    let at = bar.right() + SPACE_3;
+    value(
+        ui,
+        tip_id(),
+        &progress,
+        p.text.to_color32(),
+        cell(at, y, left + inner - at),
+    );
+    y += row;
+
+    // URL, save path and referrer. An empty referrer is the policy's.
+    let save_path = task.save_path.to_string_lossy();
+    for (name, text) in [(&labels[2], task.url.as_str()), (&labels[3], &*save_path)] {
+        label(ui, tip_id(), name, cell(left, y, first));
+        value(
+            ui,
+            tip_id(),
+            text,
+            p.text.to_color32(),
+            cell(value_1, y, wide),
+        );
+        y += row;
+    }
+    label(ui, tip_id(), &labels[4], cell(left, y, first));
+    match find_header(task, "Referer").filter(|value| !value.is_empty()) {
+        Some(referrer) => value(
+            ui,
+            tip_id(),
+            referrer,
+            p.text.to_color32(),
+            cell(value_1, y, wide),
+        ),
+        None => value(
+            ui,
+            tip_id(),
+            &t.t("details-referrer-policy"),
+            p.muted.to_color32(),
+            cell(value_1, y, wide),
+        ),
+    };
+    y += row;
+
+    // One line for each header, under the one label.
+    for (index, line) in headers.iter().enumerate() {
+        if index == 0 {
+            label(ui, tip_id(), &labels[5], cell(left, y, first));
+        }
+        value(
+            ui,
+            tip_id(),
+            line,
+            p.muted.to_color32(),
+            cell(value_1, y, wide),
+        );
+        y += row;
+    }
+}

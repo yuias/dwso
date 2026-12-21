@@ -6,7 +6,7 @@ mod gui_fixture;
 mod offscreen;
 
 use dwso::app::config::Gui;
-use dwso::download::task::DownloadStatus;
+use dwso::download::task::{DownloadStatus, DownloadTask, LogLevel};
 use dwso::gui::icons::Icon;
 use dwso::gui::parts;
 use dwso::gui::style::LookState;
@@ -880,6 +880,279 @@ fn an_empty_folder_says_what_to_do_and_an_empty_history_says_nothing() {
     assert!(painted_text(&harness).iter().all(|text| text.text != hint));
     // The header is there in both.
     harness.get_by_role_and_label(Role::Splitter, "Size");
+}
+
+/// A world with the Error row of the mock focused, and its task changed by `edit`.
+fn world_with_task(edit: impl FnOnce(&mut DownloadTask)) -> World {
+    let mut world = World::new(mock());
+    world.state.show(QueueView::Folder("k1".to_string()));
+    world.select(gui_fixture::ERROR_ROW);
+    let mut task = (**world.snapshot.focused.as_ref().unwrap()).clone();
+    edit(&mut task);
+    world.snapshot.focused = Some(Arc::new(task));
+    world.out.clear();
+    world
+}
+
+/// Every text that a screen reader or a tooltip could give: the painted texts
+/// and the names and values in the accessibility tree.
+fn every_text<S>(harness: &Harness<'_, S>) -> Vec<String> {
+    let mut all: Vec<String> = painted_text(harness)
+        .into_iter()
+        .flat_map(|text| [text.text, text.shown])
+        .collect();
+    for node in harness.root().children_recursive() {
+        let node = node.accesskit_node();
+        all.extend(node.label());
+        all.extend(node.value());
+    }
+    all
+}
+
+#[test]
+fn the_error_box_explains_the_last_error_status_and_otherwise_shows_the_error_text() {
+    let texts = |edit: fn(&mut DownloadTask)| {
+        let mut world = world_with_task(edit);
+        // The log of the mock's task says the same.
+        world.state.panes.log = false;
+        let mut harness = harness(world, PAGE, None);
+        harness.run();
+        painted_text(&harness)
+            .into_iter()
+            .map(|text| text.text)
+            .collect::<Vec<_>>()
+    };
+
+    let shown = texts(|_| {});
+    assert!(shown.contains(&"HTTP 404 - Not Found".to_string()));
+    assert!(shown.contains(&"The file no longer exists at this URL.".to_string()));
+
+    // A connection error has no status: its own text, and no advice of a status.
+    let shown = texts(|task| {
+        task.last_status_code = None;
+        task.error_message = Some("connection reset by peer".to_string());
+    });
+    assert!(shown.contains(&"connection reset by peer".to_string()));
+    assert!(shown.iter().all(|text| !text.starts_with("HTTP ")));
+    assert!(shown.iter().all(|text| !text.contains("Check network")));
+
+    // The server answered 200 before the connection broke: that status is no explanation.
+    let shown = texts(|task| {
+        task.last_status_code = Some(200);
+        task.error_message = Some("connection reset by peer".to_string());
+    });
+    assert!(shown.contains(&"connection reset by peer".to_string()));
+    assert!(shown.iter().all(|text| !text.starts_with("HTTP ")));
+
+    // No error, no box.
+    let shown = texts(|task| task.error_message = None);
+    assert!(shown.iter().all(|text| !text.contains("HTTP 404")));
+
+    // A download that waits for a slot says so; the engine's status is Downloading.
+    let shown = texts(|task| {
+        task.status = DownloadStatus::Downloading;
+        task.started_at = None;
+        task.error_message = None;
+    });
+    assert!(shown.contains(&"Waiting for a free slot".to_string()));
+}
+
+#[test]
+fn a_cookie_value_is_in_no_drawn_text_tooltip_or_name() {
+    let mut world = world_with_task(|task| {
+        task.set_header("Authorization", "Bearer 5c1e0d9a77b3");
+        // A header that is long enough to be cut, so that it has a tooltip.
+        task.set_header("X-Api-Key", &"k".repeat(400));
+    });
+    world.state.panes.log = false;
+    let mut harness = harness(world, PAGE, None);
+    harness.run();
+
+    // The header lines are in the pane, masked: name and `<redacted>`.
+    let headers: Vec<_> = painted_text(&harness)
+        .into_iter()
+        .filter(|text| text.text.contains(": <redacted>"))
+        .collect();
+    assert_eq!(headers.len(), 3, "{headers:?}");
+    let names: Vec<_> = headers.iter().map(|text| text.text.as_str()).collect();
+    assert_eq!(
+        names,
+        [
+            "Authorization: <redacted>",
+            "Cookie: <redacted>",
+            "X-Api-Key: <redacted>"
+        ]
+    );
+
+    // The pointer on each line gives its tooltip a chance.
+    for line in &headers {
+        harness.hover_at(line.rect.center());
+        for _ in 0..40 {
+            harness.step();
+        }
+        let all = every_text(&harness);
+        for secret in [gui_fixture::COOKIE_SECRET, "5c1e0d9a77b3", "kkkkkkkk"] {
+            assert!(
+                all.iter().all(|text| !text.contains(secret)),
+                "{secret} is drawn"
+            );
+        }
+    }
+    // The referrer is a header of its own and is shown as such, not in this list.
+    assert!(is_painted(&harness, "https://example.com/watch"));
+}
+
+fn is_painted<S>(harness: &Harness<'_, S>, text: &str) -> bool {
+    painted_text(harness)
+        .iter()
+        .any(|painted| painted.text == text)
+}
+
+#[test]
+fn the_close_buttons_hide_a_pane_and_the_other_takes_the_width() {
+    const URL: &str = "https://cdn.example.com/videos/sample-video-4k.mkv";
+    let mut world = World::new(mock());
+    world.state.show(QueueView::Folder("k1".to_string()));
+    world.select(gui_fixture::ERROR_ROW);
+    world.out.clear();
+    let mut harness = harness(world, PAGE, None);
+    harness.run();
+    let close = |harness: &Harness<'_, World>, label: &str| {
+        harness
+            .get_by_role_and_label(Role::Button, label)
+            .rect()
+            .right()
+    };
+    // Each button is 6 points from the end of its pane.
+    assert_eq!(close(&harness, "Hide details"), 660.0 - 6.0);
+    assert_eq!(close(&harness, "Hide log"), 1120.0 - 6.0);
+
+    harness
+        .get_by_role_and_label(Role::Button, "Hide log")
+        .click();
+    harness.run();
+    assert!(!harness.state().state.panes.log);
+    assert!(
+        harness
+            .query_by_role_and_label(Role::Button, "Hide log")
+            .is_none()
+    );
+    assert_eq!(close(&harness, "Hide details"), 1120.0 - 6.0);
+    // The details still show the task.
+    assert!(is_painted(&harness, URL));
+
+    harness
+        .get_by_role_and_label(Role::Button, "Hide details")
+        .click();
+    harness.run();
+    assert!(!harness.state().state.panes.details);
+    assert!(!is_painted(&harness, URL));
+    // Nothing is sent for any of this, except that the focus is told to the core.
+    assert!(
+        harness
+            .state()
+            .out
+            .iter()
+            .all(|output| matches!(output, Output::Intent(Intent::Focus(_))))
+    );
+}
+
+#[test]
+fn a_long_url_and_a_long_log_line_end_with_an_ellipsis_and_the_tooltip_has_all_of_it() {
+    let url = format!("https://cdn.example.com/{}", "long-path/".repeat(60));
+    let message = format!("Starting download: {}", "x".repeat(300));
+    let mut harness = harness(
+        world_with_task(|task| {
+            task.url = url.clone();
+            task.logs = vec![gui_fixture::log_line(LogLevel::Info, (14, 2, 16), &message)];
+        }),
+        PAGE,
+        None,
+    );
+    harness.run();
+    for whole in [&url, &message] {
+        let cut = painted_text(&harness)
+            .into_iter()
+            .find(|text| &text.text == whole)
+            .expect("the text is painted");
+        assert!(cut.elided && cut.shown.ends_with('…'), "{}", cut.shown);
+        harness.hover_at(cut.rect.center());
+        for _ in 0..40 {
+            harness.step();
+        }
+        assert!(
+            painted_text(&harness)
+                .iter()
+                .any(|text| &text.text == whole && !text.elided),
+            "the tooltip shows the whole text"
+        );
+        harness.hover_at(pos2(600.0, 300.0));
+        harness.run();
+    }
+}
+
+/// The messages of the log of a task with `count` lines, shown as `line N`.
+fn long_log(count: usize) -> impl FnOnce(&mut DownloadTask) {
+    move |task| {
+        task.logs = (0..count)
+            .map(|n| gui_fixture::log_line(LogLevel::Info, (14, 2, 16), &format!("line {n}")))
+            .collect();
+    }
+}
+
+#[test]
+fn a_log_of_thousands_of_lines_draws_the_visible_ones_and_follows_its_end() {
+    let mut harness = harness(world_with_task(long_log(2000)), PAGE, None);
+    harness.run();
+    let painted = |harness: &Harness<'_, World>| -> Vec<String> {
+        painted_text(harness)
+            .into_iter()
+            .map(|text| text.text)
+            .filter(|text| text.starts_with("line "))
+            .collect()
+    };
+    let lines = painted(&harness);
+    assert!(lines.len() < 100, "{} lines are drawn", lines.len());
+    // It starts at the end: the last line is there, the first is not.
+    assert!(lines.contains(&"line 1999".to_string()), "{lines:?}");
+    assert!(!lines.contains(&"line 0".to_string()));
+
+    // A line that is added while the end is in view is followed.
+    let more = |harness: &mut Harness<'_, World>, count: usize| {
+        let world = harness.state_mut();
+        let mut task = (**world.snapshot.focused.as_ref().unwrap()).clone();
+        long_log(count)(&mut task);
+        world.snapshot.focused = Some(Arc::new(task));
+        harness.run();
+    };
+    more(&mut harness, 2001);
+    assert!(painted(&harness).contains(&"line 2000".to_string()));
+
+    // After the user scrolled up, it stays where it is.
+    harness.hover_at(pos2(900.0, 600.0));
+    harness.event(egui::Event::MouseWheel {
+        unit: egui::MouseWheelUnit::Point,
+        delta: vec2(0.0, 300.0),
+        phase: egui::TouchPhase::Move,
+        source: egui::MouseWheelSource::Wheel,
+        modifiers: Modifiers::NONE,
+    });
+    harness.run();
+    let scrolled = painted(&harness);
+    assert!(!scrolled.contains(&"line 2000".to_string()), "{scrolled:?}");
+    more(&mut harness, 2005);
+    assert_eq!(painted(&harness), scrolled, "the log jumped");
+
+    // Another task that comes into focus starts at its end, whatever the
+    // position of the first, and one frame after the change shows it.
+    let world = harness.state_mut();
+    world.select("lecture-recording-2026-11.mp4");
+    let mut task = (**world.snapshot.focused.as_ref().unwrap()).clone();
+    long_log(300)(&mut task);
+    world.snapshot.focused = Some(Arc::new(task));
+    harness.run();
+    let lines = painted(&harness);
+    assert!(lines.contains(&"line 299".to_string()), "{lines:?}");
 }
 
 /// Renders the states of `main.html` that the view draws to

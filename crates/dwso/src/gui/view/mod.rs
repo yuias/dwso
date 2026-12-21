@@ -3,8 +3,10 @@
 //! can run it without a window: the window passes `Output` values on, and a
 //! test reads them.
 
+pub mod details;
 pub mod layout;
 pub mod list;
+pub mod log;
 mod tree;
 
 use crate::gui::notice;
@@ -160,6 +162,12 @@ pub fn window(ui: &mut Ui, frame: &mut Frame<'_>) {
     tree::show(ui, regions.tree, frame);
 
     list::show(ui, regions.list, frame);
+    if let Some(rect) = regions.details {
+        details::show(ui, rect, frame);
+    }
+    if let Some(rect) = regions.log {
+        log::show(ui, rect, frame);
+    }
 
     // Until the status bar has a view of its own it shows the notice as text.
     if let Some(notice) = &frame.state.notice {
