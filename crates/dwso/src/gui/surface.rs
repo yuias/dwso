@@ -88,6 +88,14 @@ impl Surface {
             .dx12
             .shader_compiler = wgpu::Dx12Compiler::Fxc;
 
+        // The default hint makes DX12 reserve large blocks up front, about 180
+        // MiB of private bytes for a window that draws a few small textures.
+        let base = setup.device_descriptor.clone();
+        setup.device_descriptor = Arc::new(move |adapter| wgpu::DeviceDescriptor {
+            memory_hints: wgpu::MemoryHints::MemoryUsage,
+            ..base(adapter)
+        });
+
         let unpresented = Arc::new(AtomicBool::new(false));
         let seen = unpresented.clone();
         let configuration = WgpuConfiguration {
