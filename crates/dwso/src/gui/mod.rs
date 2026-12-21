@@ -5,6 +5,7 @@
 //! `surface`, which waits for the graphics device.
 
 pub mod drop_target;
+pub mod font_files;
 pub mod host;
 pub mod icons;
 pub mod notice;
