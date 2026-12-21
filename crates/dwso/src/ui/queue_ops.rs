@@ -15,13 +15,13 @@ pub struct OpReport {
     pub affected: usize,
     /// Targets skipped because another operation held their claim.
     pub busy: usize,
-    /// Targets whose start was refused (folder limit, circuit breaker, ...).
+    /// Targets whose start was refused (circuit breaker, ...).
     pub failed: usize,
 }
 
 /// Start or pause `targets`, decided by `reference` (the focused row).
 ///
-/// If the reference is in flight (downloading, waiting for a permit, in retry
+/// If the reference is in flight (downloading, waiting for a slot, in retry
 /// backoff or mid-start), in-flight targets are paused in one batch so N busy
 /// targets wait one claim-wait budget in total, not N budgets. Otherwise the
 /// targets in Pending/Paused/Error are started. A busy claim or a refused

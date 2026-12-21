@@ -3,7 +3,8 @@ use super::{DownloadEvent, DownloadManager, StartOutcome};
 use crate::app::config::Config;
 use crate::download::circuit_breaker::CircuitBreaker;
 use crate::download::circuit_breaker::{CircuitState, extract_domain};
-use crate::download::task::DownloadStatus;
+use crate::download::slots::line_order;
+use crate::download::task::{DownloadStatus, DownloadTask};
 use crate::script::events::BeforeRequestContext;
 use crate::script::executor::ScriptRequest;
 use crate::script::loader::{effective_script_files, folder_scripts_disabled};
@@ -43,10 +44,6 @@ impl Drop for ProbeGuard {
         }
     }
 }
-
-/// Start of the task log line written when the active folder limit rejects a
-/// start; also used to avoid writing that line twice in a row.
-const FOLDER_LIMIT_LOG_PREFIX: &str = "Not started: active folder limit reached";
 
 impl DownloadManager {
     /// Starts a download for `id`. Concurrent calls for the same id collapse
@@ -102,40 +99,8 @@ impl DownloadManager {
             }
         }
 
-        // Try to activate folder (check active folder limit)
         let folder_id = task.folder_id.clone();
-        if !self.try_activate_folder(&folder_id).await {
-            let active_count = self.active_folders.read().await.len();
-            // The rejection is otherwise visible only in the app log, so a task
-            // that stays Pending looks stuck. Log it once on the task itself;
-            // repeated start attempts would only add identical lines.
-            if let Some(queue) = self.get_folder_queue(&folder_id).await {
-                let limit = self.parallel_folder_count;
-                queue
-                    .modify(id, |t| {
-                        let already_logged = t
-                            .logs
-                            .last()
-                            .is_some_and(|e| e.message.starts_with(FOLDER_LIMIT_LOG_PREFIX));
-                        if !already_logged {
-                            t.log_info(format!(
-                                "{FOLDER_LIMIT_LOG_PREFIX} ({active_count}/{limit}). Will start when another folder finishes (auto-start) or when started again."
-                            ));
-                        }
-                    })
-                    .await;
-            }
-            return Err(anyhow::anyhow!(
-                "Cannot start download: folder '{}' cannot be activated ({} folders already active, max active folders: {})",
-                folder_id,
-                active_count,
-                self.parallel_folder_count
-            ));
-        }
-
-        // Get folder queue and its semaphore
         let folder_queue = self.get_or_create_folder_queue(&folder_id).await;
-        let folder_semaphore = folder_queue.semaphore();
 
         // A folder can opt out of scripting. Dropping the sender here covers every
         // hook for this run: beforeRequest, the retry loop's download_task calls,
@@ -184,9 +149,19 @@ impl DownloadManager {
         // Update folder task counts based on previous status
         let previous_status = task.status;
         task.status = DownloadStatus::Downloading;
-        task.started_at = Some(chrono::Utc::now());
+        // Set when the download gets its slot, so that waiting does not count
+        // as download time.
+        task.started_at = None;
         task.error_message = None; // Clear any previous error
         task.log_info(format!("Starting download: {}", task.url));
+        // In the line before the task is spawned, so that the order of the
+        // line does not depend on when the runtime first polls the task.
+        let mut slot = folder_queue
+            .with_order(|order| self.slots.enqueue(&folder_id, id, task.created_at, order))
+            .await;
+        if slot.waits() {
+            task.log_info("Waiting for a free download slot".to_string());
+        }
         folder_queue.update(task.clone()).await;
 
         // Update counts: transition from Pending/Paused to Downloading
@@ -207,7 +182,6 @@ impl DownloadManager {
         // Clone folder queue for the spawned task
         let queue = folder_queue.clone();
         let http_client = self.http_client.clone();
-        let global_semaphore = self.global_semaphore.clone();
         let script_sender_for_error = script_sender.clone();
         let max_retries = self.max_retries;
         let retry_delay_secs = self.retry_delay_secs;
@@ -221,48 +195,23 @@ impl DownloadManager {
         // Clone before `in_backoff` is moved into `body`; the entry keeps this one.
         let entry_in_backoff = in_backoff.clone();
         let body = async move {
-            // Acquire both global and folder semaphore permits. The semaphores
-            // are never closed in normal operation, but handle the error path
-            // gracefully instead of panicking the download task (which would
-            // leave the task stuck `Downloading` and leak its folder slot).
-            let _global_permit = match global_semaphore.acquire().await {
-                Ok(permit) => permit,
-                Err(_) => {
-                    tracing::error!(
-                        "Global semaphore closed; aborting download '{}'",
-                        task.filename
-                    );
-                    manager_for_cleanup
-                        .abort_unstarted(&queue, task, &folder_id)
-                        .await;
-                    return;
-                }
-            };
-            let _folder_permit = match folder_semaphore.acquire().await {
-                Ok(permit) => permit,
-                Err(_) => {
-                    tracing::error!(
-                        "Folder semaphore closed; aborting download '{}'",
-                        task.filename
-                    );
-                    manager_for_cleanup
-                        .abort_unstarted(&queue, task, &folder_id)
-                        .await;
-                    return;
-                }
-            };
-
+            // Held until the end of the body, retry backoff included. Pause and
+            // remove abort this task, which drops the slot.
+            slot.granted().await;
             tracing::debug!(
-                "Acquired slots for '{}' (folder: {})",
+                "Got a download slot for '{}' (folder: {})",
                 task.filename,
                 folder_id
             );
 
-            let mut current_task = task.clone();
-            // Emitted only after the folder slot is released below: a listener
-            // that starts the next task on this event (the daemon's sweep)
-            // would otherwise be refused while this folder still counts as
-            // active.
+            let started_at = chrono::Utc::now();
+            queue.set_started_at(id, started_at).await;
+            // The queue's copy may have changed while the download waited, for
+            // example its priority, and `download_task` writes this copy back.
+            let mut current_task = queue.get_by_id(id).await.unwrap_or(task);
+            current_task.started_at = Some(started_at);
+            // Emitted only after the slot is released below: a listener that
+            // starts the next download on this event must find the slot free.
             let terminal_event;
 
             // Retry loop
@@ -418,12 +367,9 @@ impl DownloadManager {
 
             // Cleanup: the terminal queue operation already adjusted the count
             // (download_task removes the task on success, or marks it Error on
-            // failure), so only the folder slot needs releasing here. Calling
-            // decrement_downloading here would double-count and wrongly free a
-            // sibling download's slot when several run in the same folder.
-            manager_for_cleanup
-                .deactivate_folder_if_empty(&folder_id)
-                .await;
+            // failure), so only the slot needs releasing here. Calling
+            // decrement_downloading here would double-count.
+            drop(slot);
             manager_for_cleanup.emit(terminal_event);
         };
 
@@ -451,6 +397,36 @@ impl DownloadManager {
         Ok(StartOutcome::Started)
     }
 
+    /// Starts `tasks`, which are given folder by folder in queue order, in the
+    /// order they stand in the line (see [`line_order`]). Starting folder by
+    /// folder would let the first folder take every free slot, whatever the
+    /// other folders added earlier. A start that fails is logged and skipped.
+    /// Returns the number of tasks started.
+    pub async fn start_in_line_order(
+        &self,
+        tasks: Vec<DownloadTask>,
+        script_sender: Option<mpsc::Sender<ScriptRequest>>,
+        config: Arc<tokio::sync::RwLock<Config>>,
+    ) -> usize {
+        let entries: Vec<_> = tasks
+            .iter()
+            .map(|t| (t.folder_id.clone(), t.id, t.created_at))
+            .collect();
+
+        let mut started = 0;
+        for id in line_order(&entries) {
+            match self
+                .start_download(id, script_sender.clone(), config.clone())
+                .await
+            {
+                Ok(StartOutcome::Started) => started += 1,
+                Ok(_) => {}
+                Err(e) => tracing::warn!("Failed to start download {id}: {e:#}"),
+            }
+        }
+        started
+    }
+
     /// Resume all paused and error downloads
     /// Returns the number of downloads resumed
     pub async fn resume_all(
@@ -458,24 +434,14 @@ impl DownloadManager {
         script_sender: Option<mpsc::Sender<ScriptRequest>>,
         config: Arc<tokio::sync::RwLock<Config>>,
     ) -> usize {
-        let downloads = self.get_all_downloads().await;
-        let resumable: Vec<Uuid> = downloads
-            .iter()
+        let resumable: Vec<DownloadTask> = self
+            .get_all_downloads()
+            .await
+            .into_iter()
             .filter(|t| matches!(t.status, DownloadStatus::Paused | DownloadStatus::Error))
-            .map(|t| t.id)
             .collect();
-
-        let mut resumed = 0;
-        for id in resumable {
-            if matches!(
-                self.start_download(id, script_sender.clone(), config.clone())
-                    .await,
-                Ok(StartOutcome::Started)
-            ) {
-                resumed += 1;
-            }
-        }
-        resumed
+        self.start_in_line_order(resumable, script_sender, config)
+            .await
     }
 
     // ========== Batch Operations ==========
@@ -488,53 +454,12 @@ impl DownloadManager {
         script_sender: Option<mpsc::Sender<ScriptRequest>>,
         config: Arc<tokio::sync::RwLock<Config>>,
     ) -> usize {
-        let queue = match self.get_folder_queue(folder_id).await {
-            Some(q) => q,
-            None => return 0,
+        let Some(queue) = self.get_folder_queue(folder_id).await else {
+            return 0;
         };
-
-        let pending_tasks = queue.get_pending_tasks().await;
-        let mut started = 0;
-
-        for task in pending_tasks {
-            if matches!(
-                self.start_download(task.id, script_sender.clone(), config.clone())
-                    .await,
-                Ok(StartOutcome::Started)
-            ) {
-                started += 1;
-            }
-        }
-
-        started
-    }
-
-    /// Start all pending tasks across all folders
-    /// Returns the number of tasks started
-    pub async fn start_all_tasks(
-        &self,
-        script_sender: Option<mpsc::Sender<ScriptRequest>>,
-        config: Arc<tokio::sync::RwLock<Config>>,
-    ) -> usize {
-        let downloads = self.get_all_downloads().await;
-        let pending: Vec<Uuid> = downloads
-            .iter()
-            .filter(|t| t.status == DownloadStatus::Pending)
-            .map(|t| t.id)
-            .collect();
-
-        let mut started = 0;
-        for id in pending {
-            if matches!(
-                self.start_download(id, script_sender.clone(), config.clone())
-                    .await,
-                Ok(StartOutcome::Started)
-            ) {
-                started += 1;
-            }
-        }
-
-        started
+        let pending = queue.get_pending_tasks().await;
+        self.start_in_line_order(pending, script_sender, config)
+            .await
     }
 }
 
@@ -546,7 +471,7 @@ mod tests {
     use crate::download::manager::test_support::{
         TestEnv, limits, mount_user_filename_server, test_manager, test_manager_with,
     };
-    use crate::download::manager::{DownloadEvent, RunState, StartOutcome};
+    use crate::download::manager::{DownloadEvent, ManagerSettings, RunState, StartOutcome};
     use crate::download::task::{DownloadStatus, DownloadTask};
     use crate::script::executor::ScriptRequest;
     use std::sync::{Arc, mpsc};
@@ -1290,42 +1215,6 @@ mod tests {
         manager.abort_active_handle_for_test(id).await;
     }
 
-    #[tokio::test]
-    async fn start_rejected_by_folder_limit_logs_once_on_task() {
-        let env = TestEnv::new();
-        let manager = test_manager_with(&env, limits(3, 3, 1, 3, 5));
-        assert!(manager.try_activate_folder("folder1").await);
-
-        let mut task = DownloadTask::new("https://example.com/a.bin".to_string(), "/tmp".into());
-        task.folder_id = "folder2".to_string();
-        let id = task.id;
-        manager.add_download(task).await;
-
-        let config = Arc::new(tokio::sync::RwLock::new(Config::default()));
-        for _ in 0..2 {
-            assert!(
-                manager
-                    .start_download(id, None, config.clone())
-                    .await
-                    .is_err()
-            );
-        }
-
-        let task = manager.get_by_id(id).await.expect("task still exists");
-        assert_eq!(task.status, DownloadStatus::Pending);
-        let limit_lines: Vec<_> = task
-            .logs
-            .iter()
-            .filter(|e| e.message.starts_with(FOLDER_LIMIT_LOG_PREFIX))
-            .collect();
-        assert_eq!(
-            limit_lines.len(),
-            1,
-            "repeated rejections must not repeat the line"
-        );
-        assert!(limit_lines[0].message.contains("(1/1)"));
-    }
-
     /// A pause during retry backoff leaves the task `Paused`: no error hook is
     /// queued, no circuit failure is recorded, and nothing later turns the
     /// status into `Error`.
@@ -1420,32 +1309,8 @@ mod tests {
         breaker
     }
 
-    /// A start admitted as the half-open probe but refused by the active
-    /// folder limit reaches no verdict, so the probe slot must be given back.
-    #[tokio::test]
-    async fn refused_start_releases_half_open_probe() {
-        let env = TestEnv::new();
-        let manager =
-            test_manager(&env).with_circuit_breaker(instantly_recovering_breaker("probe.test"));
-        assert!(manager.try_activate_folder("busy-folder").await);
-        let mut task = DownloadTask::new("http://probe.test/x".to_string(), "/tmp".into());
-        task.folder_id = "folder1".to_string();
-        let id = task.id;
-        manager.add_download(task).await;
-
-        let config = Arc::new(tokio::sync::RwLock::new(Config::default()));
-        let err = manager.start_download(id, None, config).await.unwrap_err();
-        assert!(err.to_string().contains("cannot be activated"), "{err}");
-
-        assert_eq!(
-            manager.circuit_breaker().can_request("probe.test"),
-            CircuitState::HalfOpen,
-            "the probe slot stayed taken by the refused start"
-        );
-    }
-
-    /// A probe download that is paused before it finishes reaches no verdict
-    /// either.
+    /// A probe download that is paused before it finishes reaches no verdict,
+    /// so the probe slot must be given back.
     #[tokio::test]
     async fn paused_probe_download_releases_half_open_probe() {
         use wiremock::matchers::any;
@@ -1579,10 +1444,10 @@ mod tests {
         manager.abort_active_handle_for_test(id).await;
     }
 
-    /// With one folder slot, a listener reacting to `Completed` (the daemon's
-    /// auto-start sweep) must already be able to activate another folder.
+    /// A listener that reacts to `Completed` by starting the next download (the
+    /// daemon's sweep) must find the slot of the finished one free.
     #[tokio::test]
-    async fn completed_is_emitted_after_the_folder_slot_is_released() {
+    async fn completed_is_emitted_after_the_slot_is_released() {
         let mock_server = wiremock::MockServer::start().await;
         mount_user_filename_server(&mock_server, "/file.bin", None).await;
         let temp_dir = tempfile::tempdir().unwrap();
@@ -1617,6 +1482,139 @@ mod tests {
             .await
             .expect("did not observe Completed within timeout");
 
-        assert!(manager.try_activate_folder("folder2").await);
+        // Another start would find the slot free: it does not wait.
+        let probe = manager
+            .slots
+            .enqueue("folder2", Uuid::new_v4(), chrono::Utc::now(), &[]);
+        assert!(!probe.waits());
+    }
+
+    /// Mounts a server whose answers take so long that a started download stays
+    /// running for the whole test.
+    async fn mount_stalled_server() -> wiremock::MockServer {
+        use wiremock::matchers::any;
+        use wiremock::{Mock, ResponseTemplate};
+
+        let server = wiremock::MockServer::start().await;
+        Mock::given(any())
+            .respond_with(ResponseTemplate::new(200).set_delay(std::time::Duration::from_secs(30)))
+            .mount(&server)
+            .await;
+        server
+    }
+
+    /// Adds a pending download to `folder`, created `age` seconds after `base`.
+    async fn add_pending(
+        manager: &DownloadManager,
+        url: &str,
+        folder: &str,
+        base: chrono::DateTime<chrono::Utc>,
+        age: i64,
+    ) -> Uuid {
+        let mut task = DownloadTask::new(url.to_string(), "/tmp".into());
+        task.folder_id = folder.to_string();
+        task.created_at = base + chrono::Duration::seconds(age);
+        let id = task.id;
+        manager.add_download(task).await;
+        id
+    }
+
+    /// Waits until exactly the downloads of `ids` flagged `true` have a start
+    /// time, which the download task writes when it gets its slot. A download
+    /// that waits has none.
+    async fn wait_for_slots(manager: &DownloadManager, ids: &[Uuid], expected: &[bool]) {
+        let deadline = tokio::time::Instant::now() + tokio::time::Duration::from_secs(10);
+        loop {
+            let mut actual = Vec::new();
+            for id in ids {
+                actual.push(manager.get_by_id(*id).await.unwrap().started_at.is_some());
+            }
+            if actual == expected {
+                return;
+            }
+            assert!(
+                tokio::time::Instant::now() < deadline,
+                "slots held {actual:?}, expected {expected:?}"
+            );
+            tokio::time::sleep(tokio::time::Duration::from_millis(20)).await;
+        }
+    }
+
+    /// Folder A allows 1, folder B allows 2, and 3 may run in all. Items added
+    /// as A A B A B B: one A and the first two B run, and the others wait with
+    /// the status Downloading and no start time. When the running A stops, the
+    /// next A starts; B stays full.
+    #[tokio::test]
+    async fn one_line_serves_all_folders_in_the_order_they_were_added() {
+        let server = mount_stalled_server().await;
+        let url = format!("{}/file", server.uri());
+        let env = TestEnv::new();
+        let mut limits = crate::download::slots::Limits::default();
+        limits.folders.insert("a".to_string(), 1);
+        limits.folders.insert("b".to_string(), 2);
+        let manager = test_manager_with(
+            &env,
+            ManagerSettings {
+                limits,
+                ..ManagerSettings::default()
+            },
+        );
+
+        let base = chrono::Utc::now();
+        let mut ids = Vec::new();
+        for (age, folder) in ["a", "a", "b", "a", "b", "b"].into_iter().enumerate() {
+            ids.push(add_pending(&manager, &url, folder, base, age as i64).await);
+        }
+        let config = Arc::new(tokio::sync::RwLock::new(Config::default()));
+        for id in &ids {
+            let outcome = manager.start_download(*id, None, config.clone()).await;
+            assert_eq!(outcome.unwrap(), StartOutcome::Started);
+        }
+
+        wait_for_slots(&manager, &ids, &[true, false, true, false, true, false]).await;
+        for id in &ids {
+            let status = manager.get_by_id(*id).await.unwrap().status;
+            assert_eq!(status, DownloadStatus::Downloading);
+        }
+
+        manager.pause_download(ids[0]).await.unwrap();
+        wait_for_slots(&manager, &ids[1..], &[true, true, false, true, false]).await;
+
+        manager.pause_all().await;
+    }
+
+    /// A folder limit changed in the configuration applies to the downloads
+    /// that already wait.
+    #[tokio::test]
+    async fn raised_folder_limit_starts_a_waiting_download() {
+        let server = mount_stalled_server().await;
+        let url = format!("{}/file", server.uri());
+        let env = TestEnv::new();
+        let manager = test_manager(&env);
+        let mut config = Config::default();
+        config.folders.insert(
+            "a".to_string(),
+            Folder {
+                max_concurrent: Some(1),
+                ..Folder::default()
+            },
+        );
+        manager.apply_limits(&config);
+
+        let base = chrono::Utc::now();
+        let first = add_pending(&manager, &url, "a", base, 0).await;
+        let second = add_pending(&manager, &url, "a", base, 1).await;
+        let shared = Arc::new(tokio::sync::RwLock::new(Config::default()));
+        for id in [first, second] {
+            let outcome = manager.start_download(id, None, shared.clone()).await;
+            assert_eq!(outcome.unwrap(), StartOutcome::Started);
+        }
+        wait_for_slots(&manager, &[first, second], &[true, false]).await;
+
+        config.folders.get_mut("a").unwrap().max_concurrent = Some(2);
+        manager.apply_limits(&config);
+        wait_for_slots(&manager, &[first, second], &[true, true]).await;
+
+        manager.pause_all().await;
     }
 }

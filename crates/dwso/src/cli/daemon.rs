@@ -6,10 +6,12 @@ use super::error;
 use crate::app::bootstrap::{self, Core};
 use crate::app::state::AppState;
 use crate::download::manager::{DownloadEvent, DownloadManager};
+use crate::download::task::DownloadStatus;
 use crate::host::{self, Host};
 use crate::ipc::server::{self, BoundPipe};
 use crate::paths::ConfigDir;
 use anyhow::Result;
+use std::collections::HashSet;
 use std::sync::Arc;
 use std::time::Duration;
 use tokio::signal;
@@ -17,15 +19,18 @@ use tokio::sync::broadcast;
 use uuid::Uuid;
 
 /// How often the background task saves the queue and sweeps again, so a task
-/// that was refused a folder slot earlier gets another chance.
+/// whose start was refused earlier (an open circuit breaker) gets another
+/// chance.
 const AUTO_SAVE_INTERVAL: Duration = Duration::from_secs(30);
 
-/// Starts the pending tasks of every auto-start folder. The manager's own
-/// limits decide how many of them run. Folders are swept in key order, so the
-/// folder that gets a contested slot does not change from one sweep to the
-/// next.
-async fn auto_start_sweep(state: &AppState, manager: &DownloadManager) {
-    let folder_ids: Vec<String> = {
+/// Starts the pending tasks of every auto-start folder, and the tasks of
+/// `recovered` (left running by the previous process) that are in one. The
+/// manager starts them in the order they were added across the folders, and its
+/// limits decide how many of them run; the others wait in its line. A recovered
+/// task in a folder that does not auto-start stays `Paused`, as
+/// `recover_interrupted` left it, until a user or a command starts it.
+async fn auto_start_sweep(state: &AppState, manager: &DownloadManager, recovered: &[Uuid]) {
+    let auto_start_folders: HashSet<String> = {
         let config = state.config.read().await;
         config
             .folders
@@ -34,40 +39,18 @@ async fn auto_start_sweep(state: &AppState, manager: &DownloadManager) {
             .map(|(id, _)| id.clone())
             .collect()
     };
-    for folder_id in folder_ids {
-        manager
-            .start_folder_tasks(
-                &folder_id,
-                state.script_sender.clone(),
-                state.config.clone(),
-            )
-            .await;
-    }
-}
-
-/// Restarts a task that the previous process left running, but only if its
-/// folder auto-starts. Otherwise it stays `Paused`, as `recover_interrupted`
-/// left it, until a user or a command starts it.
-async fn resume_if_auto_start(id: Uuid, state: &AppState, manager: &DownloadManager) {
-    let Some(task) = manager.get_by_id(id).await else {
-        return;
-    };
-    let auto_start = state
-        .config
-        .read()
+    let tasks = manager
+        .get_all_downloads()
         .await
-        .folders
-        .get(&task.folder_id)
-        .is_some_and(|folder| folder.auto_start_downloads);
-    if !auto_start {
-        return;
-    }
-    if let Err(e) = manager
-        .start_download(id, state.script_sender.clone(), state.config.clone())
-        .await
-    {
-        tracing::warn!("Failed to resume interrupted download {id}: {e:#}");
-    }
+        .into_iter()
+        .filter(|task| {
+            auto_start_folders.contains(&task.folder_id)
+                && (task.status == DownloadStatus::Pending || recovered.contains(&task.id))
+        })
+        .collect();
+    manager
+        .start_in_line_order(tasks, state.script_sender.clone(), state.config.clone())
+        .await;
 }
 
 /// Runs the daemon until Ctrl+C or a `shutdown` request and returns the
@@ -116,10 +99,7 @@ async fn serve(core: Core, bound: BoundPipe) -> Result<()> {
     // still triggers the next one.
     let mut events = manager.subscribe();
 
-    auto_start_sweep(&state, &manager).await;
-    for id in recovered {
-        resume_if_auto_start(id, &state, &manager).await;
-    }
+    auto_start_sweep(&state, &manager, &recovered).await;
 
     // The periodic save and the event-triggered sweeps share one task so that
     // at most one sweep runs at a time. That is not what prevents double
@@ -133,7 +113,7 @@ async fn serve(core: Core, bound: BoundPipe) -> Result<()> {
             loop {
                 tokio::select! {
                     _ = interval.tick() => {
-                        auto_start_sweep(&state, &manager).await;
+                        auto_start_sweep(&state, &manager, &[]).await;
                         if can_save && let Err(e) = manager.save_to_store().await {
                             tracing::error!("Failed to auto-save the queue: {e:#}");
                         }
@@ -142,13 +122,13 @@ async fn serve(core: Core, bound: BoundPipe) -> Result<()> {
                         Ok(DownloadEvent::Completed { .. }
                             | DownloadEvent::Failed { .. }
                             | DownloadEvent::Removed { .. }) => {
-                            auto_start_sweep(&state, &manager).await;
+                            auto_start_sweep(&state, &manager, &[]).await;
                         }
                         Ok(_) => {}
                         // A lagging receiver may have missed one of those
                         // events, and a sweep is cheap.
                         Err(broadcast::error::RecvError::Lagged(_)) => {
-                            auto_start_sweep(&state, &manager).await;
+                            auto_start_sweep(&state, &manager, &[]).await;
                         }
                         Err(broadcast::error::RecvError::Closed) => break,
                     },

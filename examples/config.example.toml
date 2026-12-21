@@ -9,8 +9,11 @@
 #
 # Most settings are read when dwso starts. Restart it after editing. In the TUI,
 # R on a Settings tab other than Scripts reloads this file instead (refused
-# while downloads are active). A file that cannot be parsed stops the TUI from
-# starting; fix the line named in the error message.
+# while downloads are active). The download limits (max_concurrent,
+# max_concurrent_per_folder, parallel_folder_count and a folder's max_concurrent)
+# also apply while dwso runs when they are changed in the TUI (and, for the
+# first three, with `dwso config set`). A file that cannot be parsed stops the
+# TUI from starting; fix the line named in the error message.
 
 [general]
 # UI language: "en" or "ja". Any other value falls back to English.
@@ -24,11 +27,15 @@ skip_download_preview = true
 # Save path of the default folder and of new folders. When this key is absent
 # it is the Downloads directory in your home directory. Use an absolute path.
 # default_directory = "<home>/Downloads"
-# Downloads running at the same time, across all folders.
+# Downloads running at the same time, across all folders. A download that finds
+# no free slot waits and starts by itself. One line serves all folders: the
+# earliest added download whose folder is below its limit gets the next free
+# slot, so a full folder never keeps the others from downloading.
 max_concurrent = 3
-# Downloads running at the same time inside one folder. Unset: max_concurrent.
+# Downloads running at the same time inside one folder. A folder can set its own
+# max_concurrent. Unset: max_concurrent.
 # max_concurrent_per_folder = 3
-# Folders that may download at the same time. Unset: 1.
+# Folders that may have running downloads at the same time. Unset: no limit.
 # max_concurrent_per_folder x parallel_folder_count must not exceed max_concurrent
 # when both are set.
 # parallel_folder_count = 1
@@ -132,7 +139,8 @@ timeout_secs = 30
 #                         override [scripts] enabled = false
 # script_files            per-file switches that override [scripts.files]
 # max_concurrent          downloads at once in this folder (at most the
-#                         application-wide max_concurrent)
+#                         application-wide max_concurrent); unset: the
+#                         application-wide per-folder limit
 # user_agent, referrer    override the application-wide values
 # default_headers         headers sent with every download of this folder
 

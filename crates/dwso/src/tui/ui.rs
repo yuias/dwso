@@ -1343,8 +1343,14 @@ fn render_application_settings(app: &TuiApp, f: &mut Frame, area: Rect) {
         }
 
         // Add constraint info (Downloads tab only: it explains the
-        // MaxConcurrentPerFolder x MaxActiveFolders <= MaxConcurrent rule)
-        if current_section == SettingsSection::Downloads {
+        // MaxConcurrentPerFolder x MaxActiveFolders <= MaxConcurrent rule, which
+        // `Config::validate` checks only when both counts are set)
+        if current_section == SettingsSection::Downloads
+            && let (Some(max_per_folder), Some(active_folders)) = (
+                config.download.max_concurrent_per_folder,
+                config.download.parallel_folder_count,
+            )
+        {
             lines.push(Line::from(""));
             lines.push(Line::from(""));
             lines.push(Line::from(Span::styled(
@@ -1353,11 +1359,6 @@ fn render_application_settings(app: &TuiApp, f: &mut Frame, area: Rect) {
             )));
 
             let max_concurrent = config.download.max_concurrent;
-            let max_per_folder = config
-                .download
-                .max_concurrent_per_folder
-                .unwrap_or(max_concurrent);
-            let active_folders = config.download.parallel_folder_count.unwrap_or(1);
             // Saturating: these come from unbounded user-entered config values.
             let calculated = max_per_folder.saturating_mul(active_folders);
             let constraint_met = calculated <= max_concurrent;
@@ -1382,7 +1383,7 @@ fn render_application_settings(app: &TuiApp, f: &mut Frame, area: Rect) {
 
             if !constraint_met {
                 lines.push(Line::from(Span::styled(
-                    "⚠ Constraint violated! Values will be adjusted on save.",
+                    "⚠ Constraint violated! A change that breaks it is rejected on save.",
                     Style::default().fg(error_color),
                 )));
             }

@@ -102,7 +102,7 @@ async fn update_config(
 ) -> Result<(), CliError> {
     core.require_config_writable()
         .map_err(|message| CliError::new(error::ERROR, message))?;
-    host::update_config(&core.state, mutate)
+    host::update_config(&core.state, &core.manager, mutate)
         .await
         .map_err(refused)
 }
@@ -1268,6 +1268,7 @@ async fn replace_config(
     next.save(&core.state.config_dir)
         .map_err(|e| CliError::new(error::ERROR, format!("failed to save config: {e:#}")))?;
     *current = next;
+    core.manager.apply_limits(&current);
     Ok(summary)
 }
 

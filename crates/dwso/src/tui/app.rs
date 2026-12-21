@@ -2506,7 +2506,7 @@ impl TuiApp {
     /// Toggle download (start/pause) - supports multi-selection
     async fn toggle_download(&mut self) -> Result<()> {
         // Use the current item's in-flight state (downloading, waiting for a
-        // permit, in retry backoff, or mid-start) as the reference to decide
+        // slot, in retry backoff, or mid-start) as the reference to decide
         // start vs pause.
         let reference_id = self.state.get_selected_download().map(|t| t.id);
 

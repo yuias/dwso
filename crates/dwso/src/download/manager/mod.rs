@@ -7,6 +7,7 @@ use super::circuit_breaker::CircuitBreaker;
 use super::folder_queue::FolderQueue;
 use super::history::DownloadHistory;
 use super::http_client::{HttpClient, HttpOptions};
+use super::slots::{Limits, Slots};
 use super::store;
 use super::task::{DownloadStatus, DownloadTask};
 use crate::app::config::{Config, DEFAULT_CLAIM_WAIT_MS};
@@ -21,7 +22,7 @@ use std::future::Future;
 use std::pin::Pin;
 use std::sync::atomic::AtomicU64;
 use std::sync::{Arc, Mutex};
-use tokio::sync::{RwLock, Semaphore, broadcast};
+use tokio::sync::{RwLock, broadcast};
 use uuid::Uuid;
 
 /// Lifecycle events broadcast by the [`DownloadManager`].
@@ -112,7 +113,7 @@ pub enum RunState {
     Idle,
     /// Some operation (start, pause, remove, move, header edit, save-path edit) holds the claim.
     Claimed,
-    /// Live handle, not in backoff (downloading or waiting for a permit).
+    /// Live handle, not in backoff (downloading or waiting for a slot).
     Active,
     /// Live handle sleeping between retry attempts; persisted status is Paused.
     RetryBackoff,
@@ -147,12 +148,7 @@ pub struct TaskBusy(pub Uuid);
 /// Limits, retry policy, and timeouts a [`DownloadManager`] is built with.
 #[derive(Debug, Clone)]
 pub struct ManagerSettings {
-    /// Application-wide concurrent downloads.
-    pub max_concurrent: usize,
-    /// Concurrent downloads within one folder.
-    pub max_concurrent_per_folder: usize,
-    /// Folders that may download at the same time.
-    pub parallel_folder_count: usize,
+    pub limits: Limits,
     pub max_retries: u32,
     /// Base retry delay; the delay doubles with every failed attempt.
     pub retry_delay_secs: u64,
@@ -165,9 +161,7 @@ pub struct ManagerSettings {
 impl Default for ManagerSettings {
     fn default() -> Self {
         Self {
-            max_concurrent: 3,
-            max_concurrent_per_folder: 3,
-            parallel_folder_count: 1,
+            limits: Limits::default(),
             max_retries: 3,
             retry_delay_secs: 5,
             claim_wait: std::time::Duration::from_millis(DEFAULT_CLAIM_WAIT_MS),
@@ -177,21 +171,17 @@ impl Default for ManagerSettings {
 }
 
 impl ManagerSettings {
-    /// Reads the limits from `[download]` and the timeouts from `[network]`.
+    /// Reads the limits from `[download]` and the folders, and the timeouts
+    /// from `[network]`.
     /// A `claim_wait_ms` of 0 means the default.
     pub fn from_config(config: &Config) -> Self {
         let download = &config.download;
-        let max_concurrent = download.max_concurrent as usize;
         let claim_wait_ms = match download.claim_wait_ms {
             0 => DEFAULT_CLAIM_WAIT_MS,
             ms => ms,
         };
         Self {
-            max_concurrent,
-            max_concurrent_per_folder: download
-                .max_concurrent_per_folder
-                .map_or(max_concurrent, |n| n as usize),
-            parallel_folder_count: download.parallel_folder_count.map_or(1, |n| n as usize),
+            limits: Limits::from_config(config),
             max_retries: download.retry_count,
             retry_delay_secs: download.retry_delay_secs,
             claim_wait: std::time::Duration::from_millis(claim_wait_ms),
@@ -220,14 +210,8 @@ pub struct DownloadManager {
     /// Source of `ActiveEntry::generation`. See `release_active_entry`.
     next_generation: Arc<AtomicU64>,
 
-    // Application-wide concurrent download limit
-    max_concurrent: Arc<RwLock<usize>>,
-    global_semaphore: Arc<Semaphore>,
-
-    // Per-folder concurrent download limits
-    max_concurrent_per_folder: usize, // Maximum downloads per folder
-    parallel_folder_count: usize,     // Maximum folders active simultaneously
-    active_folders: Arc<RwLock<HashSet<String>>>,
+    /// The one line that decides which started download runs.
+    slots: Slots,
 
     // Retry settings
     max_retries: u32,
@@ -262,47 +246,12 @@ impl DownloadManager {
     /// `config_dir`. `save_lock` is the host's save lock; every queue save,
     /// including the one after a completion, takes it.
     ///
-    /// # Constraints
-    ///
-    /// `max_concurrent_per_folder * parallel_folder_count` must not exceed
-    /// `max_concurrent`; when it does, the per-folder limit is lowered to fit.
-    /// Limits below 1 are raised to 1: a zero limit would create a
-    /// `Semaphore::new(0)` whose `acquire()` never resolves, permanently
-    /// wedging every spawned download task.
+    /// A limit of 0 would never let a download run, so it counts as 1.
     pub fn new(
         config_dir: ConfigDir,
         save_lock: Arc<tokio::sync::Mutex<()>>,
         settings: ManagerSettings,
     ) -> Result<Self> {
-        let max_concurrent = settings.max_concurrent.max(1);
-        let max_concurrent_per_folder = settings.max_concurrent_per_folder.max(1);
-        let parallel_folder_count = settings.parallel_folder_count.max(1);
-
-        // Validate and adjust constraint: (folder_limit * active_folder_limit) <= global_limit
-        let (adjusted_folder_limit, adjusted_active_limit) = if max_concurrent_per_folder
-            * parallel_folder_count
-            > max_concurrent
-        {
-            tracing::warn!(
-                "Constraint violation: (per_folder: {} * active_folders: {}) = {} > global: {}. Adjusting values.",
-                max_concurrent_per_folder,
-                parallel_folder_count,
-                max_concurrent_per_folder * parallel_folder_count,
-                max_concurrent
-            );
-            // Prioritize parallel_folder_count, adjust max_concurrent_per_folder to fit
-            let adjusted_folder_limit = max_concurrent / parallel_folder_count.max(1);
-            tracing::info!(
-                "Adjusted: per_folder_limit={} (was {}), active_folders={} to satisfy constraint",
-                adjusted_folder_limit,
-                max_concurrent_per_folder,
-                parallel_folder_count
-            );
-            (adjusted_folder_limit, parallel_folder_count)
-        } else {
-            (max_concurrent_per_folder, parallel_folder_count)
-        };
-
         Ok(Self {
             folder_queues: Arc::new(RwLock::new(BTreeMap::new())),
             config_dir,
@@ -310,11 +259,7 @@ impl DownloadManager {
             http_client: Arc::new(HttpClient::new(&settings.http)?),
             active_downloads: Arc::new(RwLock::new(HashMap::new())),
             next_generation: Arc::new(AtomicU64::new(0)),
-            max_concurrent: Arc::new(RwLock::new(max_concurrent)),
-            global_semaphore: Arc::new(Semaphore::new(max_concurrent)),
-            max_concurrent_per_folder: adjusted_folder_limit,
-            parallel_folder_count: adjusted_active_limit,
-            active_folders: Arc::new(RwLock::new(HashSet::new())),
+            slots: Slots::new(settings.limits),
             max_retries: settings.max_retries,
             retry_delay_secs: settings.retry_delay_secs,
             history: Arc::new(RwLock::new(DownloadHistory::new())),
@@ -362,7 +307,7 @@ impl DownloadManager {
         let mut queues = self.folder_queues.write().await;
         queues
             .entry(folder_id.to_string())
-            .or_insert_with(|| FolderQueue::new(folder_id, self.max_concurrent_per_folder))
+            .or_insert_with(|| FolderQueue::new(folder_id))
             .clone()
     }
 
@@ -370,15 +315,6 @@ impl DownloadManager {
     async fn get_folder_queue(&self, folder_id: &str) -> Option<FolderQueue> {
         let queues = self.folder_queues.read().await;
         queues.get(folder_id).cloned()
-    }
-
-    /// Check if a folder has active tasks (O(1) operation)
-    async fn folder_has_active_tasks(&self, folder_id: &str) -> bool {
-        if let Some(queue) = self.get_folder_queue(folder_id).await {
-            queue.has_active_tasks().await
-        } else {
-            false
-        }
     }
 
     // ========== Download Operations ==========
@@ -474,85 +410,19 @@ impl DownloadManager {
         self.circuit_breaker.get_open_circuits()
     }
 
-    /// Try to activate a folder if active folder limit allows
-    ///
-    /// Returns true if folder was activated or already active
-    async fn try_activate_folder(&self, folder_id: &str) -> bool {
-        let mut active = self.active_folders.write().await;
-
-        // Already active
-        if active.contains(folder_id) {
-            return true;
-        }
-
-        // Check if we can activate more folders
-        if active.len() < self.parallel_folder_count {
-            active.insert(folder_id.to_string());
-            tracing::trace!(
-                "Activated folder '{}' ({}/{} active folders)",
-                folder_id,
-                active.len(),
-                self.parallel_folder_count
-            );
-            true
-        } else {
-            tracing::debug!(
-                "Cannot activate folder '{}': {} folders already active (max active folders: {})",
-                folder_id,
-                active.len(),
-                self.parallel_folder_count
-            );
-            false
-        }
+    /// Applies every limit of `config`: the application-wide one, the
+    /// per-folder ones and the number of folders that run at the same time. A
+    /// raised limit starts waiting downloads at once. A lowered one stops
+    /// nothing: no new download starts until fewer run than it allows. Call it
+    /// with the config guard still held when the config is replaced, so that
+    /// two changes cannot be applied in the wrong order.
+    pub fn apply_limits(&self, config: &Config) {
+        self.slots.set_limits(Limits::from_config(config));
     }
 
-    /// Release bookkeeping for a task that was scheduled but failed to acquire a
-    /// concurrency permit. This is a defensive path: the semaphores are never
-    /// closed in normal operation, so this should be unreachable.
-    async fn abort_unstarted(&self, queue: &FolderQueue, mut task: DownloadTask, folder_id: &str) {
-        task.status = DownloadStatus::Error;
-        task.error_message = Some("Internal error: concurrency semaphore closed".to_string());
-        queue.update(task).await; // Downloading -> Error releases the downloading count
-        self.deactivate_folder_if_empty(folder_id).await;
-    }
-
-    /// Deactivate folder if it has no pending or active downloads (O(1) operation)
-    async fn deactivate_folder_if_empty(&self, folder_id: &str) {
-        // Use O(1) counter check instead of O(n) queue iteration
-        if !self.folder_has_active_tasks(folder_id).await {
-            let mut active = self.active_folders.write().await;
-            if active.remove(folder_id) {
-                tracing::trace!(
-                    "Deactivated folder '{}' ({}/{} active folders)",
-                    folder_id,
-                    active.len(),
-                    self.parallel_folder_count
-                );
-            }
-        }
-    }
-
-    /// Adjust the application-wide concurrency limit at runtime by growing or
-    /// shrinking the global semaphore's permit pool. Clamped to a minimum of 1
-    /// (a zero limit would deadlock every acquirer). Shrinking only removes
-    /// currently-available permits; permits held by in-flight downloads take
-    /// effect as they complete.
-    pub async fn set_max_concurrent(&self, max: usize) {
-        let max = max.max(1);
-        let mut current = self.max_concurrent.write().await;
-        match max.cmp(&current) {
-            std::cmp::Ordering::Greater => self.global_semaphore.add_permits(max - *current),
-            std::cmp::Ordering::Less => {
-                self.global_semaphore.forget_permits(*current - max);
-            }
-            std::cmp::Ordering::Equal => {}
-        }
-        *current = max;
-    }
-
-    /// Current application-wide concurrency limit (see `set_max_concurrent`).
-    pub async fn get_max_concurrent(&self) -> usize {
-        *self.max_concurrent.read().await
+    /// The limits in force.
+    pub fn limits(&self) -> Limits {
+        self.slots.limits()
     }
 
     /// Writes every queued task to `queue.json`. Waits for the save lock, so a
@@ -746,9 +616,12 @@ pub(crate) mod test_support {
         retry_delay_secs: u64,
     ) -> ManagerSettings {
         ManagerSettings {
-            max_concurrent,
-            max_concurrent_per_folder: per_folder,
-            parallel_folder_count: parallel_folders,
+            limits: Limits {
+                total: max_concurrent,
+                per_folder,
+                max_folders: Some(parallel_folders),
+                ..Limits::default()
+            },
             max_retries,
             retry_delay_secs,
             ..ManagerSettings::default()
@@ -901,28 +774,6 @@ mod tests {
         );
     }
 
-    #[tokio::test]
-    async fn set_max_concurrent_zero_is_clamped() {
-        // A zero limit would create a semaphore nobody can acquire from.
-        let env = TestEnv::new();
-        let manager = test_manager(&env);
-
-        manager.set_max_concurrent(0).await;
-
-        assert_eq!(manager.get_max_concurrent().await, 1);
-    }
-
-    #[tokio::test]
-    async fn set_max_concurrent_large_value() {
-        let env = TestEnv::new();
-        let manager = test_manager(&env);
-
-        manager.set_max_concurrent(100).await;
-
-        assert_eq!(manager.get_max_concurrent().await, 100);
-        assert_eq!(manager.global_semaphore.available_permits(), 100);
-    }
-
     #[test]
     fn manager_settings_from_config_maps_limits_and_timeouts() {
         let mut config = Config::default();
@@ -936,9 +787,9 @@ mod tests {
         config.network.request_timeout_secs = 12;
 
         let settings = ManagerSettings::from_config(&config);
-        assert_eq!(settings.max_concurrent, 7);
-        assert_eq!(settings.max_concurrent_per_folder, 7);
-        assert_eq!(settings.parallel_folder_count, 1);
+        assert_eq!(settings.limits.total, 7);
+        assert_eq!(settings.limits.per_folder, 7);
+        assert_eq!(settings.limits.max_folders, None);
         assert_eq!(settings.max_retries, 4);
         assert_eq!(settings.retry_delay_secs, 9);
         assert_eq!(settings.claim_wait, std::time::Duration::from_millis(2000));
@@ -952,8 +803,8 @@ mod tests {
         config.download.parallel_folder_count = Some(3);
         config.download.claim_wait_ms = 150;
         let settings = ManagerSettings::from_config(&config);
-        assert_eq!(settings.max_concurrent_per_folder, 2);
-        assert_eq!(settings.parallel_folder_count, 3);
+        assert_eq!(settings.limits.per_folder, 2);
+        assert_eq!(settings.limits.max_folders, Some(3));
         assert_eq!(settings.claim_wait, std::time::Duration::from_millis(150));
     }
 }

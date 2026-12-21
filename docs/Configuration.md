@@ -21,6 +21,9 @@ are left out keep their default, and unknown keys are ignored without a
 warning. `dwso config show` prints the configuration as dwso read it.
 
 Most settings are read at startup; the TUI marks the ones that need a restart.
+The download limits apply while dwso runs when they are changed in the TUI or,
+for the application-wide ones, with `dwso config set`. A lowered limit stops no
+running download; no new one starts until fewer run than the limit allows.
 `R` on a Settings tab reloads `config.toml` while no download is active. The
 language applies at once.
 

@@ -6,5 +6,6 @@ pub mod history;
 pub mod http_client;
 pub mod http_errors;
 pub mod manager;
+pub mod slots;
 pub mod store;
 pub use dwso_ipc::task;

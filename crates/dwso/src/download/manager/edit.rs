@@ -32,10 +32,7 @@ impl DownloadManager {
             }
         }
 
-        if let Some(task) = &removed {
-            // queue.remove() already adjusted the per-folder count; release the
-            // folder activation slot if the folder is now empty.
-            self.deactivate_folder_if_empty(&task.folder_id).await;
+        if removed.is_some() {
             self.emit(DownloadEvent::Removed { task_id: id });
         }
         removed
@@ -85,15 +82,12 @@ impl DownloadManager {
     /// caller can tell an applied pause from one that found nothing to do.
     async fn write_paused_status(&self, id: Uuid) -> bool {
         if let Some(mut task) = self.get_by_id(id).await {
-            let folder_id = task.folder_id.clone();
             task.status = DownloadStatus::Paused;
-            if let Some(queue) = self.get_folder_queue(&folder_id).await {
+            if let Some(queue) = self.get_folder_queue(&task.folder_id).await {
                 // `update()` owns the count: a Downloading/Pending -> Paused
                 // transition decrements the corresponding count exactly once.
                 queue.update(task).await;
             }
-            // Release the folder activation slot if nothing else is active.
-            self.deactivate_folder_if_empty(&folder_id).await;
             self.emit(DownloadEvent::Paused { task_id: id });
             true
         } else {
@@ -385,12 +379,6 @@ impl DownloadManager {
             // Add to new folder queue
             let new_queue = self.get_or_create_folder_queue(&new_folder_id).await;
             new_queue.add(task).await;
-
-            // The source folder may have just been drained. Release its
-            // activation slot, otherwise `parallel_folder_count` keeps the
-            // destination folder from ever being activated and its tasks stay
-            // `Pending`.
-            self.deactivate_folder_if_empty(&old_folder_id).await;
             Ok(())
         } else if paused {
             // `pause_claimed` above found the task and wrote it `Paused` into
@@ -530,7 +518,7 @@ impl DownloadManager {
     }
 
     /// Pause every task that is in flight (downloading, waiting for a
-    /// permit, in retry backoff, or mid-start).
+    /// slot, in retry backoff, or mid-start).
     /// Returns the number of downloads paused
     pub async fn pause_all(&self) -> usize {
         self.pause_in_flight(None).await
@@ -596,11 +584,17 @@ impl DownloadManager {
         Err(anyhow::anyhow!("Download not found"))
     }
 
-    /// Move download to top of queue
+    /// Move download to top of queue. Among the folder's waiting downloads the
+    /// new order decides who gets a slot first, so the line follows it.
     pub async fn move_to_top(&self, id: Uuid) -> Result<()> {
         let queues = self.folder_queues.read().await;
         for queue in queues.values() {
-            if queue.move_to_top(id).await {
+            if queue
+                .move_to_top(id, |order| {
+                    self.slots.reorder_folder(queue.folder_id(), order)
+                })
+                .await
+            {
                 return Ok(());
             }
         }
@@ -611,7 +605,12 @@ impl DownloadManager {
     pub async fn move_to_bottom(&self, id: Uuid) -> Result<()> {
         let queues = self.folder_queues.read().await;
         for queue in queues.values() {
-            if queue.move_to_bottom(id).await {
+            if queue
+                .move_to_bottom(id, |order| {
+                    self.slots.reorder_folder(queue.folder_id(), order)
+                })
+                .await
+            {
                 return Ok(());
             }
         }
@@ -622,7 +621,12 @@ impl DownloadManager {
     pub async fn move_before(&self, id: Uuid, before_id: Uuid) -> Result<()> {
         let queues = self.folder_queues.read().await;
         for queue in queues.values() {
-            if queue.move_before(id, before_id).await {
+            if queue
+                .move_before(id, before_id, |order| {
+                    self.slots.reorder_folder(queue.folder_id(), order)
+                })
+                .await
+            {
                 return Ok(());
             }
         }
@@ -630,14 +634,14 @@ impl DownloadManager {
     }
 
     /// Stop (pause) every in-flight task in a specific folder (downloading,
-    /// waiting for a permit, in retry backoff, or mid-start).
+    /// waiting for a slot, in retry backoff, or mid-start).
     /// Returns the number of tasks stopped
     pub async fn stop_folder_tasks(&self, folder_id: &str) -> usize {
         self.pause_in_flight(Some(folder_id)).await
     }
 
     /// Stop every in-flight task across all folders (downloading, waiting
-    /// for a permit, in retry backoff, or mid-start).
+    /// for a slot, in retry backoff, or mid-start).
     /// Returns the number of tasks stopped
     pub async fn stop_all_tasks(&self) -> usize {
         self.pause_in_flight(None).await
@@ -1312,62 +1316,6 @@ mod tests {
         let task = manager.get_by_id(id).await.expect("task still queued");
         assert_eq!(task.status, DownloadStatus::Paused);
         assert_eq!(manager.get_active_count().await, 0);
-    }
-
-    #[tokio::test]
-    async fn test_change_folder_keeps_slot_when_source_still_has_tasks() {
-        let env = TestEnv::new();
-        let manager = test_manager_with(&env, limits(3, 3, 2, 3, 5));
-
-        let mut moved = DownloadTask::new("https://example.com/a.bin".to_string(), "/tmp".into());
-        moved.folder_id = "folder1".to_string();
-        let moved_id = moved.id;
-        manager.add_download(moved).await;
-
-        let mut stays = DownloadTask::new("https://example.com/b.bin".to_string(), "/tmp".into());
-        stays.folder_id = "folder1".to_string();
-        manager.add_download(stays).await;
-
-        assert!(manager.try_activate_folder("folder1").await);
-
-        manager
-            .change_folder(moved_id, "folder2".to_string(), None)
-            .await
-            .expect("move should succeed");
-
-        assert!(
-            manager.active_folders.read().await.contains("folder1"),
-            "source folder still has a pending task, so it stays active"
-        );
-    }
-
-    #[tokio::test]
-    async fn test_change_folder_releases_source_activation_slot() {
-        // parallel_folder_count = 1: the destination folder can only be
-        // activated if the move released the source folder's slot.
-        let env = TestEnv::new();
-        let manager = test_manager_with(&env, limits(3, 3, 1, 3, 5));
-
-        let mut task = DownloadTask::new("https://example.com/a.bin".to_string(), "/tmp".into());
-        task.folder_id = "folder1".to_string();
-        let id = task.id;
-        manager.add_download(task).await;
-
-        assert!(manager.try_activate_folder("folder1").await);
-
-        manager
-            .change_folder(id, "folder2".to_string(), None)
-            .await
-            .expect("move should succeed");
-
-        assert!(
-            !manager.active_folders.read().await.contains("folder1"),
-            "source folder slot must be released once it is drained"
-        );
-        assert!(
-            manager.try_activate_folder("folder2").await,
-            "destination folder must be activatable after the move"
-        );
     }
 
     #[tokio::test]

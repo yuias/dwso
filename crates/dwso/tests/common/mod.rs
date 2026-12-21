@@ -4,6 +4,7 @@
 
 use dwso::app::config::Config;
 use dwso::download::manager::{DownloadEvent, DownloadManager, ManagerSettings};
+use dwso::download::slots::Limits;
 use dwso::paths::{ConfigDir, Lookup, resolve};
 use dwso::script::executor::ScriptRequest;
 use std::io::Read;
@@ -130,9 +131,12 @@ pub fn limits(
     retry_delay_secs: u64,
 ) -> ManagerSettings {
     ManagerSettings {
-        max_concurrent,
-        max_concurrent_per_folder: per_folder,
-        parallel_folder_count: parallel_folders,
+        limits: Limits {
+            total: max_concurrent,
+            per_folder,
+            max_folders: Some(parallel_folders),
+            ..Limits::default()
+        },
         max_retries,
         retry_delay_secs,
         ..ManagerSettings::default()

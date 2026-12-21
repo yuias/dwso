@@ -270,10 +270,12 @@ impl CommandResponse {
 /// pipe's `config_set` uses, so a save after a failed load is refused here too.
 async fn commit_config_edit(
     state: &AppState,
+    manager: &DownloadManager,
     edit: impl FnOnce(&mut Config) -> Result<(), CommandError>,
 ) -> Result<(), CommandError> {
     update_config_with(
         state,
+        manager,
         edit,
         |error| CommandError::ValidationFailed { error },
         |error| CommandError::SaveConfig { error },
@@ -372,7 +374,7 @@ pub async fn handle_command(
                 Ok(c) => c,
                 Err(_) => return CommandResponse::Error(CommandError::InvalidConfig),
             };
-            match commit_config_edit(&state, |cfg| {
+            match commit_config_edit(&state, &download_manager, |cfg| {
                 // Find the previous default folder's id (if any) before it is
                 // overwritten, so a replacement that renames or drops it away
                 // (leaving no folder named `DEFAULT_FOLDER_NAME`, or leaving that
@@ -416,27 +418,21 @@ pub async fn handle_command(
         }
 
         Command::UpdateMaxConcurrent { value } => {
-            match commit_config_edit(&state, |config| {
+            match commit_config_edit(&state, &download_manager, |config| {
                 config.download.max_concurrent = value;
                 Ok(())
             })
             .await
             {
-                Ok(()) => {
-                    // Applies live: no restart needed, unlike the other
-                    // download-limit fields (the manager rebuilds its
-                    // per-folder queues only at startup).
-                    download_manager.set_max_concurrent(value as usize).await;
-                    CommandResponse::Success {
-                        data: serde_json::json!({"status": "ok", "value": value}),
-                    }
-                }
+                Ok(()) => CommandResponse::Success {
+                    data: serde_json::json!({"status": "ok", "value": value}),
+                },
                 Err(e) => CommandResponse::Error(e),
             }
         }
 
         Command::UpdateMaxConcurrentPerFolder { value } => {
-            match commit_config_edit(&state, |config| {
+            match commit_config_edit(&state, &download_manager, |config| {
                 config.download.max_concurrent_per_folder = value;
                 Ok(())
             })
@@ -450,7 +446,7 @@ pub async fn handle_command(
         }
 
         Command::UpdateMaxActiveFolders { value } => {
-            match commit_config_edit(&state, |config| {
+            match commit_config_edit(&state, &download_manager, |config| {
                 config.download.parallel_folder_count = value;
                 Ok(())
             })
@@ -464,7 +460,7 @@ pub async fn handle_command(
         }
 
         Command::UpdateRetryCount { value } => {
-            match commit_config_edit(&state, |config| {
+            match commit_config_edit(&state, &download_manager, |config| {
                 config.download.retry_count = value;
                 Ok(())
             })
@@ -478,7 +474,7 @@ pub async fn handle_command(
         }
 
         Command::UpdateScriptsEnabled { value } => {
-            match commit_config_edit(&state, |config| {
+            match commit_config_edit(&state, &download_manager, |config| {
                 config.scripts.enabled = value;
                 Ok(())
             })
@@ -491,7 +487,7 @@ pub async fn handle_command(
             }
         }
         Command::UpdateSkipDownloadPreview { value } => {
-            match commit_config_edit(&state, |config| {
+            match commit_config_edit(&state, &download_manager, |config| {
                 config.general.skip_download_preview = value;
                 Ok(())
             })
@@ -504,7 +500,7 @@ pub async fn handle_command(
             }
         }
         Command::UpdateLanguage { value } => {
-            match commit_config_edit(&state, |config| {
+            match commit_config_edit(&state, &download_manager, |config| {
                 config.general.language = value.clone();
                 Ok(())
             })
@@ -521,7 +517,7 @@ pub async fn handle_command(
         }
 
         Command::UpdateUserAgent { value } => {
-            match commit_config_edit(&state, |config| {
+            match commit_config_edit(&state, &download_manager, |config| {
                 config.download.user_agent = value.clone();
                 Ok(())
             })
@@ -535,7 +531,7 @@ pub async fn handle_command(
         }
 
         Command::UpdateReferrer { referrer } => {
-            match commit_config_edit(&state, |config| {
+            match commit_config_edit(&state, &download_manager, |config| {
                 config.download.referrer = referrer;
                 Ok(())
             })
@@ -551,7 +547,7 @@ pub async fn handle_command(
                 return CommandResponse::Error(CommandError::EmptyDefaultDirectory);
             }
 
-            match commit_config_edit(&state, |config| {
+            match commit_config_edit(&state, &download_manager, |config| {
                 config.download.default_directory = value.clone();
                 Ok(())
             })
@@ -570,7 +566,7 @@ pub async fn handle_command(
                 return CommandResponse::Error(CommandError::EmptyFolderName);
             }
 
-            let result = commit_config_edit(&state, |config| {
+            let result = commit_config_edit(&state, &download_manager, |config| {
                 // The default folder's name is what config load uses to find it
                 // (`Config::is_default_folder`); renaming it away would make load
                 // recreate a second folder named "default" on the next start. Setting
@@ -605,7 +601,7 @@ pub async fn handle_command(
         }
 
         Command::UpdateFolderSavePath { folder_id, value } => {
-            let result = commit_config_edit(&state, |config| {
+            let result = commit_config_edit(&state, &download_manager, |config| {
                 let folder = config.folders.entry(folder_id.clone()).or_default();
                 folder.save_path = value.clone();
                 Ok(())
@@ -621,7 +617,7 @@ pub async fn handle_command(
         }
 
         Command::UpdateFolderMaxConcurrent { folder_id, value } => {
-            let result = commit_config_edit(&state, |config| {
+            let result = commit_config_edit(&state, &download_manager, |config| {
                 let folder = config.folders.entry(folder_id.clone()).or_default();
                 folder.max_concurrent = value;
                 Ok(())
@@ -637,7 +633,7 @@ pub async fn handle_command(
         }
 
         Command::UpdateFolderUserAgent { folder_id, value } => {
-            let result = commit_config_edit(&state, |config| {
+            let result = commit_config_edit(&state, &download_manager, |config| {
                 let folder = config.folders.entry(folder_id.clone()).or_default();
                 folder.user_agent = value.clone();
                 Ok(())
@@ -656,7 +652,7 @@ pub async fn handle_command(
             folder_id,
             referrer,
         } => {
-            let result = commit_config_edit(&state, |config| {
+            let result = commit_config_edit(&state, &download_manager, |config| {
                 let folder = config.folders.entry(folder_id.clone()).or_default();
                 folder.referrer = referrer.clone();
                 Ok(())
@@ -672,7 +668,7 @@ pub async fn handle_command(
         }
 
         Command::UpdateFolderAutoDateDirectory { folder_id, value } => {
-            let result = commit_config_edit(&state, |config| {
+            let result = commit_config_edit(&state, &download_manager, |config| {
                 let folder = config.folders.entry(folder_id.clone()).or_default();
                 folder.auto_date_directory = value;
                 Ok(())
@@ -688,7 +684,7 @@ pub async fn handle_command(
         }
 
         Command::UpdateFolderAutoStartDownloads { folder_id, value } => {
-            let result = commit_config_edit(&state, |config| {
+            let result = commit_config_edit(&state, &download_manager, |config| {
                 let folder = config.folders.entry(folder_id.clone()).or_default();
                 folder.auto_start_downloads = value;
                 Ok(())
@@ -704,7 +700,7 @@ pub async fn handle_command(
         }
 
         Command::UpdateFolderPreventDuplicateUrl { folder_id, value } => {
-            let result = commit_config_edit(&state, |config| {
+            let result = commit_config_edit(&state, &download_manager, |config| {
                 let folder = config.folders.entry(folder_id.clone()).or_default();
                 folder.prevent_duplicate_url = value;
                 Ok(())
@@ -720,7 +716,7 @@ pub async fn handle_command(
         }
 
         Command::UpdateFolderScriptsEnabled { folder_id, value } => {
-            let result = commit_config_edit(&state, |config| {
+            let result = commit_config_edit(&state, &download_manager, |config| {
                 let folder = config.folders.entry(folder_id.clone()).or_default();
                 folder.scripts_enabled = value;
                 Ok(())
@@ -737,7 +733,7 @@ pub async fn handle_command(
 
         Command::CreateFolder => {
             let new_folder_id = Config::generate_folder_id();
-            let result = commit_config_edit(&state, |config| {
+            let result = commit_config_edit(&state, &download_manager, |config| {
                 let mut counter = 1;
                 let mut display_name = format!("folder_{}", counter);
                 while config.folders.values().any(|f| f.name == display_name) {
@@ -765,7 +761,7 @@ pub async fn handle_command(
         }
 
         Command::DeleteFolder { folder_id } => {
-            let result = commit_config_edit(&state, |config| {
+            let result = commit_config_edit(&state, &download_manager, |config| {
                 if config.is_default_folder(&folder_id) {
                     return Err(CommandError::DefaultFolderDelete);
                 }
@@ -790,7 +786,7 @@ pub async fn handle_command(
         Command::ToggleScriptFile { filename } => {
             // Toggle the enabled status (default is true if not in map)
             let mut new_status = true;
-            let result = commit_config_edit(&state, |config| {
+            let result = commit_config_edit(&state, &download_manager, |config| {
                 let current_status = config.scripts.files.get(&filename).copied().unwrap_or(true);
                 new_status = !current_status;
                 config.scripts.files.insert(filename.clone(), new_status);
@@ -814,7 +810,7 @@ pub async fn handle_command(
             folder_id,
             filename,
         } => {
-            let result = commit_config_edit(&state, |config| {
+            let result = commit_config_edit(&state, &download_manager, |config| {
                 // Get application-level status first (before the mutable borrow)
                 let app_status = config.scripts.files.get(&filename).copied().unwrap_or(true);
 
@@ -861,7 +857,7 @@ pub async fn handle_command(
         }
 
         Command::SetScriptFileEnabled { filename, enabled } => {
-            let result = commit_config_edit(&state, |config| {
+            let result = commit_config_edit(&state, &download_manager, |config| {
                 config.scripts.files.insert(filename.clone(), enabled);
                 Ok(())
             })
@@ -884,7 +880,7 @@ pub async fn handle_command(
             filename,
             value,
         } => {
-            let result = commit_config_edit(&state, |config| {
+            let result = commit_config_edit(&state, &download_manager, |config| {
                 let folder = config.folders.get_mut(&folder_id).ok_or_else(|| {
                     CommandError::FolderNotFound {
                         folder: folder_id.clone(),
@@ -960,7 +956,9 @@ pub async fn handle_command(
                 &new_config.general.language,
                 Some(&state.config_dir.locales_dir()),
             );
-            *state.config.write().await = new_config;
+            let mut config = state.config.write().await;
+            *config = new_config;
+            download_manager.apply_limits(&config);
             CommandResponse::ok()
         }
     }
@@ -1025,7 +1023,7 @@ mod tests {
 
         succeed(Command::UpdateMaxConcurrent { value: 20 }, &state, &manager).await;
         assert_eq!(state.config.read().await.download.max_concurrent, 20);
-        assert_eq!(manager.get_max_concurrent().await, 20);
+        assert_eq!(manager.limits().total, 20);
     }
 
     #[tokio::test]
@@ -1353,6 +1351,7 @@ mod tests {
 
         succeed(Command::ReloadConfig, &state, &manager).await;
         assert_eq!(state.config.read().await.download.max_concurrent, 5);
+        assert_eq!(manager.limits().total, 5);
         assert_eq!(state.config.read().await.general.language, "ja");
         assert_eq!(i18n::current().lang(), "ja");
 
