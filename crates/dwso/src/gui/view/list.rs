@@ -265,8 +265,10 @@ pub fn show(ui: &mut Ui, rect: Rect, frame: &mut Frame<'_>) {
                     let selected = selection.contains(row.id);
                     // The focus ring tells which of several selected rows has
                     // the focus, and where it is when nothing is selected.
-                    let ringed =
-                        selection.focus() == Some(row.id) && (selection.len() > 1 || !selected);
+                    // An open dialog has the keyboard, so the list shows no ring.
+                    let ringed = selection.focus() == Some(row.id)
+                        && (selection.len() > 1 || !selected)
+                        && frame.state.dialog.is_none();
                     response.widget_info(|| {
                         WidgetInfo::selected(Role::ListBoxOption, true, selected, &row.name)
                     });

@@ -2,10 +2,10 @@
 //! them. With the preview on, Add asks the server about the URL first and shows
 //! what it says before anything is added.
 
-use super::Env;
+use super::{Env, FOCUS_FRAMES, fact, label, request_focus, small_line};
 use crate::download::http_client::DownloadInfo;
 use crate::gui::parts::{self, Field};
-use crate::gui::style::tokens::{FACT_LABEL_WIDTH, LEADING_MD, SPACE_1, SPACE_2, SPACE_3, SPACE_5};
+use crate::gui::style::tokens::{SPACE_1, SPACE_2, SPACE_3, SPACE_5};
 use crate::gui::view::Output;
 use crate::gui::view::dialog::{self, Action, Button, Card};
 use crate::ui::intent::Intent;
@@ -13,7 +13,7 @@ use crate::ui::item_edit::is_valid_referrer;
 use crate::util::format::format_size;
 use crate::util::url_expansion::{expand_url, has_range_pattern};
 use crate::util::url_input::is_valid_download_url;
-use egui::{Align, Id, Rect, Sense, TextStyle, Ui, pos2, vec2};
+use egui::{Id, Ui};
 
 /// What is wrong with the input, shown under the field that it concerns.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -111,9 +111,6 @@ pub struct Add {
     /// which does not keep the focus.
     focus: Option<(Id, u8)>,
 }
-
-/// How many frames a field is asked to take the focus.
-const FOCUS_FRAMES: u8 = 3;
 
 fn url_id() -> Id {
     Id::unique("addurl")
@@ -225,13 +222,7 @@ impl Add {
             self.range = Range::of(&self.url);
             self.range_of.clone_from(&self.url);
         }
-        if let Some((id, frames)) = self.focus {
-            env.ctx.memory_mut(|memory| memory.request_focus(id));
-            self.focus = frames
-                .checked_sub(1)
-                .filter(|left| *left > 0)
-                .map(|left| (id, left));
-        }
+        request_focus(env.ctx, &mut self.focus);
         let t = &*env.snapshot.translator;
         let cancel = t.t("dialog-choice-cancel");
         let add = t.t("dialog-choice-add");
@@ -316,6 +307,7 @@ impl Add {
                     placeholder: "",
                     name: &url_name,
                     invalid,
+                    disabled: false,
                 };
                 let response = parts::text_field(ui, &mut self.url, &field, look);
                 if response.changed() {
@@ -350,6 +342,7 @@ impl Add {
                     placeholder: &optional,
                     name: &referrer_name,
                     invalid: self.problem == Some(Problem::Referrer),
+                    disabled: false,
                 };
                 if parts::text_field(ui, &mut self.referrer, &field, look).changed() {
                     self.problem = None;
@@ -404,7 +397,7 @@ impl Add {
                     if index > 0 {
                         ui.add_space(SPACE_3);
                     }
-                    fact(ui, width, name, value, look);
+                    fact(ui, width, name, value, false, look);
                 }
                 if let Some((text, error)) = message {
                     ui.add_space(SPACE_5);
@@ -417,52 +410,4 @@ impl Add {
             }
         }
     }
-}
-
-/// The name of a field, above it.
-fn label(ui: &mut Ui, width: f32, text: &str, look: &crate::gui::style::Look) {
-    let (rect, _) = ui.allocate_exact_size(vec2(width, LEADING_MD), Sense::hover());
-    let galley = ui.painter().layout_no_wrap(
-        text.to_owned(),
-        parts::body_font(ui),
-        look.palette.muted.to_color32(),
-    );
-    parts::paint_text(ui.painter(), galley, rect, Align::Min);
-}
-
-/// A line of the small size under a field: a hint, or in the error colour what
-/// is wrong.
-fn small_line(ui: &mut Ui, width: f32, text: &str, error: bool, look: &crate::gui::style::Look) {
-    let (rect, _) = ui.allocate_exact_size(vec2(width, LEADING_MD), Sense::hover());
-    let colour = if error {
-        look.palette.error
-    } else {
-        look.palette.muted
-    };
-    let font = TextStyle::Small.resolve(ui.style());
-    let galley = parts::elided(ui.painter(), text, font, colour.to_color32(), width);
-    parts::paint_text(ui.painter(), galley, rect, Align::Min);
-}
-
-/// One fact of a download: the name in a column of its own, and the value,
-/// cut with an ellipsis where it is too long. The whole value is the tooltip.
-fn fact(ui: &mut Ui, width: f32, name: &str, value: &str, look: &crate::gui::style::Look) {
-    let (rect, _) = ui.allocate_exact_size(vec2(width, LEADING_MD), Sense::hover());
-    let p = look.palette;
-    let font = parts::body_font(ui);
-    let galley = ui
-        .painter()
-        .layout_no_wrap(name.to_owned(), font.clone(), p.muted.to_color32());
-    parts::paint_text(ui.painter(), galley, rect, Align::Min);
-    let start = rect.left() + FACT_LABEL_WIDTH + SPACE_5;
-    let area = Rect::from_min_max(pos2(start, rect.top()), rect.max);
-    parts::tipped_text(
-        ui,
-        Id::unique(("fact", name)),
-        value,
-        font,
-        p.text.to_color32(),
-        area,
-        Align::Min,
-    );
 }

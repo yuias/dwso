@@ -228,9 +228,12 @@ pub fn enabled_for(
         Retry => in_folder && selected().any(|row| row.status == DownloadStatus::Error),
         // `queue_ops::delete_tasks` removes any target of the queue.
         Delete => in_folder && any_selected(),
-        // `TuiApp::open_item_editor`: not in History, and it needs a focused
-        // row to take the fields from.
-        Edit => in_folder && any_selected() && find(rows, selection.focus()).is_some(),
+        // `TuiApp::open_item_editor`: not in History, and the fields come from
+        // the focused row, which must be one of the selected rows: the editor
+        // then shows the values of a row that it changes.
+        Edit => {
+            in_folder && find(rows, selection.focus()).is_some_and(|row| selection.contains(row.id))
+        }
         // The URL is in the row, and `save_path_of` of the controller finds
         // a task in the queue and in History.
         CopyUrl | OpenFolder => any_selected(),

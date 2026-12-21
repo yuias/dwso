@@ -5,6 +5,7 @@ use crate::app::console::{self, ErrorSink};
 use crate::app::hosted::{self, HostedCore, Start};
 use crate::gui::host::{Host, HostEvent, Options, ProxySink};
 use crate::gui::surface::Starter;
+use crate::gui::view::AboutInfo;
 use crate::paths::ConfigDir;
 use crate::ui::controller;
 use anyhow::{Context, Result};
@@ -127,6 +128,10 @@ fn drive(
         controller.intents(),
         Starter::new(runtime.handle().clone(), refuse_start),
         options,
+        AboutInfo {
+            version: format!("{} ({})", env!("CARGO_PKG_VERSION"), env!("GIT_HASH")),
+            pipe: core.pipe_name.clone(),
+        },
         on_window,
     );
     let result = event_loop.run_app(&mut host);

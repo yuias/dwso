@@ -8,7 +8,7 @@ use crate::gui::icons::{self, Icon};
 use crate::gui::style::LookState;
 use crate::gui::style::tokens::{PAGE_HEIGHT, PAGE_WIDTH, WINDOW_MIN_HEIGHT, WINDOW_MIN_WIDTH};
 use crate::gui::surface::{Starter, Surface, resize_target};
-use crate::gui::view::{self, Frame, Output, ViewState};
+use crate::gui::view::{self, AboutInfo, Frame, Output, ViewState};
 use crate::ui::intent::{Intent, IntentSender, Notice, UiEvent, UiSink};
 use crate::ui::snapshot::Snapshot;
 use crate::ui::url_source::UrlInput;
@@ -247,6 +247,7 @@ impl Host {
         intents: IntentSender,
         starter: Starter,
         options: Options,
+        about: AboutInfo,
         on_window: Box<dyn FnOnce()>,
     ) -> Self {
         let started = Instant::now();
@@ -270,7 +271,10 @@ impl Host {
             system_theme: None,
             fonts,
             look,
-            view: ViewState::default(),
+            view: ViewState {
+                about,
+                ..ViewState::default()
+            },
             pacer: Pacer::new(),
             visible: false,
             frames: 0,
@@ -392,7 +396,7 @@ impl Host {
                 Output::Intent(intent) => self.intents.send(intent),
                 // Nothing reads the clipboard yet.
                 Output::Paste => {}
-                // No dialog exists yet, so a command that opens one does nothing.
+                // The view has opened the dialog itself.
                 Output::Dialog(_) | Output::FolderDialog(..) => {}
                 Output::CloseRequested => event_loop.exit(),
             }

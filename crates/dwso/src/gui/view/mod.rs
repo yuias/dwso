@@ -21,6 +21,7 @@ use crate::gui::selection::{Selection, Step};
 use crate::gui::style::Look;
 use crate::gui::style::tokens::HAIRLINE;
 use crate::ui::intent::{Intent, Notice, UiEvent};
+use crate::ui::item_edit::ItemEditorState;
 use crate::ui::queue_view::{QueueView, matches_search};
 use crate::ui::snapshot::{Row, Snapshot};
 use egui::{Event, Id, Pos2, Rect, Ui, pos2, vec2};
@@ -60,6 +61,13 @@ pub struct LimitBox {
     pub sent: Option<u32>,
     /// The limit that the snapshots had when the value was sent.
     pub sent_from: usize,
+}
+
+/// What the About dialog tells; the host knows both.
+#[derive(Debug, Default, Clone)]
+pub struct AboutInfo {
+    pub version: String,
+    pub pipe: String,
 }
 
 /// What the view remembers between frames.
@@ -103,6 +111,7 @@ pub struct ViewState {
     pub composition: dialog::Composition,
     /// The number of the last request for a preview that was sent.
     pub requests: u64,
+    pub about: AboutInfo,
 }
 
 impl Default for ViewState {
@@ -130,6 +139,7 @@ impl Default for ViewState {
             dialog: None,
             composition: dialog::Composition::default(),
             requests: 0,
+            about: AboutInfo::default(),
         }
     }
 }
@@ -215,9 +225,7 @@ impl ViewState {
             Effect::Intent(intent) => out.push(Output::Intent(intent)),
             Effect::Paste => out.push(Output::Paste),
             Effect::Dialog(cmd) => {
-                if folder.is_none() && cmd == UiCommand::AddDialog {
-                    self.open_add(snapshot);
-                }
+                self.open_dialog(cmd, snapshot, rows, folder);
                 out.push(match folder {
                     Some(folder) => Output::FolderDialog(cmd, folder.to_string()),
                     None => Output::Dialog(cmd),
@@ -232,14 +240,65 @@ impl ViewState {
         self.report_focus(out);
     }
 
-    /// Opens the Add dialog for the folder that new downloads go to now.
-    fn open_add(&mut self, snapshot: &Snapshot) {
-        let folder = self.target_folder();
-        if let Some(entry) = snapshot.folders.iter().find(|entry| entry.id == folder) {
-            self.dialog = Some(Dialog::Add(dialogs::Add::open(
-                entry.id.clone(),
-                entry.name.clone(),
-            )));
+    /// Opens the dialog of a command, with its targets as they are now: a
+    /// click on another row, or a snapshot, does not change what it acts on
+    /// afterwards. A command with no dialog yet does nothing.
+    fn open_dialog(
+        &mut self,
+        cmd: UiCommand,
+        snapshot: &Snapshot,
+        rows: &[Row],
+        folder: Option<&str>,
+    ) {
+        let opened = match cmd {
+            UiCommand::AddDialog if folder.is_none() => {
+                let target = self.target_folder();
+                snapshot
+                    .folders
+                    .iter()
+                    .find(|entry| entry.id == target)
+                    .map(|entry| {
+                        Dialog::Add(dialogs::Add::open(entry.id.clone(), entry.name.clone()))
+                    })
+            }
+            UiCommand::Edit => {
+                // The details of the task are in the snapshot only for the
+                // focused row, so a snapshot that is behind the focus waits
+                // for the next key press.
+                let focus = self.selection.focus();
+                snapshot
+                    .focused
+                    .as_deref()
+                    .filter(|task| Some(task.id) == focus)
+                    .map(|task| {
+                        let state = ItemEditorState::from_task(task, self.selection.targets(rows));
+                        Dialog::Edit(dialogs::Edit::open(state))
+                    })
+            }
+            UiCommand::Delete => {
+                let targets: Vec<&Row> = rows
+                    .iter()
+                    .filter(|row| self.selection.contains(row.id))
+                    .collect();
+                Some(Dialog::Delete(dialogs::Delete::open(&targets)))
+            }
+            UiCommand::DeleteFolderTasks => {
+                let target = match (folder, self.selection.view()) {
+                    (Some(folder), _) => Some(folder.to_string()),
+                    (None, QueueView::Folder(id)) => Some(id.clone()),
+                    (None, QueueView::History) => None,
+                };
+                target.map(|folder| Dialog::DeleteAll(dialogs::DeleteAll::open(folder)))
+            }
+            UiCommand::Shortcuts => Some(Dialog::Shortcuts(dialogs::Shortcuts)),
+            UiCommand::About => Some(Dialog::About(dialogs::About::open(
+                self.about.version.clone(),
+                self.about.pipe.clone(),
+            ))),
+            _ => None,
+        };
+        if opened.is_some() {
+            self.dialog = opened;
         }
     }
 

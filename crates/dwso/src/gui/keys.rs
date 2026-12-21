@@ -40,8 +40,9 @@ const fn alt(key: Key, command: UiCommand) -> Shortcut {
     }
 }
 
-/// Every key that runs a command, in the order the list of shortcuts shows
-/// them. Escape is Clear selection here; a dialog or a menu takes it first.
+/// Every key that runs a command. The list of shortcuts has its own order and
+/// adds the movement keys (`dialogs::info`). Escape is Clear selection here; a
+/// dialog or a menu takes it first.
 pub const SHORTCUTS: [Shortcut; 14] = [
     ctrl(Key::N, UiCommand::AddDialog),
     ctrl(Key::V, UiCommand::Paste),

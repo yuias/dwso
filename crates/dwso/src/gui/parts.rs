@@ -425,6 +425,8 @@ pub struct Field<'a> {
     /// What the field is called.
     pub name: &'a str,
     pub invalid: bool,
+    /// Shown without a fill, in the faint colour, and takes no input.
+    pub disabled: bool,
 }
 
 /// A one-line text field of a dialog, `width` wide. While it has no focus it
@@ -438,21 +440,36 @@ pub fn text_field(ui: &mut Ui, text: &mut String, field: &Field<'_>, look: &Look
         placeholder,
         name,
         invalid,
+        disabled,
     } = *field;
     let p = look.palette;
     let height = look.sizes.dialog_control_height;
     let (rect, _) = ui.allocate_exact_size(vec2(width, height), Sense::hover());
     let inner = rect.shrink2(vec2(SPACE_3 + HAIRLINE, 0.0));
     let font = body_font(ui);
-    let focused = ui.memory(|memory| memory.has_focus(id));
+    let focused = !disabled && ui.memory(|memory| memory.has_focus(id));
     let radius = CornerRadius::same(RADIUS_MD as u8);
-    let hovered = !focused && ui.rect_contains_pointer(rect);
-    ui.painter().rect_filled(rect, radius, p.field.to_color32());
+    let hovered = !disabled && !focused && ui.rect_contains_pointer(rect);
+    if !disabled {
+        ui.painter().rect_filled(rect, radius, p.field.to_color32());
+    }
     if hovered {
         ui.painter().rect_filled(rect, radius, p.hover.to_color32());
     }
 
-    let response = if focused {
+    let response = if disabled {
+        let response = ui.interact(rect, id, Sense::hover());
+        response.widget_info(|| WidgetInfo::labeled(Role::TextInput, false, name));
+        let galley = elided(
+            ui.painter(),
+            text,
+            font,
+            p.faint.to_color32(),
+            inner.width(),
+        );
+        paint_text(ui.painter(), galley, inner, Align::Min);
+        response
+    } else if focused {
         // The selection keeps the text colour: the accent on the selected
         // fill does not have the contrast of the text.
         let visuals = ui.visuals_mut();
@@ -493,7 +510,9 @@ pub fn text_field(ui: &mut Ui, text: &mut String, field: &Field<'_>, look: &Look
     // The border, over the text: nothing of the text reaches it. A field that
     // got the focus in this frame has the ring from the next one on.
     let painter = ui.painter();
-    let border = if invalid {
+    let border = if disabled {
+        p.line
+    } else if invalid {
         p.error
     } else if focused {
         p.accent

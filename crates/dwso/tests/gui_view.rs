@@ -14,9 +14,10 @@ use dwso::gui::style::LookState;
 use dwso::gui::style::tokens::{DARK, Sizes};
 use dwso::gui::view::layout::{Panes, Regions, regions};
 use dwso::gui::view::list::{self, Columns};
-use dwso::gui::view::{Output, ViewState};
+use dwso::gui::view::{Output, ViewState, rows_of};
 use dwso::ui::commands::CommandError;
 use dwso::ui::intent::{Intent, Notice, UiEvent};
+use dwso::ui::item_edit::ItemEditorState;
 use dwso::ui::queue_view::QueueView;
 use dwso::ui::session::AddSummary;
 use dwso::ui::snapshot::Row;
@@ -2574,6 +2575,406 @@ fn enter_that_ends_a_composition_does_not_run_the_default_button() {
     assert!(matches!(intents(harness.state())[..], [Intent::Add { .. }]));
 }
 
+/// Replaces the text of a field of the open dialog by `text`.
+fn retype(harness: &mut Harness<'_, World>, label: &str, text: &str) {
+    harness
+        .get_by_role_and_label(Role::TextInput, label)
+        .focus();
+    harness.run();
+    harness.key_press_modifiers(Modifiers::COMMAND, Key::A);
+    harness
+        .get_by_role_and_label(Role::TextInput, label)
+        .type_text(text);
+    harness.run();
+}
+
+fn field_value(harness: &Harness<'_, World>, label: &str) -> String {
+    harness
+        .get_by_role_and_label(Role::TextInput, label)
+        .accesskit_node()
+        .value()
+        .unwrap_or_default()
+        .to_string()
+}
+
+/// A snapshot arrives, as the core sends it after `edit` changed the data.
+fn new_snapshot(
+    harness: &mut Harness<'_, World>,
+    edit: impl FnOnce(&mut dwso::ui::snapshot::Snapshot),
+) {
+    let world = harness.state_mut();
+    edit(&mut world.snapshot);
+    let event = UiEvent::Snapshot(Arc::new(world.snapshot.clone()));
+    world.state.on_event(event, &mut Vec::new());
+    harness.run();
+}
+
+fn open_dialog_with(harness: &mut Harness<'_, World>, key: Key) {
+    harness.state_mut().out.clear();
+    harness.key_press(key);
+    harness.run();
+    assert!(
+        harness.state().state.dialog.is_some(),
+        "{key:?} opens a dialog"
+    );
+}
+
+#[test]
+fn the_edit_dialog_locks_the_name_of_a_started_download_and_keeps_what_was_typed() {
+    let mut world = World::new(mock());
+    world.state.show(QueueView::Folder("k1".to_string()));
+    world.select(gui_fixture::ERROR_ROW);
+    world.out.clear();
+    let mut harness = harness(world, PAGE, None);
+    harness.run();
+
+    // The Error row has started: its name is locked and says so, and the
+    // headers are listed with their values masked.
+    open_dialog_with(&mut harness, Key::F2);
+    assert!(is_text_painted(&harness, "Edit item"));
+    assert!(is_disabled(
+        &harness.get_by_role_and_label(Role::TextInput, "File name")
+    ));
+    assert!(is_text_painted(&harness, "Locked after the first start"));
+    assert!(is_text_painted(&harness, "Other headers (read-only)"));
+    assert!(is_text_painted(&harness, "Cookie"));
+    assert!(is_text_painted(&harness, "<redacted>"));
+    assert!(
+        every_text(&harness)
+            .iter()
+            .all(|text| !text.contains(gui_fixture::COOKIE_SECRET))
+    );
+    // The values are those of the focused download.
+    assert_eq!(
+        field_value(&harness, "Referrer"),
+        "https://example.com/watch"
+    );
+    harness.key_press(Key::Escape);
+    harness.run();
+    assert!(harness.state().state.dialog.is_none());
+    assert!(intents(harness.state()).is_empty());
+
+    // Three rows: the save path and the referrer only, with the values of the
+    // focused row. A changed save path is sent for the three, and what was not
+    // touched is not an edit.
+    let world = harness.state_mut();
+    world.select("short-film-directors-cut.mp4");
+    world.toggle("family-trip-2025.mov");
+    world.toggle(gui_fixture::ERROR_ROW);
+    open_dialog_with(&mut harness, Key::F2);
+    assert!(is_text_painted(&harness, "Edit 3 items"));
+    assert!(
+        harness
+            .query_by_role_and_label(Role::TextInput, "File name")
+            .is_none()
+    );
+    assert!(
+        every_text(&harness)
+            .iter()
+            .all(|text| !text.contains("Other headers"))
+    );
+    retype(&mut harness, "Save path", r"archive\moved");
+    click_button(&mut harness, "Save");
+    let world = harness.state();
+    let [Intent::EditItems(editor)] = intents(world)[..] else {
+        panic!("{:?}", world.out);
+    };
+    assert_eq!(
+        editor.targets,
+        [id_of(104), id_of(105), id_of(106)],
+        "in the order of the queue"
+    );
+    assert_eq!(
+        editor.new_save_path(),
+        Some(Path::new(r"archive\moved").into())
+    );
+    assert_eq!((editor.header_edit(), editor.new_filename()), (None, None));
+    assert!(world.state.dialog.is_none());
+
+    // The targets are those of the moment the dialog opened: a click on
+    // another row does not change them, a snapshot does not change what was
+    // typed, and a row that is gone when Save is pressed is left out.
+    let world = harness.state_mut();
+    world.select("concert-2025-live-1080p.mp4");
+    world.toggle("short-film-directors-cut.mp4");
+    open_dialog_with(&mut harness, Key::F2);
+    retype(&mut harness, "Save path", r"archive\typed");
+    harness.state_mut().select(gui_fixture::ERROR_ROW);
+    new_snapshot(&mut harness, |snapshot| {
+        snapshot.folders[0]
+            .rows
+            .retain(|row| row.name != "short-film-directors-cut.mp4");
+    });
+    assert_eq!(field_value(&harness, "Save path"), r"archive\typed");
+    harness.state_mut().out.clear();
+    click_button(&mut harness, "Save");
+    let world = harness.state();
+    let [Intent::EditItems(editor)] = intents(world)[..] else {
+        panic!("{:?}", world.out);
+    };
+    assert_eq!(editor.targets, [id_of(103)]);
+
+    // When every target is gone the dialog closes and sends nothing.
+    harness.state_mut().select("lecture-recording-2026-11.mp4");
+    open_dialog_with(&mut harness, Key::F2);
+    new_snapshot(&mut harness, |snapshot| {
+        snapshot.folders[0].rows.retain(|row| row.id != id_of(102));
+    });
+    assert!(harness.state().state.dialog.is_none());
+    assert!(intents(harness.state()).is_empty());
+}
+
+#[test]
+fn a_file_name_that_cannot_be_one_keeps_the_edit_dialog_open_and_a_valid_one_is_sent() {
+    let mut world = World::new(mock());
+    world.state.show(QueueView::Folder("k1".to_string()));
+    world.select("concert-2025-live-1080p.mp4");
+    world.out.clear();
+    let mut harness = harness(world, PAGE, None);
+    harness.run();
+
+    // A download that never started can be renamed.
+    open_dialog_with(&mut harness, Key::F2);
+    assert!(!is_disabled(
+        &harness.get_by_role_and_label(Role::TextInput, "File name")
+    ));
+    retype(&mut harness, "File name", "a:b.mp4");
+    click_button(&mut harness, "Save");
+    assert!(harness.state().state.dialog.is_some());
+    assert!(intents(harness.state()).is_empty());
+    assert!(is_text_painted(
+        &harness,
+        "Enter a valid file name (no \\ / : * ? \" < > |, no trailing dot or space)"
+    ));
+
+    // The message goes with the next edit, and the dialog sends the name.
+    retype(&mut harness, "File name", "movie.mp4");
+    assert!(!is_text_painted(
+        &harness,
+        "Enter a valid file name (no \\ / : * ? \" < > |, no trailing dot or space)"
+    ));
+    harness.key_press(Key::Enter);
+    harness.run();
+    let world = harness.state();
+    let [Intent::EditItems(editor)] = intents(world)[..] else {
+        panic!("{:?}", world.out);
+    };
+    assert_eq!(editor.new_filename().as_deref(), Some("movie.mp4"));
+    assert!(world.state.dialog.is_none());
+
+    // A referrer with a control character is refused under its own field.
+    open_dialog_with(&mut harness, Key::F2);
+    retype(&mut harness, "Referrer", "https://a.example/\u{7}x");
+    click_button(&mut harness, "Save");
+    assert!(harness.state().state.dialog.is_some());
+    assert!(is_text_painted(
+        &harness,
+        "Referrer must not contain control characters"
+    ));
+}
+
+#[test]
+fn the_delete_dialog_lists_eight_names_and_sends_the_rows_that_are_left() {
+    let mut world = World::new(mock());
+    world.state.show(QueueView::Folder("k1".to_string()));
+    world.select("short-film-directors-cut.mp4");
+    world.toggle("family-trip-2025.mov");
+    world.toggle(gui_fixture::ERROR_ROW);
+    world.out.clear();
+    let mut harness = harness(world, PAGE, None);
+    harness.run();
+
+    // Escape sends nothing; Delete and Enter send the selected ids in queue order.
+    open_dialog_with(&mut harness, Key::Delete);
+    assert!(is_text_painted(&harness, "Delete 3 downloads?"));
+    assert!(is_text_painted(
+        &harness,
+        "They move to History. Undo (Ctrl+Z) restores them."
+    ));
+    assert!(is_text_painted(&harness, "family-trip-2025.mov"));
+    harness.key_press(Key::Escape);
+    harness.run();
+    assert!(harness.state().state.dialog.is_none());
+    assert!(intents(harness.state()).is_empty());
+    open_dialog_with(&mut harness, Key::Delete);
+    harness.key_press(Key::Enter);
+    harness.run();
+    let world = harness.state();
+    let [Intent::Delete(targets)] = intents(world)[..] else {
+        panic!("{:?}", world.out);
+    };
+    assert_eq!(*targets, [id_of(104), id_of(105), id_of(106)]);
+    assert!(world.state.dialog.is_none());
+
+    // A single download has its own wording.
+    harness.state_mut().select("lecture-recording-2026-11.mp4");
+    open_dialog_with(&mut harness, Key::Delete);
+    assert!(is_text_painted(&harness, "Delete this download?"));
+    assert!(is_text_painted(
+        &harness,
+        "It moves to History. Undo (Ctrl+Z) restores it."
+    ));
+    harness.key_press(Key::Escape);
+    harness.run();
+
+    // Twelve rows: eight names and the count of the others. Two of them are
+    // gone when Delete is pressed, and only the ten that are left are sent.
+    let rows: Vec<_> = (0..12u128)
+        .map(|n| Row {
+            id: Uuid::from_u128(900 + n),
+            ..row(&format!("file{n:02}.bin"), DownloadStatus::Paused, 5, 100)
+        })
+        .collect();
+    let mut world = World::new(snapshot(vec![folder("k1", "default", rows)], Vec::new()));
+    world.state.show(QueueView::Folder("k1".to_string()));
+    world.out.clear();
+    let mut harness = gui_fixture::harness(world, PAGE, None);
+    harness.run();
+    harness.key_press_modifiers(Modifiers::COMMAND, Key::A);
+    harness.run();
+    open_dialog_with(&mut harness, Key::Delete);
+    assert!(is_text_painted(&harness, "Delete 12 downloads?"));
+    // The list behind the dialog has every name once; the dialog's has the first eight.
+    let painted = |harness: &Harness<'_, World>, name: &str| {
+        painted_text(harness)
+            .iter()
+            .filter(|painted| painted.text == name)
+            .count()
+    };
+    for n in 0..12 {
+        let wanted = if n < 8 { 2 } else { 1 };
+        assert_eq!(painted(&harness, &format!("file{n:02}.bin")), wanted, "{n}");
+    }
+    assert!(is_text_painted(&harness, "and 4 more"));
+    new_snapshot(&mut harness, |snapshot| {
+        snapshot.folders[0]
+            .rows
+            .retain(|row| row.id != Uuid::from_u128(900) && row.id != Uuid::from_u128(911));
+    });
+    assert!(is_text_painted(&harness, "Delete 10 downloads?"));
+    assert!(is_text_painted(&harness, "and 2 more"));
+    harness.state_mut().out.clear();
+    harness.key_press(Key::Enter);
+    harness.run();
+    let world = harness.state();
+    let [Intent::Delete(targets)] = intents(world)[..] else {
+        panic!("{:?}", world.out);
+    };
+    assert_eq!(targets.len(), 10);
+    assert!(!targets.contains(&Uuid::from_u128(900)));
+
+    // Every row gone: the dialog closes.
+    harness.key_press_modifiers(Modifiers::COMMAND, Key::A);
+    harness.run();
+    open_dialog_with(&mut harness, Key::Delete);
+    new_snapshot(&mut harness, |snapshot| snapshot.folders[0].rows.clear());
+    assert!(harness.state().state.dialog.is_none());
+}
+
+#[test]
+fn delete_all_of_a_folder_names_the_folder_and_the_count_and_deletes_the_folder() {
+    let mut world = World::new(mock());
+    world.state.show(QueueView::Folder("k1".to_string()));
+    world.out.clear();
+    let mut harness = harness(world, PAGE, None);
+    harness.run();
+
+    // Music is not the folder that is shown, and holds two downloads.
+    harness
+        .get_by_role_and_label(Role::TreeItem, "Music")
+        .click_secondary();
+    harness.run();
+    menu_item(&harness, "Delete all items\u{2026}").click();
+    harness.run();
+    assert!(is_text_painted(&harness, "Delete all items in Music?"));
+    assert!(is_text_painted(
+        &harness,
+        "2 items move to History, including downloads that are running, which are stopped. Undo (Ctrl+Z) restores them."
+    ));
+    harness.key_press(Key::Escape);
+    harness.run();
+    assert!(intents(harness.state()).is_empty());
+
+    harness
+        .get_by_role_and_label(Role::TreeItem, "Music")
+        .click_secondary();
+    harness.run();
+    menu_item(&harness, "Delete all items\u{2026}").click();
+    harness.run();
+    // The count follows the folder; the button is the default.
+    new_snapshot(&mut harness, |snapshot| {
+        snapshot.folders[1].rows.pop();
+    });
+    assert!(is_text_painted(&harness, "Delete 1 items"));
+    harness.key_press(Key::Enter);
+    harness.run();
+    assert!(matches!(
+        intents(harness.state())[..],
+        [Intent::DeleteFolderTasks(id)] if id == "k2"
+    ));
+
+    // A folder that was emptied meanwhile has nothing to ask about.
+    harness
+        .get_by_role_and_label(Role::TreeItem, "Music")
+        .click_secondary();
+    harness.run();
+    menu_item(&harness, "Delete all items\u{2026}").click();
+    harness.run();
+    new_snapshot(&mut harness, |snapshot| snapshot.folders[1].rows.clear());
+    assert!(harness.state().state.dialog.is_none());
+}
+
+#[test]
+fn the_shortcut_list_has_a_line_for_every_key_and_about_shows_the_version_and_the_pipe() {
+    let mut world = World::new(mock());
+    world.state.about = dwso::gui::view::AboutInfo {
+        version: "0.1.3 (3f9c2ab)".to_string(),
+        pipe: r"\\.\pipe\dwso-test".to_string(),
+    };
+    world.out.clear();
+    let mut harness = harness(world, PAGE, None);
+    harness.run();
+
+    open_dialog_with(&mut harness, Key::F1);
+    assert!(is_text_painted(&harness, "Keyboard shortcuts"));
+    let t = Translator::new("en", None);
+    for shortcut in &dwso::gui::keys::SHORTCUTS {
+        let text = match shortcut.command {
+            // Escape also closes a dialog, which the line says.
+            UiCommand::ClearSelection => "Clear selection, close a dialog".to_string(),
+            command => t.t(command.label_id()),
+        };
+        assert!(
+            is_text_painted(&harness, &shortcut.label()),
+            "{:?}: the key",
+            shortcut.command
+        );
+        assert!(
+            is_text_painted(&harness, &text),
+            "{:?}: its text",
+            shortcut.command
+        );
+    }
+    // The keys that move are no commands and have their lines too.
+    for text in ["Tab", "Next pane", "Arrows", "Home, End", "Page Up, Down"] {
+        assert!(is_text_painted(&harness, text), "{text}");
+    }
+    // Enter is the Close button, which is the default one.
+    harness.key_press(Key::Enter);
+    harness.run();
+    assert!(harness.state().state.dialog.is_none());
+
+    open_menu(&mut harness, "Help");
+    menu_item(&harness, "About dwso").click();
+    harness.run();
+    assert!(is_text_painted(&harness, "About dwso"));
+    assert!(is_text_painted(&harness, "0.1.3 (3f9c2ab)"));
+    assert!(is_text_painted(&harness, r"\\.\pipe\dwso-test"));
+    harness.key_press(Key::Enter);
+    harness.run();
+    assert!(harness.state().state.dialog.is_none());
+}
+
 /// Renders the states of `main.html` that the view draws to
 /// `target/gui-shots/<name of the mock's image>.png`, at the mock's size and
 /// at two pixels per point, for a person to put next to `target/mock-shots`.
@@ -2607,7 +3008,7 @@ fn screens() {
         });
         match (view, extra) {
             ("history", _) => world.select(gui_fixture::FIRST_HISTORY_ROW),
-            ("folder", "many") => {
+            ("folder", "many" | "dialog-edit-many" | "dialog-delete") => {
                 // The three rows that the mock selects in its dialogs for several
                 // items; the last one clicked has the focus ring.
                 world.select("short-film-directors-cut.mp4");
@@ -2644,6 +3045,38 @@ fn screens() {
                     "menu-folder" => Menu::folder(pos2(64.0, 99.0), "k1"),
                     _ => Menu::history(pos2(64.0, 187.0)),
                 });
+            }
+            // The dialogs of an edit, a delete, the shortcuts and the version.
+            // The mock's edit dialogs have no field focused.
+            "dialog-edit"
+            | "dialog-edit-many"
+            | "dialog-delete"
+            | "dialog-delete-folder-tasks"
+            | "dialog-shortcuts"
+            | "dialog-about" => {
+                use dwso::gui::dialogs::{About, Delete, DeleteAll, Dialog, Edit, Shortcuts};
+                let rows = rows_of(&world.snapshot, &world.state.view);
+                let targets = world.state.selection.targets(rows);
+                let selected: Vec<&Row> = rows
+                    .iter()
+                    .filter(|row| world.state.selection.contains(row.id))
+                    .collect();
+                let dialog = match extra {
+                    "dialog-edit" | "dialog-edit-many" => {
+                        let task = world.snapshot.focused.as_deref().expect("a focused task");
+                        Dialog::Edit(Edit::unfocused(ItemEditorState::from_task(task, targets)))
+                    }
+                    "dialog-delete" => Dialog::Delete(Delete::open(&selected)),
+                    "dialog-delete-folder-tasks" => {
+                        Dialog::DeleteAll(DeleteAll::open("k1".to_string()))
+                    }
+                    "dialog-shortcuts" => Dialog::Shortcuts(Shortcuts),
+                    _ => Dialog::About(About::open(
+                        "0.1.3 (3f9c2ab)".to_string(),
+                        r"\\.\pipe\dwso-8c41a07de3b295f6".to_string(),
+                    )),
+                };
+                world.state.dialog = Some(dialog);
             }
             // The Add dialog, with the text that the mock types into it.
             dialog if dialog.starts_with("dialog-") => {
@@ -2893,6 +3326,48 @@ fn screens() {
                 "folder",
                 "shown",
                 "dialog-add-error",
+            ),
+            (
+                format!("theme-{theme}_dialog-edit"),
+                "compact",
+                "folder",
+                "shown",
+                "dialog-edit",
+            ),
+            (
+                format!("theme-{theme}_dialog-edit-many"),
+                "compact",
+                "folder",
+                "shown",
+                "dialog-edit-many",
+            ),
+            (
+                format!("theme-{theme}_dialog-delete"),
+                "compact",
+                "folder",
+                "shown",
+                "dialog-delete",
+            ),
+            (
+                format!("theme-{theme}_dialog-delete-folder-tasks"),
+                "compact",
+                "folder",
+                "shown",
+                "dialog-delete-folder-tasks",
+            ),
+            (
+                format!("theme-{theme}_dialog-shortcuts"),
+                "compact",
+                "folder",
+                "shown",
+                "dialog-shortcuts",
+            ),
+            (
+                format!("theme-{theme}_dialog-about"),
+                "compact",
+                "folder",
+                "shown",
+                "dialog-about",
             ),
             // Not images of the mock: three rows selected, a row under the pointer
             // and pressed, and the smallest window.
