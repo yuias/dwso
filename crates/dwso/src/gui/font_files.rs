@@ -11,8 +11,8 @@ use std::path::PathBuf;
 use windows::Win32::Globalization::GetUserDefaultLocaleName;
 use windows::Win32::Graphics::DirectWrite::{
     DWRITE_FACTORY_TYPE_SHARED, DWRITE_FONT_SIMULATIONS_NONE, DWRITE_FONT_STRETCH_NORMAL,
-    DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_WEIGHT, DWRITE_FONT_WEIGHT_BOLD,
-    DWRITE_FONT_WEIGHT_NORMAL, DWRITE_READING_DIRECTION, DWRITE_READING_DIRECTION_LEFT_TO_RIGHT,
+    DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_WEIGHT, DWRITE_FONT_WEIGHT_NORMAL,
+    DWRITE_FONT_WEIGHT_SEMI_BOLD, DWRITE_READING_DIRECTION, DWRITE_READING_DIRECTION_LEFT_TO_RIGHT,
     DWriteCreateFactory, IDWriteFactory2, IDWriteFont, IDWriteFontCollection, IDWriteFontFamily,
     IDWriteLocalFontFileLoader, IDWriteLocalizedStrings, IDWriteNumberSubstitution,
     IDWriteTextAnalysisSource, IDWriteTextAnalysisSource_Impl,
@@ -202,7 +202,8 @@ fn nearest(family: &IDWriteFontFamily, weight: DWRITE_FONT_WEIGHT) -> Option<IDW
     }
 }
 
-/// The regular face of `family`, or with `bold` its face of weight 600 to 700.
+/// The regular face of `family`, or with `bold` its face of weight 600 to 700,
+/// the semibold one where there is one, as `--weight-strong` of the mock is 600.
 /// A family without such a face gives `None` for `bold`, and the caller uses
 /// the regular one: DirectWrite would otherwise answer with the nearest face,
 /// or with the regular one made bold by smearing, which has no file of its own.
@@ -213,7 +214,7 @@ pub fn find(family: &str, bold: bool) -> Option<FontFace> {
     let font = nearest(
         &family,
         if bold {
-            DWRITE_FONT_WEIGHT_BOLD
+            DWRITE_FONT_WEIGHT_SEMI_BOLD
         } else {
             DWRITE_FONT_WEIGHT_NORMAL
         },

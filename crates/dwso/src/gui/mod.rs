@@ -12,6 +12,7 @@ pub mod fonts;
 pub mod host;
 pub mod icons;
 pub mod notice;
+pub mod parts;
 pub mod run;
 pub mod style;
 pub mod surface;

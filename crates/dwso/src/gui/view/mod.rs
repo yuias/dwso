@@ -3,14 +3,21 @@
 //! can run it without a window: the window passes `Output` values on, and a
 //! test reads them.
 
+pub mod layout;
+mod tree;
+
 use crate::download::task::{DownloadStatus, format_duration};
 use crate::gui::notice;
+use crate::gui::parts::{self, Axis};
 use crate::gui::style::Look;
+use crate::gui::style::tokens::{HAIRLINE, SPACE_3};
 use crate::ui::intent::{Intent, Notice, UiEvent};
 use crate::ui::queue_view::QueueView;
 use crate::ui::snapshot::{Row, Snapshot};
 use crate::util::format::format_speed;
 use crate::util::i18n::Translator;
+use egui::{Align, Id, Rect, ScrollArea, Ui, UiBuilder, pos2, vec2};
+use layout::Panes;
 
 /// What a frame asks of the window that owns it.
 #[derive(Debug)]
@@ -25,6 +32,7 @@ pub enum Output {
 pub struct ViewState {
     pub view: QueueView,
     pub notice: Option<Notice>,
+    pub panes: Panes,
 }
 
 impl Default for ViewState {
@@ -33,6 +41,7 @@ impl Default for ViewState {
         Self {
             view: QueueView::Folder(String::new()),
             notice: None,
+            panes: Panes::default(),
         }
     }
 }
@@ -45,6 +54,11 @@ pub struct Frame<'a> {
 }
 
 impl ViewState {
+    /// Shows another folder, or History.
+    pub fn show(&mut self, view: QueueView) {
+        self.view = view;
+    }
+
     /// Takes in what the core reported. The window passes every event here,
     /// including the snapshot that it keeps for drawing.
     pub fn on_event(&mut self, event: UiEvent, out: &mut Vec<Output>) {
@@ -63,7 +77,7 @@ impl ViewState {
                     .find(|f| f.is_default)
                     .or_else(|| snapshot.folders.first());
                 if let Some(folder) = fallback {
-                    self.view = QueueView::Folder(folder.id.clone());
+                    self.show(QueueView::Folder(folder.id.clone()));
                     out.push(Output::Intent(Intent::SelectFolder(folder.id.clone())));
                 }
             }
@@ -91,53 +105,65 @@ fn percent_text(row: &Row) -> String {
     }
 }
 
-pub fn window(ui: &mut egui::Ui, frame: &mut Frame<'_>) {
-    let Frame {
-        snapshot,
-        look,
-        state,
-        out,
-    } = frame;
-    let t = &*snapshot.translator;
+/// The rows that the selected tree node shows.
+fn rows_of<'a>(snapshot: &'a Snapshot, view: &QueueView) -> &'a [Row] {
+    match view {
+        QueueView::Folder(id) => snapshot
+            .folders
+            .iter()
+            .find(|f| &f.id == id)
+            .map_or(&[][..], |f| f.rows.as_slice()),
+        QueueView::History => &snapshot.history,
+    }
+}
 
-    egui::Panel::bottom("notice").show(ui, |ui| {
-        if let Some(notice) = &state.notice {
-            let text = notice::text(t, notice);
-            let colour = if notice.is_error() {
-                look.palette.error
-            } else {
-                look.palette.text
-            }
-            .to_color32();
-            ui.colored_label(colour, text);
-        } else {
-            // Keeps the height of the bar, so that the list does not jump when a
-            // notice appears.
-            ui.label(" ");
-        }
-    });
+/// The edge of a bar that has a line along it, as the bars of the mock.
+#[derive(Clone, Copy)]
+enum Line {
+    None,
+    Top,
+    Bottom,
+}
 
-    egui::Panel::left("folders").show(ui, |ui| {
-        for folder in &snapshot.folders {
-            let selected = matches!(&state.view, QueueView::Folder(id) if id == &folder.id);
-            let label = format!("{} ({})", folder.name, folder.rows.len());
-            if ui.selectable_label(selected, label).clicked() && !selected {
-                state.view = QueueView::Folder(folder.id.clone());
-                out.push(Output::Intent(Intent::SelectFolder(folder.id.clone())));
-            }
-        }
-    });
+fn bar(ui: &Ui, rect: Rect, look: &Look, line: Line) {
+    let p = look.palette;
+    let painter = ui.painter();
+    painter.rect_filled(rect, 0.0, p.chrome.to_color32());
+    let line = match line {
+        Line::Top => Rect::from_min_size(rect.min, vec2(rect.width(), HAIRLINE)),
+        Line::Bottom => Rect::from_min_max(pos2(rect.left(), rect.bottom() - HAIRLINE), rect.max),
+        Line::None => return,
+    };
+    painter.rect_filled(line, 0.0, p.line.to_color32());
+}
 
-    egui::CentralPanel::default_margins().show(ui, |ui| {
-        let rows: &[Row] = match &state.view {
-            QueueView::Folder(id) => snapshot
-                .folders
-                .iter()
-                .find(|f| &f.id == id)
-                .map_or(&[][..], |f| f.rows.as_slice()),
-            QueueView::History => &snapshot.history,
-        };
-        egui::ScrollArea::both().show(ui, |ui| {
+pub fn window(ui: &mut Ui, frame: &mut Frame<'_>) {
+    let look = frame.look;
+    let p = look.palette;
+    let t = &*frame.snapshot.translator;
+    let window = ui.max_rect();
+    let regions = layout::regions(window, &frame.state.panes, &look.sizes);
+
+    ui.painter().rect_filled(window, 0.0, p.frame.to_color32());
+    bar(ui, regions.menu_bar, look, Line::None);
+    bar(ui, regions.toolbar, look, Line::Top);
+    bar(ui, regions.summary, look, Line::Bottom);
+    bar(ui, regions.status_bar, look, Line::Top);
+    if let Some(rect) = regions.details {
+        ui.painter().rect_filled(rect, 0.0, p.surface.to_color32());
+    }
+    if let Some(rect) = regions.log {
+        ui.painter().rect_filled(rect, 0.0, p.field.to_color32());
+    }
+
+    tree::show(ui, regions.tree, frame);
+
+    // Until the list has a view of its own it is plain text.
+    ui.painter()
+        .rect_filled(regions.list, 0.0, p.field.to_color32());
+    ui.scope_builder(UiBuilder::new().max_rect(regions.list), |ui| {
+        let rows = rows_of(frame.snapshot, &frame.state.view);
+        ScrollArea::both().auto_shrink(false).show(ui, |ui| {
             egui::Grid::new("rows").striped(true).show(ui, |ui| {
                 for row in rows {
                     ui.label(&row.name);
@@ -150,4 +176,79 @@ pub fn window(ui: &mut egui::Ui, frame: &mut Frame<'_>) {
             });
         });
     });
+
+    // Until the status bar has a view of its own it shows the notice as text.
+    if let Some(notice) = &frame.state.notice {
+        let colour = if notice.is_error() { p.error } else { p.text };
+        let galley = ui.painter().layout_no_wrap(
+            notice::text(t, notice),
+            parts::body_font(ui),
+            colour.to_color32(),
+        );
+        let area = Rect::from_min_max(
+            pos2(
+                regions.status_bar.left() + SPACE_3,
+                regions.status_bar.top(),
+            ),
+            regions.status_bar.max,
+        );
+        parts::paint_text(ui.painter(), galley, area, Align::Min);
+    }
+
+    splitters(ui, frame, &regions);
+}
+
+/// The splitters come after the regions, so that their hit areas are above
+/// the neighbours'. A drag changes `panes`, which the next frame lays out;
+/// the frame is asked for here.
+fn splitters(ui: &mut Ui, frame: &mut Frame<'_>, regions: &layout::Regions) {
+    let (look, t) = (frame.look, &*frame.snapshot.translator);
+    let window = ui.max_rect();
+    let panes = &mut frame.state.panes;
+    let before = panes.clone();
+
+    let name = t.t("gui-folders");
+    if let Some(edge) = parts::splitter(
+        ui,
+        Id::unique(("splitter", "tree")),
+        regions.tree_splitter,
+        Axis::Vertical,
+        &name,
+        look,
+    ) {
+        panes.tree_width = edge - window.left();
+    }
+    if let (Some(line), Some(lower)) = (regions.lower_splitter, regions.lower) {
+        let name = t.t(if panes.details {
+            "gui-details"
+        } else {
+            "gui-log"
+        });
+        if let Some(edge) = parts::splitter(
+            ui,
+            Id::unique(("splitter", "lower")),
+            line,
+            Axis::Horizontal,
+            &name,
+            look,
+        ) {
+            panes.lower_height = Some(lower.bottom() - edge - HAIRLINE);
+        }
+    }
+    if let (Some(line), Some(lower)) = (regions.details_splitter, regions.lower) {
+        let name = t.t("gui-log");
+        if let Some(edge) = parts::splitter(
+            ui,
+            Id::unique(("splitter", "details")),
+            line,
+            Axis::Vertical,
+            &name,
+            look,
+        ) {
+            panes.details_share = (edge - lower.left()) / (lower.width() - HAIRLINE);
+        }
+    }
+    if *panes != before {
+        ui.ctx().request_repaint();
+    }
 }
