@@ -53,7 +53,7 @@ fn texts(t: &Translator) -> Vec<(String, String)> {
             Line::Command(command) => (key_of(*command), t.t(command.label_id())),
             Line::Escape => (key_of(UiCommand::ClearSelection), t.t("gui-key-escape")),
             Line::Tab => ("Tab".to_string(), t.t("gui-key-tab")),
-            Line::Arrows => ("Arrows".to_string(), t.t("gui-key-arrows")),
+            Line::Arrows => (t.t("gui-key-arrows-name"), t.t("gui-key-arrows")),
             Line::HomeEnd => ("Home, End".to_string(), t.t("gui-key-home-end")),
             Line::Page => ("Page Up, Down".to_string(), t.t("gui-key-page")),
         })
