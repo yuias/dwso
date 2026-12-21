@@ -6,6 +6,7 @@
 
 pub mod drop_target;
 pub mod host;
+pub mod icons;
 pub mod notice;
 pub mod run;
 pub mod style;

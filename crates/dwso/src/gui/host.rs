@@ -1,14 +1,18 @@
 //! The window: one winit window drawn by egui through wgpu. It owns the view
 //! and decides when a frame is drawn. The loop sleeps until something happens.
 
+use crate::app::config::Gui;
 use crate::gui::drop_target::{DragEvent, DropHooks, DropRegistration, screen_to_points};
+use crate::gui::icons::{self, Icon};
+use crate::gui::style::LookState;
+use crate::gui::style::tokens::{PAGE_HEIGHT, PAGE_WIDTH, WINDOW_MIN_HEIGHT, WINDOW_MIN_WIDTH};
 use crate::gui::surface::{Starter, Surface, resize_target};
 use crate::gui::view::{self, Frame, Output, ViewState};
 use crate::ui::intent::{Intent, IntentSender, UiEvent, UiSink};
 use crate::ui::queue_view::QueueView;
 use crate::ui::snapshot::Snapshot;
 use crate::ui::url_source::UrlInput;
-use egui::{ThemePreference, ViewportId};
+use egui::ViewportId;
 use std::cell::Cell;
 use std::rc::Rc;
 use std::sync::Arc;
@@ -17,8 +21,8 @@ use winit::application::ApplicationHandler;
 use winit::dpi::LogicalSize;
 use winit::event::WindowEvent;
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoopProxy};
-use winit::platform::windows::WindowAttributesExtWindows;
-use winit::window::{Window, WindowId};
+use winit::platform::windows::{WindowAttributesExtWindows, WindowExtWindows};
+use winit::window::{Icon as WindowIcon, Theme as WindowTheme, Window, WindowId};
 
 /// The shortest time between two frames that the program asks for itself. A
 /// frame drawn for the window system (a resize, uncovering the window, the
@@ -170,6 +174,28 @@ impl Pacer {
     }
 }
 
+fn egui_theme(theme: WindowTheme) -> egui::Theme {
+    match theme {
+        WindowTheme::Dark => egui::Theme::Dark,
+        WindowTheme::Light => egui::Theme::Light,
+    }
+}
+
+/// The icon of the window is the `downloading` symbol in the accent colour:
+/// the small one for the title bar, a larger one for the task bar and Alt+Tab.
+fn set_window_icon(window: &Window, accent: egui::Color32) {
+    let icon =
+        |px: u32| match WindowIcon::from_rgba(icons::rgba(Icon::Downloading, px, accent), px, px) {
+            Ok(icon) => Some(icon),
+            Err(error) => {
+                tracing::warn!("the window icon was not made: {error}");
+                None
+            }
+        };
+    window.set_window_icon(icon(32));
+    window.set_taskbar_icon(icon(64));
+}
+
 /// What exists once the window does. The drop target comes first, so that it
 /// is revoked before anything that it points to goes, and the painter before
 /// the window it draws in.
@@ -193,6 +219,11 @@ pub struct Host {
     on_window: Option<Box<dyn FnOnce()>>,
     live: Option<Live>,
     snapshot: Option<Arc<Snapshot>>,
+    /// The `[gui]` settings that the look was last made from.
+    gui: Gui,
+    /// The theme of Windows, as the window last reported it.
+    system_theme: Option<egui::Theme>,
+    look: LookState,
     view: ViewState,
     /// The folder that was selected last, for a drop while History is shown.
     last_folder: String,
@@ -217,9 +248,10 @@ impl Host {
         options: Options,
         on_window: Box<dyn FnOnce()>,
     ) -> Self {
-        // The theme of Windows, also when the user changes it.
-        ctx.set_theme(ThemePreference::System);
         let started = Instant::now();
+        let gui = Gui::default();
+        let mut look = LookState::new();
+        look.update(&ctx, &gui, None);
         Self {
             ctx,
             proxy,
@@ -229,6 +261,9 @@ impl Host {
             on_window: Some(on_window),
             live: None,
             snapshot: None,
+            gui,
+            system_theme: None,
+            look,
             view: ViewState::default(),
             last_folder: String::new(),
             pacer: Pacer::new(),
@@ -255,8 +290,8 @@ impl Host {
     fn open(&mut self, event_loop: &ActiveEventLoop) -> Result<Live, String> {
         let attributes = Window::default_attributes()
             .with_title("dwso")
-            .with_inner_size(LogicalSize::new(1120.0, 700.0))
-            .with_min_inner_size(LogicalSize::new(720.0, 480.0))
+            .with_inner_size(LogicalSize::new(PAGE_WIDTH, PAGE_HEIGHT))
+            .with_min_inner_size(LogicalSize::new(WINDOW_MIN_WIDTH, WINDOW_MIN_HEIGHT))
             // Shown after the first frame, so that no empty window flashes.
             .with_visible(false)
             // The window takes drops through OLE itself.
@@ -266,6 +301,10 @@ impl Host {
                 .create_window(attributes)
                 .map_err(|error| format!("cannot open the window: {error}"))?,
         );
+        // The theme can be asked for only now. The first frame is drawn in it.
+        self.system_theme = window.theme().map(egui_theme);
+        self.look.update(&self.ctx, &self.gui, self.system_theme);
+        set_window_icon(&window, self.look.look().palette.accent.to_color32());
         let proxy = self.proxy.clone();
         let surface = Surface::create(
             &self.starter,
@@ -324,6 +363,17 @@ impl Host {
         }
     }
 
+    /// Gives the look of the current settings and system theme to egui, and
+    /// the window the icon in its accent colour. Frames are asked for by the
+    /// caller's event.
+    fn apply_look(&mut self) {
+        if self.look.update(&self.ctx, &self.gui, self.system_theme)
+            && let Some(live) = &self.live
+        {
+            set_window_icon(&live.window, self.look.look().palette.accent.to_color32());
+        }
+    }
+
     /// Asks for a frame after something changed what the window shows.
     fn ask_for_frame(&mut self) {
         self.pacer.want();
@@ -370,11 +420,13 @@ impl Host {
         let mut outputs = Vec::new();
         let input = live.input.take_egui_input(&live.window);
         let snapshot = self.snapshot.clone();
+        let look = self.look.look();
         let mut output = self.ctx.run_ui(input, |ui| match &snapshot {
             Some(snapshot) => view::window(
                 ui,
                 &mut Frame {
                     snapshot,
+                    look,
                     state: &mut self.view,
                     out: &mut outputs,
                 },
@@ -391,12 +443,7 @@ impl Host {
             .viewport_output
             .get(&ViewportId::ROOT)
             .map_or(Duration::MAX, |viewport| viewport.repaint_delay);
-        let clear = self
-            .ctx
-            .global_style()
-            .visuals
-            .panel_fill
-            .to_normalized_gamma_f32();
+        let clear = look.palette.frame.to_color32().to_normalized_gamma_f32();
         let presented = live.surface.paint(
             &live.window,
             output.pixels_per_point,
@@ -457,6 +504,10 @@ impl ApplicationHandler<HostEvent> for Host {
             HostEvent::Ui(event) => {
                 if let UiEvent::Snapshot(snapshot) = &event {
                     self.snapshot = Some(snapshot.clone());
+                    if snapshot.gui != self.gui {
+                        self.gui.clone_from(&snapshot.gui);
+                        self.apply_look();
+                    }
                 }
                 let mut outputs = Vec::new();
                 self.view.on_event(event, &mut outputs);
@@ -510,6 +561,10 @@ impl ApplicationHandler<HostEvent> for Host {
             }
             WindowEvent::ScaleFactorChanged { scale_factor, .. } => {
                 live.scale.set(scale_factor as f32);
+            }
+            WindowEvent::ThemeChanged(theme) => {
+                self.system_theme = Some(egui_theme(theme));
+                self.apply_look();
             }
             WindowEvent::RedrawRequested => self.redraw(event_loop),
             _ => {}

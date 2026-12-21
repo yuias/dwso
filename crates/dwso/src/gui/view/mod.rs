@@ -5,6 +5,7 @@
 
 use crate::download::task::{DownloadStatus, format_duration};
 use crate::gui::notice;
+use crate::gui::style::Look;
 use crate::ui::intent::{Intent, Notice, UiEvent};
 use crate::ui::queue_view::QueueView;
 use crate::ui::snapshot::{Row, Snapshot};
@@ -38,6 +39,7 @@ impl Default for ViewState {
 
 pub struct Frame<'a> {
     pub snapshot: &'a Snapshot,
+    pub look: &'a Look,
     pub state: &'a mut ViewState,
     pub out: &'a mut Vec<Output>,
 }
@@ -92,6 +94,7 @@ fn percent_text(row: &Row) -> String {
 pub fn window(ui: &mut egui::Ui, frame: &mut Frame<'_>) {
     let Frame {
         snapshot,
+        look,
         state,
         out,
     } = frame;
@@ -101,10 +104,11 @@ pub fn window(ui: &mut egui::Ui, frame: &mut Frame<'_>) {
         if let Some(notice) = &state.notice {
             let text = notice::text(t, notice);
             let colour = if notice.is_error() {
-                ui.visuals().error_fg_color
+                look.palette.error
             } else {
-                ui.visuals().text_color()
-            };
+                look.palette.text
+            }
+            .to_color32();
             ui.colored_label(colour, text);
         } else {
             // Keeps the height of the bar, so that the list does not jump when a

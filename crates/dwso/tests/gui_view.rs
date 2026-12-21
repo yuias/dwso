@@ -6,6 +6,7 @@ mod offscreen;
 
 use dwso::app::config::Gui;
 use dwso::download::task::DownloadStatus;
+use dwso::gui::style::LookState;
 use dwso::gui::view::{Frame, Output, ViewState, window};
 use dwso::ui::intent::{Intent, UiEvent};
 use dwso::ui::queue_view::QueueView;
@@ -80,6 +81,7 @@ fn two_folders() -> Snapshot {
 
 struct World {
     snapshot: Snapshot,
+    look: LookState,
     state: ViewState,
     out: Vec<Output>,
 }
@@ -89,6 +91,7 @@ impl World {
     fn new(snapshot: Snapshot) -> Self {
         let mut world = Self {
             snapshot,
+            look: LookState::new(),
             state: ViewState::default(),
             out: Vec::new(),
         };
@@ -103,19 +106,24 @@ fn harness(world: World, renderer: Option<OffscreenRenderer>) -> Harness<'static
     if let Some(renderer) = renderer {
         builder = builder.renderer(renderer);
     }
-    builder.build_ui_state(
+    let mut harness = builder.build_ui_state(
         |ui, world: &mut World| {
             window(
                 ui,
                 &mut Frame {
                     snapshot: &world.snapshot,
+                    look: world.look.look(),
                     state: &mut world.state,
                     out: &mut world.out,
                 },
             );
         },
         world,
-    )
+    );
+    let ctx = harness.ctx.clone();
+    let world = harness.state_mut();
+    world.look.update(&ctx, &world.snapshot.gui, None);
+    harness
 }
 
 fn selected_folder(out: &[Output]) -> Vec<&str> {

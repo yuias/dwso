@@ -3,18 +3,26 @@
 //! them, and the widths that the CSS writes in `ch` or in a column list. Each
 //! check takes the CSS text as an argument, and a test below runs it on a
 //! changed copy to show that it can fail.
+//!
+//! The same file checks the egui style that is built from the mirror, how the
+//! window applies it, and the icons against the symbols of the gallery.
 #![cfg(windows)]
 
 mod mock_css;
+mod offscreen;
 
 use dwso::app::config::Gui;
+use dwso::gui::icons::{self, Icon};
 use dwso::gui::style::tokens::{
     CH, COLUMN_DOWNLOADED, COLUMN_ELAPSED, COLUMN_PROGRESS, COLUMN_REMAINING, COLUMN_RETRIES,
     COLUMN_SIZE, COLUMN_SPEED, DARK, FACT_LABEL_WIDTH, KEY_COLUMN_WIDTH, LIGHT, LOG_LEVEL_WIDTH,
     PERCENT_WIDTH, ROW_NOTES_WIDTH, SETTING_CARD_LABEL_WIDTH, SETTING_LABEL_WIDTH,
     SETTING_SLOT_WIDTH, SETTINGS_FOLDERS_WIDTH, SHARED, SPACE_4, Shared, Sizes, TEXT_MD,
 };
+use dwso::gui::style::{LookState, build};
+use egui::{Color32, FontFamily, FontId, TextStyle, Theme};
 use mock_css::{parse_oklch, parse_tokens, re, srgb, strip_css_comments};
+use offscreen::OffscreenRenderer;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::Path;
@@ -417,4 +425,388 @@ fn the_widths_in_ch_and_the_columns_of_the_list_are_the_mocks() {
             COLUMN_RETRIES
         ]
     );
+}
+
+// ------------------------------------------------------------- the style
+
+fn palette(theme: Theme) -> &'static dwso::gui::style::tokens::Palette {
+    match theme {
+        Theme::Dark => &DARK,
+        Theme::Light => &LIGHT,
+    }
+}
+
+fn without_rust_comments(source: &str) -> String {
+    let mut out = String::new();
+    let mut rest = source;
+    while let Some(at) = rest.find("//") {
+        out.push_str(&rest[..at]);
+        rest = rest[at..].find('\n').map_or("", |end| &rest[at + end..]);
+    }
+    out.push_str(rest);
+    mock_css::strip_comments(&out, "/*", "*/")
+}
+
+/// Every `..base` that ends a struct literal, as the text from the dots on. A
+/// rest pattern (`{ a, .. }`) and a range (`0..3`) are not updates.
+fn struct_updates(source: &str) -> Vec<String> {
+    let chars: Vec<char> = source.chars().collect();
+    let mut found = Vec::new();
+    for at in 0..chars.len().saturating_sub(1) {
+        if chars[at] != '.' || chars[at + 1] != '.' || (at > 0 && chars[at - 1] == '.') {
+            continue;
+        }
+        let before = chars[..at].iter().rev().find(|c| !c.is_whitespace());
+        let after = chars[at + 2..].iter().find(|c| !c.is_whitespace());
+        if matches!(before, Some(',' | '{'))
+            && after.is_some_and(|c| !matches!(c, '}' | '=' | ')' | ']' | ','))
+        {
+            found.push(chars[at..].iter().take(24).collect());
+        }
+    }
+    found
+}
+
+#[test]
+fn the_style_is_written_out_in_full_with_no_struct_update() {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("src/gui/style/mod.rs");
+    let source = without_rust_comments(&fs::read_to_string(path).expect("the style source"));
+    assert!(source.contains("Style {"), "the scan reads the wrong file");
+    assert_eq!(struct_updates(&source), Vec::<String>::new());
+
+    for source in [
+        "Visuals { dark_mode: true, ..Default::default() }",
+        "Visuals { dark_mode: true, ..Visuals::dark() }",
+        "Spacing {\n    indent: 1.0,\n    ..base\n}",
+    ] {
+        assert_eq!(struct_updates(source).len(), 1, "{source}");
+    }
+    for source in [
+        "let Spacing { indent, .. } = s;",
+        "for i in 0..3 {}",
+        "a[..2]",
+    ] {
+        assert_eq!(struct_updates(source), Vec::<String>::new(), "{source}");
+    }
+}
+
+#[test]
+fn the_fills_of_panels_and_popups_come_from_the_palette_in_both_themes() {
+    for theme in [Theme::Dark, Theme::Light] {
+        let p = palette(theme);
+        let style = build(theme, &token_sizes("compact"), TEXT_MD);
+        let visuals = &style.visuals;
+        assert_eq!(visuals.dark_mode, theme == Theme::Dark);
+        assert_eq!(visuals.panel_fill, p.surface.to_color32(), "{theme:?}");
+        assert_eq!(visuals.window_fill, p.popup.to_color32(), "{theme:?}");
+        assert_eq!(visuals.text_edit_bg_color, Some(p.field.to_color32()));
+        assert_eq!(
+            visuals.widgets.noninteractive.fg_stroke.color,
+            p.text.to_color32()
+        );
+        assert_eq!(
+            visuals.window_shadow.color,
+            p.shadow_dialog.colour.to_color32()
+        );
+        assert_eq!(visuals.popup_shadow.offset, [0, 8]);
+    }
+}
+
+fn gui_of(theme: &str, density: &str, font_size: u32) -> Gui {
+    Gui {
+        theme: theme.to_string(),
+        ..gui(density, font_size, 12)
+    }
+}
+
+/// What a pass of the context shows for the panel fill.
+fn panel_fill(ctx: &egui::Context, system: Option<Theme>) -> Color32 {
+    let mut seen = Color32::PLACEHOLDER;
+    let input = egui::RawInput {
+        system_theme: system,
+        ..egui::RawInput::default()
+    };
+    pass(ctx, input, |ui| seen = ui.visuals().panel_fill);
+    seen
+}
+
+/// One pass of the context. The textures that it made are dropped: a delta
+/// that is not handled panics in a debug build.
+fn pass(ctx: &egui::Context, input: egui::RawInput, run: impl FnMut(&mut egui::Ui)) {
+    ctx.run_ui(input, run).textures_delta.clear();
+}
+
+#[test]
+fn the_look_follows_the_settings_and_the_windows_theme_without_building_each_frame() {
+    let ctx = egui::Context::default();
+    let mut state = LookState::new();
+    let system = gui_of("system", "compact", 12);
+    assert!(state.update(&ctx, &system, None));
+    let dark_style = ctx.style_of(Theme::Dark);
+    let built =
+        |ctx: &egui::Context| std::sync::Arc::ptr_eq(&ctx.style_of(Theme::Dark), &dark_style);
+
+    // The same input, however often it comes, builds nothing and changes nothing.
+    for _ in 0..3 {
+        assert!(!state.update(&ctx, &system, None));
+        assert!(!state.update(&ctx, &system, Some(Theme::Dark)));
+    }
+    assert!(built(&ctx));
+    assert_eq!(panel_fill(&ctx, None), DARK.surface.to_color32());
+
+    // Windows changes its theme: the look follows at once, with no new style.
+    assert!(state.update(&ctx, &system, Some(Theme::Light)));
+    assert!(std::ptr::eq(state.look().palette, &LIGHT));
+    assert!(built(&ctx));
+    assert_eq!(
+        panel_fill(&ctx, Some(Theme::Light)),
+        LIGHT.surface.to_color32()
+    );
+
+    // A theme that the settings fix does not follow Windows.
+    let pinned = gui_of("dark", "compact", 12);
+    assert!(state.update(&ctx, &pinned, Some(Theme::Light)));
+    assert!(!state.update(&ctx, &pinned, Some(Theme::Dark)));
+    assert!(!state.update(&ctx, &pinned, Some(Theme::Light)));
+    assert_eq!(
+        panel_fill(&ctx, Some(Theme::Light)),
+        DARK.surface.to_color32()
+    );
+
+    // The density and the font size build both styles again, and only they do.
+    assert!(state.update(&ctx, &gui_of("dark", "comfortable", 12), None));
+    assert!(!built(&ctx));
+    let comfortable = ctx.style_of(Theme::Dark);
+    assert_eq!(comfortable.spacing.interact_size.y, 28.0);
+    assert!(state.update(&ctx, &gui_of("dark", "comfortable", 20), None));
+    let large = ctx.style_of(Theme::Light);
+    assert_eq!(large.spacing.interact_size.y, 36.0);
+    assert_eq!(large.text_styles[&TextStyle::Body].size, 20.0);
+    assert_eq!(large.text_styles[&TextStyle::Small].size, 19.0);
+    assert_eq!(large.text_styles[&TextStyle::Heading].size, 22.0);
+    // The log font does not touch the styles, only the sizes of the look.
+    let before = ctx.style_of(Theme::Light);
+    let mut log = gui_of("dark", "comfortable", 20);
+    log.log_font_size = 16;
+    assert!(state.update(&ctx, &log, None));
+    assert!(std::sync::Arc::ptr_eq(&ctx.style_of(Theme::Light), &before));
+    assert_eq!(state.look().sizes.log_row_height, 26.0 + 4.0);
+}
+
+/// The height of a single-line `TextEdit` and of one line of each text style.
+fn measured(gui: &Gui) -> (f32, f32, f32, f32) {
+    let ctx = egui::Context::default();
+    LookState::new().update(&ctx, gui, None);
+    let mut height = 0.0;
+    let mut text = String::from("Ag");
+    for _ in 0..2 {
+        let input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(400.0, 300.0),
+            )),
+            ..egui::RawInput::default()
+        };
+        pass(&ctx, input, |ui| {
+            height = ui.add(egui::TextEdit::singleline(&mut text)).rect.height();
+        });
+    }
+    let line = |family, size| ctx.fonts_mut(|fonts| fonts.row_height(&FontId::new(size, family)));
+    (
+        height,
+        line(FontFamily::Proportional, gui.font_size()),
+        line(FontFamily::Proportional, gui.font_size() + 2.0),
+        line(FontFamily::Monospace, gui.log_font_size()),
+    )
+}
+
+/// A line of text fits in every height that holds one, at the smallest, the
+/// default and the largest font size, in both densities. This measures egui's
+/// own fonts; the fonts of the window are measured where they are installed.
+#[test]
+fn a_line_of_text_fits_the_heights_that_hold_it_at_every_font_size() {
+    for density in ["compact", "comfortable"] {
+        for size in [8_u32, 12, 32] {
+            let gui = gui_of("dark", density, size);
+            let sizes = Sizes::new(&gui);
+            let (field, body, heading, log) = measured(&Gui {
+                log_font_size: size,
+                ..gui
+            });
+            let holders = [
+                ("menu bar", sizes.menu_bar_height),
+                ("control", sizes.control_height),
+                ("row", sizes.row_height),
+                ("header", sizes.header_height),
+                ("summary", sizes.summary_height),
+                ("status bar", sizes.status_bar_height),
+                ("tab", sizes.tab_height),
+                ("menu item", sizes.menu_item_height),
+                ("dialog control", sizes.dialog_control_height),
+                ("dialog button", sizes.dialog_button_height),
+            ];
+            for (name, height) in holders {
+                assert!(
+                    body <= height,
+                    "{density} {size}: a line of {body} in a {name} of {height}"
+                );
+            }
+            assert!(
+                heading <= sizes.dialog_control_height,
+                "{density} {size}: title {heading}"
+            );
+            assert!(log <= sizes.row_height, "{density} {size}: log line {log}");
+            // The field is as high as the token says, not higher, so a
+            // dialog row and a bar keep their sizes.
+            assert_eq!(field, sizes.control_height, "{density} {size}: a TextEdit");
+        }
+    }
+}
+
+// ------------------------------------------------------------- the icons
+
+/// The symbols of the sprite in `gallery.html`: id and content.
+fn symbols(html: &str) -> Vec<(String, String)> {
+    re(r#"(?s)<symbol id="(i-[a-z-]+)" viewBox="0 0 16 16">(.*?)</symbol>"#)
+        .captures_iter(html)
+        .map(|caps| (caps[1].to_string(), caps[2].to_string()))
+        .collect()
+}
+
+/// The symbols of the gallery and the icons of the program are the same, in
+/// both directions, with the same text.
+fn icon_problems(html: &str) -> Vec<String> {
+    let mut problems = Vec::new();
+    let symbols = symbols(html);
+    for icon in Icon::ALL {
+        match symbols.iter().find(|(id, _)| id == icon.id()) {
+            None => problems.push(format!("{} has no symbol in the gallery", icon.id())),
+            Some((_, body)) if body != icon.body() => {
+                problems.push(format!("{} differs from its symbol", icon.id()));
+            }
+            Some(_) => {}
+        }
+    }
+    for (id, _) in &symbols {
+        if !Icon::ALL.iter().any(|icon| icon.id() == id) {
+            problems.push(format!("{id} has no icon"));
+        }
+    }
+    problems
+}
+
+#[test]
+fn the_icons_are_the_symbols_of_the_gallery() {
+    let html = mock_file("gallery.html");
+    assert_clean(icon_problems(&html));
+    assert_eq!(symbols(&html).len(), Icon::ALL.len());
+
+    let first = Icon::ALL[0];
+    let moved = changed(&html, first.body(), &first.body().replace("M8 3", "M8 4"));
+    assert_caught(&icon_problems(&moved), "differs from its symbol");
+    let extra = changed(
+        &html,
+        "</defs>",
+        r#"<symbol id="i-extra" viewBox="0 0 16 16"><path d="M1 1h2"/></symbol></defs>"#,
+    );
+    assert_caught(&icon_problems(&extra), "i-extra has no icon");
+    let removed = changed(
+        &html,
+        &format!(r#"<symbol id="{}""#, first.id()),
+        "<symbol id=\"x\"",
+    );
+    assert_caught(&icon_problems(&removed), "has no symbol in the gallery");
+}
+
+#[test]
+fn every_icon_draws_something_at_16_and_32_px_and_one_texture_serves_each_size() {
+    for icon in Icon::ALL {
+        let mut counts = Vec::new();
+        for px in [16_u32, 32] {
+            let mask = icons::mask(icon, px);
+            assert_eq!([mask.width(), mask.height()], [px as usize; 2]);
+            let drawn = mask.pixels().iter().filter(|p| p.a() > 0).count();
+            assert!(drawn >= 8, "{} draws {drawn} pixels at {px}", icon.id());
+            // A mask is white, so that the tint of the paint call is the colour.
+            assert!(
+                mask.pixels()
+                    .iter()
+                    .all(|p| p.r() == p.a() && p.g() == p.a() && p.b() == p.a())
+            );
+            counts.push(drawn);
+        }
+        assert!(counts[1] > counts[0], "{}: {counts:?}", icon.id());
+    }
+
+    let ctx = egui::Context::default();
+    let a = icons::texture(&ctx, Icon::Add, 16);
+    assert_eq!(icons::texture(&ctx, Icon::Add, 16).id(), a.id());
+    assert_ne!(icons::texture(&ctx, Icon::Add, 32).id(), a.id());
+    assert_ne!(icons::texture(&ctx, Icon::Close, 16).id(), a.id());
+
+    // The icon of the window is the symbol in one colour.
+    let accent = DARK.accent.to_color32();
+    let rgba = icons::rgba(Icon::Downloading, 32, accent);
+    assert_eq!(rgba.len(), 32 * 32 * 4);
+    let [red, green, blue, _] = accent.to_srgba_unmultiplied();
+    let shown: Vec<_> = rgba.chunks(4).filter(|p| p[3] > 0).collect();
+    assert!(shown.len() >= 16);
+    assert!(shown.iter().all(|p| p[..3] == [red, green, blue]));
+}
+
+/// Draws every icon at 16 and 32 px in both themes into
+/// `target/gui-view/icons.png` and checks that each cell shows its icon.
+#[test]
+fn the_icon_sheet_shows_every_icon_in_both_themes() {
+    const CELL: f32 = 44.0;
+    const PANEL: f32 = 104.0;
+    let (width, height) = (CELL * Icon::ALL.len() as f32, PANEL * 2.0);
+    let renderer = OffscreenRenderer::new().expect("the off-screen test needs a DX12 adapter");
+    let mut harness = egui_kittest::Harness::builder()
+        .with_size((width, height))
+        .renderer(renderer.clone())
+        .build_ui(|ui| {
+            for (row, theme) in [Theme::Dark, Theme::Light].into_iter().enumerate() {
+                let p = palette(theme);
+                let top = row as f32 * PANEL;
+                let panel =
+                    egui::Rect::from_min_size(egui::pos2(0.0, top), egui::vec2(width, PANEL));
+                ui.painter().rect_filled(panel, 0.0, p.surface.to_color32());
+                for (i, icon) in Icon::ALL.into_iter().enumerate() {
+                    for (line, size) in [(0.0, 16.0), (1.0, 32.0)] {
+                        let at = egui::pos2(i as f32 * CELL + 6.0, top + 12.0 + line * 44.0);
+                        let rect = egui::Rect::from_min_size(at, egui::Vec2::splat(size));
+                        icons::paint(ui.painter(), icon, rect, p.text.to_color32());
+                    }
+                }
+            }
+        });
+    harness.run();
+    let image = renderer.draw(&harness).expect("draw");
+    assert_eq!((image.width as f32, image.height as f32), (width, height));
+    assert!(image.distinct_colours() > 8);
+
+    let pixel = |x: u32, y: u32| {
+        let at = ((y * image.width + x) * 4) as usize;
+        [image.rgba[at], image.rgba[at + 1], image.rgba[at + 2]]
+    };
+    for (row, theme) in [Theme::Dark, Theme::Light].into_iter().enumerate() {
+        let p = palette(theme);
+        let [r, g, b, _] = p.surface.to_color32().to_srgba_unmultiplied();
+        for i in 0..Icon::ALL.len() as u32 {
+            for (line, size) in [(0_u32, 16_u32), (1, 32)] {
+                let (x0, y0) = (i * 44 + 6, row as u32 * 104 + 12 + line * 44);
+                let marked = (0..size)
+                    .flat_map(|dy| (0..size).map(move |dx| (dx, dy)))
+                    .filter(|(dx, dy)| pixel(x0 + dx, y0 + dy) != [r, g, b])
+                    .count();
+                assert!(
+                    marked >= 8,
+                    "{theme:?} {i} at {size}: {marked} pixels differ from the panel"
+                );
+            }
+        }
+    }
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/gui-view/icons.png");
+    image.save_png(&path).expect("write the image");
 }
