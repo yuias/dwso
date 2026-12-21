@@ -8,7 +8,7 @@ use crate::offscreen::OffscreenRenderer;
 use dwso::app::config::Gui;
 use dwso::download::task::DownloadStatus;
 use dwso::gui::style::LookState;
-use dwso::gui::view::{Frame, Output, ViewState, window};
+use dwso::gui::view::{Frame, Output, ViewState, rows_of, window};
 use dwso::ui::intent::UiEvent;
 use dwso::ui::snapshot::{FolderEntry, Row, Snapshot};
 use dwso::util::i18n::Translator;
@@ -309,6 +309,28 @@ impl World {
         world
     }
 
+    /// Clicks the row of the shown list that has this name.
+    pub fn select(&mut self, name: &str) {
+        let rows = rows_of(&self.snapshot, &self.state.view);
+        let id = rows
+            .iter()
+            .find(|row| row.name == name)
+            .unwrap_or_else(|| panic!("no row {name}"))
+            .id;
+        self.state.selection.click(rows, id);
+    }
+
+    /// Control-clicks the row of the shown list that has this name.
+    pub fn toggle(&mut self, name: &str) {
+        let rows = rows_of(&self.snapshot, &self.state.view);
+        let id = rows
+            .iter()
+            .find(|row| row.name == name)
+            .unwrap_or_else(|| panic!("no row {name}"))
+            .id;
+        self.state.selection.toggle(rows, id);
+    }
+
     /// The window of the same snapshot with other `[gui]` values.
     pub fn with_gui(mut self, gui: Gui) -> Self {
         self.snapshot.gui = gui;
@@ -340,6 +362,27 @@ pub struct Painted {
     pub shown: String,
     pub rect: Rect,
     pub elided: bool,
+}
+
+/// Where the last frame painted an icon, and in what colour. An icon is an
+/// image of the mask of the symbol, so its tint is its colour.
+pub fn painted_icons<S>(harness: &Harness<'_, S>) -> Vec<(Rect, egui::Color32)> {
+    fn visit(shape: &Shape, out: &mut Vec<(Rect, egui::Color32)>) {
+        match shape {
+            Shape::Vec(shapes) => shapes.iter().for_each(|shape| visit(shape, out)),
+            Shape::Mesh(mesh) if mesh.texture_id != egui::TextureId::default() => {
+                if let Some(vertex) = mesh.vertices.first() {
+                    out.push((mesh.calc_bounds(), vertex.color));
+                }
+            }
+            _ => {}
+        }
+    }
+    let mut out = Vec::new();
+    for clipped in &harness.output().shapes {
+        visit(&clipped.shape, &mut out);
+    }
+    out
 }
 
 /// Every text of the last frame with where it is, in painting order.

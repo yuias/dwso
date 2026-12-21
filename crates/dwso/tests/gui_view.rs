@@ -10,20 +10,23 @@ use dwso::download::task::DownloadStatus;
 use dwso::gui::icons::Icon;
 use dwso::gui::parts;
 use dwso::gui::style::LookState;
-use dwso::gui::style::tokens::Sizes;
+use dwso::gui::style::tokens::{DARK, Sizes};
 use dwso::gui::view::layout::{Panes, Regions, regions};
+use dwso::gui::view::list::{self, Columns};
 use dwso::gui::view::{Output, ViewState};
 use dwso::ui::intent::{Intent, UiEvent};
 use dwso::ui::queue_view::QueueView;
-use egui::{Id, Pos2, Rect, Role, pos2, vec2};
+use egui::{Id, Modifiers, Pos2, Rect, Role, pos2, vec2};
 use egui_kittest::Harness;
 use egui_kittest::kittest::{NodeT, Queryable};
 use gui_fixture::{
-    PAGE, Screen, World, folder, harness, mock, mock_empty, painted_text, row, snapshot,
+    GIB, MIB, PAGE, Screen, World, bytes, folder, harness, mock, mock_empty, painted_icons,
+    painted_text, row, snapshot,
 };
 use offscreen::OffscreenRenderer;
 use std::path::Path;
 use std::sync::Arc;
+use uuid::Uuid;
 
 fn sizes(density: &str) -> Sizes {
     Sizes::new(&Gui {
@@ -323,6 +326,23 @@ fn an_icon_button_is_named_and_a_disabled_one_sends_nothing() {
 }
 
 #[test]
+fn the_root_ui_of_the_window_is_the_whole_screen() {
+    // The window draws in the whole root rectangle, which the harness of the
+    // other tests moves in by a margin of its own.
+    let screen = window(1120.0, 700.0);
+    let ctx = egui::Context::default();
+    let input = egui::RawInput {
+        screen_rect: Some(screen),
+        ..Default::default()
+    };
+    let mut seen = None;
+    let mut output = ctx.run_ui(input, |ui| seen = Some((ui.max_rect(), ui.clip_rect())));
+    // Nothing draws these textures, and egui insists that they are taken.
+    output.textures_delta.clear();
+    assert_eq!(seen, Some((screen, screen)));
+}
+
+#[test]
 fn a_snapshot_without_the_selected_folder_selects_another() {
     let mut state = ViewState {
         view: QueueView::Folder("gone".to_string()),
@@ -397,6 +417,471 @@ fn the_offscreen_renderer_draws_names_in_three_scripts() {
     );
 }
 
+/// The texts of the row that has `name`, left to right.
+fn row_texts<S>(harness: &Harness<'_, S>, name: &str) -> Vec<String> {
+    let all = painted_text(harness);
+    let name_cell = all
+        .iter()
+        .find(|text| text.text == name)
+        .unwrap_or_else(|| panic!("{name} is not painted"));
+    let y = name_cell.rect.center().y;
+    let mut cells: Vec<_> = all
+        .iter()
+        .filter(|text| (text.rect.center().y - y).abs() < 1.0 && text.rect.left() >= 201.0)
+        .collect();
+    cells.sort_by(|a, b| a.rect.left().total_cmp(&b.rect.left()));
+    cells.into_iter().map(|text| text.shown.clone()).collect()
+}
+
+fn focus_sent(out: &[Output]) -> Vec<Option<Uuid>> {
+    out.iter()
+        .filter_map(|output| match output {
+            Output::Intent(Intent::Focus(id)) => Some(*id),
+            _ => None,
+        })
+        .collect()
+}
+
+fn id_of(number: u128) -> Uuid {
+    Uuid::from_u128(number)
+}
+
+#[test]
+fn a_click_on_a_row_sends_focus_and_the_modifiers_extend_the_selection() {
+    let mut world = World::new(mock());
+    world.state.show(QueueView::Folder("k1".to_string()));
+    world.out.clear();
+    let mut harness = harness(world, PAGE, None);
+    harness.run();
+    let row = |harness: &Harness<'_, World>, name: &str| {
+        harness
+            .get_by_role_and_label(Role::ListBoxOption, name)
+            .rect()
+    };
+    // The rows are 22 points high, under the header of 24.
+    assert_eq!(row(&harness, "documentary-s01e03-2160p.mkv").height(), 22.0);
+
+    harness
+        .get_by_role_and_label(Role::ListBoxOption, "documentary-s01e03-2160p.mkv")
+        .click();
+    harness.run();
+    assert_eq!(focus_sent(&harness.state().out), [Some(id_of(101))]);
+    let selection = &harness.state().state.selection;
+    assert_eq!(
+        selection.targets(&harness.state().snapshot.folders[0].rows),
+        [id_of(101)]
+    );
+
+    // Shift: the range from the anchor, and the focus follows the click.
+    harness.state_mut().out.clear();
+    harness
+        .get_by_role_and_label(Role::ListBoxOption, "family-trip-2025.mov")
+        .click_modifiers(Modifiers::SHIFT);
+    harness.run();
+    assert_eq!(focus_sent(&harness.state().out), [Some(id_of(105))]);
+    let rows = harness.state().snapshot.folders[0].rows.clone();
+    let targets = |harness: &Harness<'_, World>| harness.state().state.selection.targets(&rows);
+    assert_eq!(targets(&harness), [101, 102, 103, 104, 105].map(id_of));
+
+    // Ctrl: one row leaves the selection.
+    harness
+        .get_by_role_and_label(Role::ListBoxOption, "lecture-recording-2026-11.mp4")
+        .click_modifiers(Modifiers::COMMAND);
+    harness.run();
+    assert_eq!(targets(&harness), [101, 103, 104, 105].map(id_of));
+    assert_eq!(harness.state().state.selection.focus(), Some(id_of(102)));
+
+    // A right click on a row that is not selected selects it alone.
+    harness
+        .get_by_role_and_label(Role::ListBoxOption, "sample-video-4k.mkv")
+        .click_secondary();
+    harness.run();
+    assert_eq!(targets(&harness), [id_of(106)]);
+}
+
+#[test]
+fn a_row_that_leaves_moves_the_focus_and_tells_the_core() {
+    let mut world = World::new(mock());
+    world.state.show(QueueView::Folder("k1".to_string()));
+    world.select("lecture-recording-2026-11.mp4");
+    world.state.report_focus(&mut Vec::new());
+    world.out.clear();
+
+    // The row finished and left the folder: the one after it takes its place.
+    world.snapshot.folders[0].rows.remove(2);
+    let event = UiEvent::Snapshot(Arc::new(world.snapshot.clone()));
+    world.state.on_event(event, &mut world.out);
+    assert_eq!(focus_sent(&world.out), [Some(id_of(103))]);
+    assert!(world.state.selection.is_empty());
+
+    // Another folder has no selection, and the core is told that nothing is focused.
+    world.out.clear();
+    world.state.show(QueueView::Folder("k2".to_string()));
+    world.state.report_focus(&mut world.out);
+    assert_eq!(focus_sent(&world.out), [None]);
+}
+
+#[test]
+fn a_list_of_thousands_draws_only_what_is_visible() {
+    let rows: Vec<_> = (0..5000)
+        .map(|i| row(&format!("file{i:04}.bin"), DownloadStatus::Pending, 0, 100))
+        .collect();
+    let mut world = World::new(snapshot(vec![folder("k1", "default", rows)], Vec::new()));
+    world.out.clear();
+    let mut harness = harness(world, PAGE, None);
+    harness.run();
+    let drawn = harness.query_all_by_role(Role::ListBoxOption).count();
+    // The list is 387 points high: 24 for the header, and 22 for each row.
+    assert!((15..100).contains(&drawn), "{drawn} rows are drawn");
+    // Text is laid out only for them as well: 8 cells and 2 tree rows each.
+    assert!(painted_text(&harness).len() < 100 * 9 + 50);
+    harness.get_by_label("file0000.bin");
+    assert!(harness.query_by_label("file4999.bin").is_none());
+}
+
+#[test]
+fn the_cells_of_a_waiting_a_running_and_a_completed_row_read_as_the_mock_writes_them() {
+    let mut waiting = row("waits.bin", DownloadStatus::Downloading, 0, 2048);
+    waiting.waiting = true;
+    waiting.in_flight = true;
+    waiting.speed = None;
+    waiting.remaining = None;
+    let mut snapshot = mock();
+    snapshot.folders[0].rows.push(waiting.clone());
+    let mut world = World::new(snapshot);
+    world.state.show(QueueView::Folder("k1".to_string()));
+    let mut harness = harness(world, PAGE, None);
+    harness.run();
+
+    assert_eq!(
+        row_texts(&harness, "documentary-s01e03-2160p.mkv"),
+        [
+            "documentary-s01e03-2160p.mkv",
+            "4.20 GB",
+            "1.02 GB",
+            "24%",
+            "0:09:12",
+            "0:28:40",
+            "1.9 MB/s",
+            "0"
+        ]
+    );
+    // It waits for a slot: the engine says Downloading, the row says Pending.
+    assert_eq!(
+        row_texts(&harness, "waits.bin"),
+        [
+            "waits.bin",
+            "2.00 KB",
+            "0 B",
+            "0%",
+            "\u{2013}",
+            "\u{2013}",
+            "\u{2013}",
+            "0"
+        ]
+    );
+    assert_eq!(parts::status_icon(waiting.shown_status()), Icon::Pending);
+    // And it is drawn in the colour of Pending, not of Downloading.
+    let icon_colour = |name: &str| {
+        let y = painted_text(&harness)
+            .into_iter()
+            .find(|text| text.text == name)
+            .unwrap()
+            .rect
+            .center()
+            .y;
+        painted_icons(&harness)
+            .into_iter()
+            .find(|(rect, _)| (rect.center().y - y).abs() < 1.0 && rect.center().x < 230.0)
+            .map(|(_, colour)| colour)
+            .unwrap_or_else(|| panic!("no icon at {name}"))
+    };
+    assert_eq!(icon_colour("waits.bin"), DARK.status_pending.to_color32());
+    assert_eq!(
+        icon_colour("documentary-s01e03-2160p.mkv"),
+        DARK.status_downloading.to_color32()
+    );
+    assert_eq!(
+        row_texts(&harness, "sample-video-4k.mkv"),
+        [
+            "sample-video-4k.mkv",
+            "\u{2013}",
+            "0 B",
+            "\u{2013}",
+            "\u{2013}",
+            "\u{2013}",
+            "\u{2013}",
+            "3"
+        ]
+    );
+
+    harness
+        .get_by_role_and_label(Role::TreeItem, "History")
+        .click();
+    harness.run();
+    assert_eq!(
+        row_texts(&harness, "notes.pdf"),
+        [
+            "notes.pdf",
+            "18.40 MB",
+            "18.40 MB",
+            "100%",
+            "0:00:11",
+            "\u{2013}",
+            "\u{2013}",
+            "0"
+        ]
+    );
+
+    // A download that is not complete never shows 100 %.
+    let almost = row("almost.bin", DownloadStatus::Downloading, 999, 1000);
+    assert_eq!(list::percent(&almost), Some(99));
+    assert_eq!(list::cells(&almost)[2], "99%");
+    assert_eq!(
+        list::percent(&row("a", DownloadStatus::Pending, 5, 0)),
+        None
+    );
+}
+
+#[test]
+fn a_name_that_does_not_fit_ends_with_an_ellipsis_and_the_tooltip_has_all_of_it() {
+    let mut world = World::new(mock());
+    world.state.show(QueueView::Folder("k1".to_string()));
+    let mut harness = harness(world, PAGE, None);
+    harness.run();
+    let long = &mock().folders[0].rows[0].name;
+    let painted = painted_text(&harness);
+    let name = painted
+        .iter()
+        .find(|text| &text.text == long)
+        .expect("the long name is painted");
+    assert!(name.elided && name.shown.ends_with('…'), "{}", name.shown);
+    assert!(name.shown.starts_with("【公式配信】2026年度"));
+    // It stays inside its column: the icon and a padding on each side.
+    assert!(name.rect.right() <= 201.0 + 359.0 - 6.0 + 0.5);
+    // The short names are whole.
+    let short = painted
+        .iter()
+        .find(|text| text.text == "documentary-s01e03-2160p.mkv")
+        .unwrap();
+    assert!(!short.elided && short.shown == short.text);
+
+    // The pointer over the name shows the whole name.
+    let over = name.rect.center();
+    harness.hover_at(over);
+    for _ in 0..40 {
+        harness.step();
+    }
+    assert!(
+        painted_text(&harness)
+            .iter()
+            .any(|text| &text.text == long && !text.elided),
+        "the tooltip shows the whole name"
+    );
+}
+
+#[test]
+fn numbers_end_at_the_edge_of_their_column_and_the_columns_do_not_move_with_them() {
+    let mut world = World::new(mock());
+    world.state.show(QueueView::Folder("k1".to_string()));
+    let mut harness = harness(world, PAGE, None);
+    harness.run();
+    let find = |harness: &Harness<'_, World>, text: &str| {
+        painted_text(harness)
+            .into_iter()
+            .find(|painted| painted.text == text)
+            .unwrap_or_else(|| panic!("{text} is not painted"))
+            .rect
+    };
+    // Sizes of different length end at the same place: 6 points inside the
+    // column, which ends 560 - 80 points left of the right edge.
+    let size_right = 1120.0 - (80.0 + 80.0 + 120.0 + 72.0 + 72.0 + 80.0 + 56.0) + 80.0 - 6.0;
+    for text in ["1.84 GB", "412.70 MB"] {
+        let rect = find(&harness, text);
+        assert!(
+            (rect.right() - size_right).abs() <= 0.5,
+            "{text}: {}",
+            rect.right()
+        );
+    }
+    let headers = [
+        "Size",
+        "Downloaded",
+        "Progress",
+        "Elapsed",
+        "Remaining",
+        "Speed",
+    ];
+    let before: Vec<_> = headers.iter().map(|text| find(&harness, text)).collect();
+
+    // A download that runs: every number changes, down to the unit.
+    let world = harness.state_mut();
+    let first = &mut world.snapshot.folders[0].rows[0];
+    first.size = Some(bytes(9.99, GIB));
+    first.downloaded = bytes(1.5, GIB);
+    first.elapsed = Some(36_001);
+    first.remaining = Some(59);
+    first.speed = Some(10.1 * MIB);
+    let event = UiEvent::Snapshot(Arc::new(world.snapshot.clone()));
+    world.state.on_event(event, &mut Vec::new());
+    harness.run();
+    let after: Vec<_> = headers.iter().map(|text| find(&harness, text)).collect();
+    assert_eq!(before, after);
+    for text in ["9.99 GB", "1.50 GB", "10:00:01", "0:00:59", "10.1 MB/s"] {
+        let rect = find(&harness, text);
+        assert!(rect.right() <= 1120.0 - 6.0 + 0.5, "{text}");
+    }
+}
+
+#[test]
+fn the_edge_of_a_column_is_dragged_and_the_name_keeps_its_minimum() {
+    // The name takes what the others leave, and not less than 160.
+    let columns = Columns::default();
+    let wide = columns.layout(919.0);
+    assert_eq!(wide, [359.0, 80.0, 80.0, 120.0, 72.0, 72.0, 80.0, 56.0]);
+    assert_eq!(columns.layout(300.0)[0], 160.0);
+    let fixed = Columns {
+        name: Some(10.0),
+        ..Columns::default()
+    };
+    assert_eq!(fixed.layout(919.0)[0], 160.0);
+    let narrow = Columns {
+        widths: [10.0; 7],
+        ..Columns::default()
+    };
+    assert_eq!(narrow.layout(919.0)[1..], [56.0; 7]);
+
+    let mut world = World::new(mock());
+    world.state.show(QueueView::Folder("k1".to_string()));
+    world.out.clear();
+    let mut harness = harness(world, PAGE, None);
+    harness.run();
+    let drag = |harness: &mut Harness<'_, World>, column: &str, by: f32| {
+        let start = harness
+            .get_by_role_and_label(Role::Splitter, column)
+            .rect()
+            .center();
+        harness.hover_at(start);
+        harness.run();
+        harness.drag_at(start);
+        harness.run();
+        harness.hover_at(start + vec2(by, 0.0));
+        harness.run();
+        harness.drop_at(start + vec2(by, 0.0));
+        harness.run();
+    };
+    drag(&mut harness, "Size", 20.0);
+    assert_eq!(harness.state().state.columns.widths[0], 100.0);
+    drag(&mut harness, "Name", -30.0);
+    assert_eq!(
+        harness.state().state.columns.name,
+        Some(359.0 - 20.0 - 30.0)
+    );
+    // The other columns did not move.
+    let sizes = harness.state().state.columns.layout(919.0);
+    assert_eq!(sizes[2..], columns.layout(919.0)[2..]);
+    // No click on a header sorts: the order of the rows is the queue's.
+    harness.get_by_label("Size");
+    assert_eq!(harness.state().out.len(), 0);
+}
+
+#[test]
+fn at_the_smallest_window_the_list_scrolls_sideways_and_the_header_goes_with_the_rows() {
+    let mut world = World::new(mock());
+    world.state.show(QueueView::Folder("k1".to_string()));
+    let screen = Screen {
+        width: 720.0,
+        height: 480.0,
+        scale: 1.0,
+    };
+    let mut harness = harness(world, screen, None);
+    harness.run();
+    let left = |harness: &Harness<'_, World>, text: &str| {
+        painted_text(harness)
+            .into_iter()
+            .find(|painted| painted.text == text)
+            .unwrap_or_else(|| panic!("{text} is not painted"))
+            .rect
+            .left()
+    };
+    // The name keeps 160 points, so the columns need more room than there is.
+    let (header, cell) = (left(&harness, "Size"), left(&harness, "1.84 GB"));
+    harness.hover_at(pos2(500.0, 200.0));
+    harness.event(egui::Event::MouseWheel {
+        unit: egui::MouseWheelUnit::Point,
+        delta: vec2(-120.0, 0.0),
+        phase: egui::TouchPhase::Move,
+        source: egui::MouseWheelSource::Wheel,
+        modifiers: Modifiers::NONE,
+    });
+    harness.run();
+    let (moved_header, moved_cell) = (left(&harness, "Size"), left(&harness, "1.84 GB"));
+    assert!(moved_header < header - 50.0, "{header} to {moved_header}");
+    assert!(
+        ((moved_header - header) - (moved_cell - cell)).abs() < 0.5,
+        "the header moved by {} and the row by {}",
+        moved_header - header,
+        moved_cell - cell
+    );
+    // The edge of the tree and the rows stay where they are.
+    assert_eq!(left(&harness, "Folders"), 6.0);
+}
+
+#[test]
+fn the_ids_of_rows_follow_the_downloads_not_their_places() {
+    let mut world = World::new(mock());
+    world.state.show(QueueView::Folder("k1".to_string()));
+    world.out.clear();
+    let mut harness = harness(world, PAGE, None);
+    harness.run();
+    let node_id = |harness: &Harness<'_, World>, name: &str| {
+        harness
+            .get_by_role_and_label(Role::ListBoxOption, name)
+            .accesskit_node()
+            .locate()
+            .0
+            .0
+    };
+    let name = "lecture-recording-2026-11.mp4";
+    assert_eq!(
+        node_id(&harness, name),
+        list::row_id(id_of(102)).accesskit_id().0
+    );
+
+    // The first row goes, and the one under the pointer is still that download.
+    let world = harness.state_mut();
+    world.snapshot.folders[0].rows.remove(0);
+    let event = UiEvent::Snapshot(Arc::new(world.snapshot.clone()));
+    world.state.on_event(event, &mut Vec::new());
+    harness.run();
+    assert_eq!(
+        node_id(&harness, name),
+        list::row_id(id_of(102)).accesskit_id().0
+    );
+    harness.state_mut().out.clear();
+    harness
+        .get_by_role_and_label(Role::ListBoxOption, name)
+        .click();
+    harness.run();
+    assert_eq!(focus_sent(&harness.state().out), [Some(id_of(102))]);
+}
+
+#[test]
+fn an_empty_folder_says_what_to_do_and_an_empty_history_says_nothing() {
+    let hint = "Drop links here, or press Ctrl+V to paste them.";
+    let mut harness = harness(World::new(mock_empty()), PAGE, None);
+    harness.run();
+    assert!(painted_text(&harness).iter().any(|text| text.text == hint));
+
+    harness
+        .get_by_role_and_label(Role::TreeItem, "History")
+        .click();
+    harness.run();
+    assert!(painted_text(&harness).iter().all(|text| text.text != hint));
+    // The header is there in both.
+    harness.get_by_role_and_label(Role::Splitter, "Size");
+}
+
 /// Renders the states of `main.html` that the view draws to
 /// `target/gui-shots/<name of the mock's image>.png`, at the mock's size and
 /// at two pixels per point, for a person to put next to `target/mock-shots`.
@@ -408,7 +893,7 @@ fn screens() {
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/gui-shots");
     let screen = Screen { scale: 2.0, ..PAGE };
 
-    let shoot = |name: &str, theme: &str, density: &str, view: &str, lower: &str| {
+    let shoot = |name: &str, theme: &str, density: &str, view: &str, lower: &str, extra: &str| {
         let snapshot = if view == "empty" {
             mock_empty()
         } else {
@@ -424,48 +909,131 @@ fn screens() {
             "empty" => QueueView::Folder("k3".to_string()),
             _ => QueueView::Folder("k1".to_string()),
         });
+        match (view, extra) {
+            ("history", _) => world.select(gui_fixture::FIRST_HISTORY_ROW),
+            ("folder", "many") => {
+                // The three rows that the mock selects in its dialogs for several
+                // items; the last one clicked has the focus ring.
+                world.select("short-film-directors-cut.mp4");
+                world.toggle("family-trip-2025.mov");
+                world.toggle("sample-video-4k.mkv");
+            }
+            ("folder", _) => world.select(gui_fixture::ERROR_ROW),
+            _ => {}
+        }
         world.state.panes.details = matches!(lower, "shown" | "details");
         world.state.panes.log = matches!(lower, "shown" | "log");
+        let screen = if extra == "small" {
+            Screen {
+                width: 720.0,
+                height: 480.0,
+                ..screen
+            }
+        } else {
+            screen
+        };
         let mut harness = harness(world, screen, Some(renderer.clone()));
         harness.run();
+        if matches!(extra, "hover" | "press") {
+            // The pointer on the second row, pressed or not.
+            let over = harness
+                .get_by_role_and_label(Role::ListBoxOption, "documentary-s01e03-2160p.mkv")
+                .rect()
+                .center();
+            harness.hover_at(over);
+            harness.run();
+            if extra == "press" {
+                harness.drag_at(over);
+                harness.run();
+            }
+        }
         let image = renderer.draw(&harness).expect("draw");
-        assert_eq!((image.width, image.height), (2240, 1400));
+        assert_eq!(
+            (image.width as f32, image.height as f32),
+            (screen.width * 2.0, screen.height * 2.0)
+        );
         image
             .save_png(&dir.join(format!("main__{name}.png")))
             .expect("write the image");
     };
     for theme in ["dark", "light"] {
-        shoot(
-            &format!("theme-{theme}"),
-            theme,
-            "compact",
-            "folder",
-            "shown",
-        );
-        shoot(
-            &format!("theme-{theme}_density-comfortable"),
-            theme,
-            "comfortable",
-            "folder",
-            "shown",
-        );
-        for view in ["history", "empty"] {
-            shoot(
-                &format!("theme-{theme}_view-{view}"),
-                theme,
-                "compact",
-                view,
+        let states = [
+            (format!("theme-{theme}"), "compact", "folder", "shown", ""),
+            (
+                format!("theme-{theme}_density-comfortable"),
+                "comfortable",
+                "folder",
                 "shown",
-            );
-        }
-        for lower in ["details", "log", "hidden"] {
-            shoot(
-                &format!("theme-{theme}_lower-{lower}"),
-                theme,
+                "",
+            ),
+            (
+                format!("theme-{theme}_view-history"),
+                "compact",
+                "history",
+                "shown",
+                "",
+            ),
+            (
+                format!("theme-{theme}_view-empty"),
+                "compact",
+                "empty",
+                "shown",
+                "",
+            ),
+            (
+                format!("theme-{theme}_lower-details"),
                 "compact",
                 "folder",
-                lower,
-            );
+                "details",
+                "",
+            ),
+            (
+                format!("theme-{theme}_lower-log"),
+                "compact",
+                "folder",
+                "log",
+                "",
+            ),
+            (
+                format!("theme-{theme}_lower-hidden"),
+                "compact",
+                "folder",
+                "hidden",
+                "",
+            ),
+            // Not images of the mock: three rows selected, a row under the pointer
+            // and pressed, and the smallest window.
+            (
+                format!("theme-{theme}_selection-many"),
+                "compact",
+                "folder",
+                "shown",
+                "many",
+            ),
+            (
+                format!("theme-{theme}_row-hover"),
+                "compact",
+                "folder",
+                "shown",
+                "hover",
+            ),
+            (
+                format!("theme-{theme}_row-press"),
+                "compact",
+                "folder",
+                "shown",
+                "press",
+            ),
+            (
+                format!("theme-{theme}_size-720x480"),
+                "compact",
+                "folder",
+                "shown",
+                "small",
+            ),
+        ];
+        for (name, density, view, lower, extra) in &states {
+            shoot(name, theme, density, view, lower, extra);
         }
     }
 }

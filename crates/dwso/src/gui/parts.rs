@@ -2,9 +2,11 @@
 //! states, a pane title, a splitter, a button that holds an icon, and text that
 //! is cut at a width. Each paints from the tokens of the look it is given.
 
+use crate::download::task::DownloadStatus;
 use crate::gui::fonts::STRONG;
 use crate::gui::icons::{self, Icon};
 use crate::gui::style::Look;
+use crate::gui::style::colour::Oklch;
 use crate::gui::style::tokens::{
     FOCUS_RING, HAIRLINE, ICON_SIZE, RADIUS_MD, SELECTION_BAR, SPACE_3, SPLITTER_SIZE,
 };
@@ -75,6 +77,41 @@ pub fn row_background(painter: &Painter, rect: Rect, look: &Look, selected: bool
     } else if row.hovered() {
         painter.rect_filled(rect, 0.0, p.hover.to_color32());
     }
+}
+
+/// The symbol of a status; each has its own shape, so that colour is not the
+/// only cue.
+pub fn status_icon(status: DownloadStatus) -> Icon {
+    match status {
+        DownloadStatus::Pending => Icon::Pending,
+        DownloadStatus::Downloading => Icon::Downloading,
+        DownloadStatus::Paused => Icon::Paused,
+        DownloadStatus::Completed => Icon::Completed,
+        DownloadStatus::Error => Icon::Error,
+        DownloadStatus::Deleted => Icon::Deleted,
+    }
+}
+
+pub fn status_colour(look: &Look, status: DownloadStatus) -> Oklch {
+    let p = look.palette;
+    match status {
+        DownloadStatus::Pending => p.status_pending,
+        DownloadStatus::Downloading => p.status_downloading,
+        DownloadStatus::Paused => p.status_paused,
+        DownloadStatus::Completed => p.status_completed,
+        DownloadStatus::Error => p.status_error,
+        DownloadStatus::Deleted => p.status_deleted,
+    }
+}
+
+/// The ring of a part that has the keyboard focus, drawn inside it.
+pub fn focus_ring(painter: &Painter, rect: Rect, look: &Look) {
+    painter.rect_stroke(
+        rect,
+        0.0,
+        Stroke::new(FOCUS_RING, look.palette.accent.to_color32()),
+        StrokeKind::Inside,
+    );
 }
 
 /// The title of a pane: bold muted text and a line under it that takes the

@@ -4,20 +4,20 @@
 //! test reads them.
 
 pub mod layout;
+pub mod list;
 mod tree;
 
-use crate::download::task::{DownloadStatus, format_duration};
 use crate::gui::notice;
 use crate::gui::parts::{self, Axis};
+use crate::gui::selection::Selection;
 use crate::gui::style::Look;
 use crate::gui::style::tokens::{HAIRLINE, SPACE_3};
 use crate::ui::intent::{Intent, Notice, UiEvent};
 use crate::ui::queue_view::QueueView;
 use crate::ui::snapshot::{Row, Snapshot};
-use crate::util::format::format_speed;
-use crate::util::i18n::Translator;
-use egui::{Align, Id, Rect, ScrollArea, Ui, UiBuilder, pos2, vec2};
+use egui::{Align, Id, Rect, Ui, pos2, vec2};
 use layout::Panes;
+use list::Columns;
 
 /// What a frame asks of the window that owns it.
 #[derive(Debug)]
@@ -33,6 +33,8 @@ pub struct ViewState {
     pub view: QueueView,
     pub notice: Option<Notice>,
     pub panes: Panes,
+    pub columns: Columns,
+    pub selection: Selection,
 }
 
 impl Default for ViewState {
@@ -42,6 +44,8 @@ impl Default for ViewState {
             view: QueueView::Folder(String::new()),
             notice: None,
             panes: Panes::default(),
+            columns: Columns::default(),
+            selection: Selection::new(QueueView::Folder(String::new())),
         }
     }
 }
@@ -56,7 +60,16 @@ pub struct Frame<'a> {
 impl ViewState {
     /// Shows another folder, or History.
     pub fn show(&mut self, view: QueueView) {
+        self.selection.set_view(view.clone());
         self.view = view;
+    }
+
+    /// Tells the core which row has the focus, when that changed since the
+    /// last time. The details and the log of the window follow it.
+    pub fn report_focus(&mut self, out: &mut Vec<Output>) {
+        if let Some(focus) = self.selection.take_focus_change() {
+            out.push(Output::Intent(Intent::Focus(focus)));
+        }
     }
 
     /// Takes in what the core reported. The window passes every event here,
@@ -64,22 +77,28 @@ impl ViewState {
     pub fn on_event(&mut self, event: UiEvent, out: &mut Vec<Output>) {
         match event {
             UiEvent::Snapshot(snapshot) => {
-                let QueueView::Folder(selected) = &self.view else {
-                    return;
+                let missing = match &self.view {
+                    QueueView::Folder(selected) => {
+                        !snapshot.folders.iter().any(|f| &f.id == selected)
+                    }
+                    QueueView::History => false,
                 };
-                if snapshot.folders.iter().any(|f| &f.id == selected) {
-                    return;
+                if missing {
+                    // The selected folder was deleted, or none was selected yet.
+                    let fallback = snapshot
+                        .folders
+                        .iter()
+                        .find(|f| f.is_default)
+                        .or_else(|| snapshot.folders.first());
+                    if let Some(folder) = fallback {
+                        self.show(QueueView::Folder(folder.id.clone()));
+                        out.push(Output::Intent(Intent::SelectFolder(folder.id.clone())));
+                    }
                 }
-                // The selected folder was deleted, or none was selected yet.
-                let fallback = snapshot
-                    .folders
-                    .iter()
-                    .find(|f| f.is_default)
-                    .or_else(|| snapshot.folders.first());
-                if let Some(folder) = fallback {
-                    self.show(QueueView::Folder(folder.id.clone()));
-                    out.push(Output::Intent(Intent::SelectFolder(folder.id.clone())));
-                }
+                // Rows come and go with every snapshot: the selection drops
+                // those that are gone, and the focus may have to move.
+                self.selection.reconcile(rows_of(&snapshot, &self.view));
+                self.report_focus(out);
             }
             UiEvent::Notice(notice) => self.notice = Some(notice),
             _ => {}
@@ -87,26 +106,8 @@ impl ViewState {
     }
 }
 
-fn status_text(t: &Translator, status: DownloadStatus) -> String {
-    t.t(match status {
-        DownloadStatus::Pending => "gui-status-pending",
-        DownloadStatus::Downloading => "gui-status-downloading",
-        DownloadStatus::Paused => "gui-status-paused",
-        DownloadStatus::Completed => "gui-status-completed",
-        DownloadStatus::Error => "gui-status-error",
-        DownloadStatus::Deleted => "gui-status-deleted",
-    })
-}
-
-fn percent_text(row: &Row) -> String {
-    match row.size {
-        Some(size) if size > 0 => format!("{}%", (row.downloaded.min(size) * 100 / size)),
-        _ => String::new(),
-    }
-}
-
 /// The rows that the selected tree node shows.
-fn rows_of<'a>(snapshot: &'a Snapshot, view: &QueueView) -> &'a [Row] {
+pub fn rows_of<'a>(snapshot: &'a Snapshot, view: &QueueView) -> &'a [Row] {
     match view {
         QueueView::Folder(id) => snapshot
             .folders
@@ -158,24 +159,7 @@ pub fn window(ui: &mut Ui, frame: &mut Frame<'_>) {
 
     tree::show(ui, regions.tree, frame);
 
-    // Until the list has a view of its own it is plain text.
-    ui.painter()
-        .rect_filled(regions.list, 0.0, p.field.to_color32());
-    ui.scope_builder(UiBuilder::new().max_rect(regions.list), |ui| {
-        let rows = rows_of(frame.snapshot, &frame.state.view);
-        ScrollArea::both().auto_shrink(false).show(ui, |ui| {
-            egui::Grid::new("rows").striped(true).show(ui, |ui| {
-                for row in rows {
-                    ui.label(&row.name);
-                    ui.label(status_text(t, row.shown_status()));
-                    ui.label(percent_text(row));
-                    ui.label(row.speed.map(format_speed).unwrap_or_default());
-                    ui.label(row.remaining.map(format_duration).unwrap_or_default());
-                    ui.end_row();
-                }
-            });
-        });
-    });
+    list::show(ui, regions.list, frame);
 
     // Until the status bar has a view of its own it shows the notice as text.
     if let Some(notice) = &frame.state.notice {
@@ -196,6 +180,7 @@ pub fn window(ui: &mut Ui, frame: &mut Frame<'_>) {
     }
 
     splitters(ui, frame, &regions);
+    frame.state.report_focus(frame.out);
 }
 
 /// The splitters come after the regions, so that their hit areas are above
