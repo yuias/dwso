@@ -21,17 +21,20 @@ found.
 are left out keep their default, and unknown keys are ignored without a
 warning. `dwso config show` prints the configuration as dwso read it.
 
-Most settings are read at startup; the TUI marks the ones that need a restart.
-The download limits apply while dwso runs when they are changed in the TUI or,
-for the application-wide ones, with `dwso config set`. A lowered limit stops no
-running download; no new one starts until fewer run than the limit allows.
-`R` on a Settings tab reloads `config.toml` while no download is active. The
-language applies at once.
+Most settings are read at startup; the TUI marks the ones that need a restart,
+and the window names them after you save. The download limits apply while dwso runs when they are changed in the
+window, in the TUI or, for the application-wide ones, with `dwso config set`. A
+lowered limit stops no running download; no new one starts until fewer run than
+the limit allows. `R` on a TUI Settings tab, and Reload config in the window's
+Settings (available while the settings have no unsaved changes), reload
+`config.toml` while no download is active. The language applies at once.
 
 ## The window
 
 The `[gui]` table sets the look of the window and what closing it does. The TUI
-ignores it; `general.theme` is the TUI's palette.
+ignores it. `general.theme` is a setting of the TUI only: the window never reads
+it and takes its theme from `gui.theme`, and the TUI has one palette, which every
+value of `general.theme` gives.
 
 | Key | Values | Default |
 |-----|--------|---------|
@@ -75,8 +78,9 @@ it saves `config.toml`.
 ## Files that cannot be read
 
 If `config.toml` or `queue.json` cannot be parsed, dwso prints the error with
-the file and, for `config.toml`, the line. The TUI then exits with code 1, so
-you never work on defaults without noticing. The daemon and the read-only
+the file and, for `config.toml`, the line. The window and the TUI then exit with
+code 1, so you never work on defaults without noticing; the window shows the
+message in a message box when it was started without a console. The daemon and the read-only
 commands run with the defaults and an empty queue, but refuse every change
 that would save over the broken file. `dwso import config` and
 `dwso test reset-config` replace `config.toml` even when it is broken.
@@ -84,7 +88,7 @@ that would save over the broken file. `dwso import config` and
 ## Replacing the configuration
 
 `dwso import config --input FILE` and `dwso test reset-config` replace the
-whole `config.toml`. Both are refused while a TUI or daemon runs.
+whole `config.toml`. Both are refused while a window, TUI or daemon runs.
 
 Queued downloads refer to their folder by its key, so the folder named
 `default` must survive the replacement. `--default-folder` controls this:

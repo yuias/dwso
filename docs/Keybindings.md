@@ -1,8 +1,12 @@
 # Keybindings
 
-Every keyboard shortcut in the TUI, the screens ("contexts") each one works in,
-and how to change them. The `?` help screen in the app lists the current
-bindings.
+The window and the TUI have their own keys. The keys of the window are fixed and
+are listed in [The window](#the-window). The `[keybindings]` table of
+`config.toml` changes the keys of the TUI only; the window ignores it.
+
+The rest of this page covers the TUI: every keyboard shortcut, the screens
+("contexts") each one works in, and how to change them. The `?` help screen in
+the TUI lists the current bindings.
 
 ## Contexts
 
@@ -144,3 +148,48 @@ A key is written as a string:
 
 The log (`dwso logs`) shows the warnings for unknown actions, invalid keys and
 conflicts.
+
+## The window
+
+These keys cannot be changed. Press F1 in the window for the list. A key goes to
+one place only: a text field that has the focus (the search of History, the
+limit box, a field of a dialog) first, then an open dialog, then an open menu,
+then the window. An open dialog reads its own keys: Enter presses its default
+button and Esc closes it.
+
+| Key | Command | What it does |
+|-----|---------|--------------|
+| `Ctrl+N` | Add download | Opens the Add dialog for the selected folder; in History, for the folder that was selected last |
+| `Ctrl+V` | Paste links | Adds the URLs on the clipboard to that folder. In a text field it pastes text |
+| `Space` | Start or pause | Acts on the selected downloads of a folder: pauses them if the row with the focus is running, otherwise starts those that are Pending, Paused or in Error |
+| `Delete` | Delete | Asks, then moves the selected downloads of a folder to History |
+| `Ctrl+Z` | Undo | Restores the last delete (up to ten, newest first) |
+| `F2` | Edit | Edits the selected downloads of a folder; not in History |
+| `Ctrl+C` | Copy URL | Copies the URLs of the selected rows, one per line, also in History. In a text field it copies text |
+| `Alt+Up`, `Alt+Down` | Move up, Move down | Moves the selected downloads one place in the queue of their folder |
+| `Ctrl+A` | Select all | Selects every row that the list shows |
+| `Esc` | Clear selection | An open menu or dialog takes the key first |
+| `Tab`, `Shift+Tab` | Next pane, previous pane | Moves the keys between the tree, the list, and the details and the log while they are shown |
+| `Ctrl+,` | Settings | Opens the Settings dialog |
+| `F1` | Keyboard shortcuts | Opens the list of keys |
+| `Ctrl+Q` | Quit | Quits; with `on_close = "ask"` it asks first while a download is running ([`[gui]`](Configuration.md#the-window)) |
+| `F10`, a tap on `Alt` | Menu | Opens the File menu |
+
+Movement keys act in the pane that has the keys. A click in a pane gives it the
+keys.
+
+| Key | List | Tree |
+|-----|------|------|
+| `Up`, `Down` | Move the selection one row; with `Shift`, extend it | Show the previous or next folder, History last |
+| `Home`, `End` | First or last row | First or last item |
+| `Page Up`, `Page Down` | Move by a page | Move by a page of items |
+
+The details and the log have no keys; they scroll with the mouse wheel. In the
+list, `Ctrl`+click adds a row to the selection or removes it and `Shift`+click
+extends it to the clicked row.
+
+While a menu is open, `Up` and `Down` move through its items, `Home` and `End`
+go to the first and the last, `Left` and `Right` switch to the neighbouring menu
+or open and close the Change folder submenu, `Enter` and `Space` run the item,
+and `Esc`, `F10` and a tap on `Alt` close it. Move to top, Move to bottom, Retry
+and Open download folder are in the menus and have no key.

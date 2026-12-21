@@ -1,8 +1,8 @@
 # Add to dwso: Chrome extension
 
 Adds "Add ... to dwso" entries to Chrome's right-click menu for links, pages,
-images, video, audio and selected URLs. The URL goes to a running dwso (the TUI
-or the daemon).
+images, video, audio and selected URLs. The URL goes to a running dwso (the
+window, the TUI or the daemon).
 
 ```
 Chrome extension --(Native Messaging)--> dwso-bridge.exe --(control pipe)--> dwso
@@ -11,8 +11,8 @@ Chrome extension --(Native Messaging)--> dwso-bridge.exe --(control pipe)--> dws
 The extension calls the native host `com.dwso.bridge` once per click with
 `chrome.runtime.sendNativeMessage`, so `dwso-bridge.exe` runs only while a
 request is handled. Only `http`, `https`, `ftp` and `ftps` URLs are sent. When
-the TUI is running, URLs go to the folder selected there; the headless daemon
-puts them in the `default` folder. A
+the window or the TUI is running, URLs go to the folder selected there; the
+headless daemon puts them in the `default` folder. A
 successful add is silent; errors, including "dwso is not running" and a missing
 native host, are shown as a notification.
 
