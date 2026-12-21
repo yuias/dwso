@@ -477,7 +477,11 @@ impl Settings {
         // is cut.
         let label_width = Form::label_column(ui, &labels, SETTING_LABEL_WIDTH)
             .max((Form::label_column(ui, &files, 0.0) + SPACE_5).min(ui.available_width() / 2.0));
-        let form = Form { look, label_width };
+        let form = Form {
+            look,
+            label_width,
+            reveal: self.reveal > 0,
+        };
 
         // The slot is as wide as the word it holds, and not narrower than the
         // mock's. Its `ch` is measured in its own, smaller text size.

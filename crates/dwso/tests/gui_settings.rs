@@ -2352,6 +2352,242 @@ fn a_long_script_name_is_cut_in_its_label_and_does_not_widen_the_column() {
     );
 }
 
+// ---------------------------------------------------------------------------
+// Review of the first fixes.
+// ---------------------------------------------------------------------------
+
+#[test]
+fn a_refusal_after_the_unlock_does_not_move_a_user_who_has_edited_since() {
+    let mut harness = in_state("unlocked");
+    // The user went on: another tab, another field.
+    click_tab(&mut harness, "General");
+    harness
+        .get_by_role_and_label(Role::CheckBox, "Skip download preview")
+        .click();
+    harness.run();
+    let event = reply(
+        1,
+        Err(refusal(
+            "limits do not fit",
+            Some(SettingsTarget::App(
+                ApplicationSettingsField::MaxActiveFolders,
+            )),
+        )),
+    );
+    harness.state_mut().state.on_event(event, &mut Vec::new());
+    harness.run();
+    assert_eq!(settings(&harness).tab(), Tab::General, "the tab moved");
+    // The text is in the note, and the tab that holds the field is marked.
+    assert!(
+        painted_text(&harness)
+            .iter()
+            .any(|text| text.text.contains("limits do not fit")),
+        "the refusal is not shown"
+    );
+    let tab = harness.get_by_role_and_label(Role::Tab, "Downloads").rect();
+    assert!(
+        painted_icon_textures(&harness)
+            .iter()
+            .any(|(rect, _)| tab.contains_rect(*rect)),
+        "the tab has no mark"
+    );
+    // A refusal for a draft that was not edited since still takes the user
+    // to the field.
+    let mut harness = in_state("waiting");
+    let event = reply(
+        1,
+        Err(refusal(
+            "limits do not fit",
+            Some(SettingsTarget::App(
+                ApplicationSettingsField::MaxActiveFolders,
+            )),
+        )),
+    );
+    harness.state_mut().state.on_event(event, &mut Vec::new());
+    harness.run();
+    assert_eq!(settings(&harness).tab(), Tab::Downloads);
+}
+
+#[test]
+fn a_folder_created_after_the_first_request_has_its_edits_in_the_second() {
+    use dwso::ui::commands::Command;
+    let mut harness = in_state("unlocked");
+    harness
+        .state_mut()
+        .state
+        .on_event(folder_created("k4"), &mut Vec::new());
+    harness.run();
+    // Its name is selected and focused: typing replaces it.
+    harness.key_press(Key::A);
+    harness
+        .get_by_role_and_label(Role::TextInput, "Name")
+        .type_text("Fresh");
+    harness.run();
+    // A folder that went away since is no more in the request than the new
+    // one was.
+    harness
+        .state_mut()
+        .state
+        .on_event(UiEvent::FolderDeleted("k2".to_string()), &mut Vec::new());
+    harness.run();
+    press_ok(&mut harness);
+    let [_, (original, draft)] = applications(harness.state())[..] else {
+        panic!("a second request is expected");
+    };
+    let commands = settings_commands(original, draft);
+    assert!(
+        commands.iter().any(|command| matches!(
+            command,
+            Command::UpdateFolderName { folder_id, value } if folder_id == "k4" && value == "Fresh"
+        )),
+        "the new folder's name is not in the request: {commands:?}"
+    );
+    assert!(original.folders.keys().eq(draft.folders.keys()));
+}
+
+#[test]
+fn a_field_that_gets_the_focus_through_an_error_is_scrolled_into_view_in_a_small_window() {
+    let small = Screen {
+        width: 720.0,
+        height: 480.0,
+        ..PAGE
+    };
+    let build = || {
+        let mut world = open_world("en");
+        world.snapshot.active = false;
+        let mut harness = harness(world, small, None);
+        harness.run();
+        harness
+    };
+    // The message under a field is as much in sight as the field.
+    let message_in_view = |harness: &Harness<'_, World>, text: &str| {
+        let footer = harness.get_by_role_and_label(Role::Button, "OK").rect();
+        painted_text(harness)
+            .iter()
+            .find(|painted| painted.text.contains(text))
+            .is_some_and(|painted| painted.rect.bottom() <= footer.top())
+    };
+    let in_view = |harness: &Harness<'_, World>, role: Role, name: &str| {
+        // A control that is not in the tree at all is out of sight too.
+        let Some(field) = harness.query_by_role_and_label(role, name) else {
+            return false;
+        };
+        let field = field.rect();
+        let top = harness.get_by_role_and_label(Role::Tab, "Folders").rect();
+        let footer = harness.get_by_role_and_label(Role::Button, "OK").rect();
+        field.top() >= top.bottom() && field.bottom() <= footer.top()
+    };
+
+    // A wrong number in a folder's own limit. The box is typed into where
+    // the wheel has scrolled the editor to.
+    let mut harness = build();
+    click_tab(&mut harness, "Folders");
+    choose_folder(&mut harness, "Music");
+    let wheel = |harness: &mut Harness<'_, World>, lines: f32| {
+        let name = harness
+            .get_by_role_and_label(Role::TextInput, "Name")
+            .rect();
+        harness.hover_at(name.center());
+        harness.event(egui::Event::MouseWheel {
+            unit: egui::MouseWheelUnit::Point,
+            delta: egui::vec2(0.0, lines),
+            phase: egui::TouchPhase::Move,
+            source: egui::MouseWheelSource::Wheel,
+            modifiers: egui::Modifiers::NONE,
+        });
+        harness.run_steps(10);
+    };
+    wheel(&mut harness, -400.0);
+    type_into(&mut harness, "Max concurrent", "abc");
+    // The editor stays scrolled down, so the box is above the view.
+    choose_folder(&mut harness, "Movies");
+    press_ok(&mut harness);
+    harness.run_steps(10);
+    assert!(
+        in_view(&harness, Role::TextInput, "Max concurrent"),
+        "the box with the wrong number is out of sight"
+    );
+    assert!(
+        message_in_view(&harness, "Invalid number"),
+        "the message of the wrong number is out of sight"
+    );
+
+    // A refusal of a field at the bottom of a tab, and of the editor.
+    let cases = [
+        (
+            "Downloads",
+            SettingsTarget::App(ApplicationSettingsField::ReferrerPolicy),
+            Role::ComboBox,
+            "Referrer policy",
+        ),
+        (
+            "Folders",
+            SettingsTarget::Folder(
+                "k2".to_string(),
+                dwso::ui::settings_fields::SettingsField::FolderReferrerPolicy,
+            ),
+            Role::ComboBox,
+            "Referrer policy",
+        ),
+    ];
+    for (tab, target, role, name) in cases {
+        let mut harness = build();
+        click_tab(&mut harness, "Downloads");
+        type_into(&mut harness, "Retry count", "7");
+        click_tab(&mut harness, tab);
+        press_ok(&mut harness);
+        let event = answer(
+            harness.state(),
+            Err(refusal("not accepted", Some(target.clone()))),
+        );
+        harness.state_mut().state.on_event(event, &mut Vec::new());
+        harness.run_steps(10);
+        assert!(
+            in_view(&harness, role, name),
+            "{target:?}: the field is out of sight"
+        );
+        assert!(
+            message_in_view(&harness, "not accepted"),
+            "{target:?}: the message is out of sight"
+        );
+    }
+}
+
+#[test]
+fn a_new_folder_that_the_window_asked_for_is_not_asked_for_again_when_the_dialog_was_open() {
+    let mut world = World::new(mock());
+    world.state.show(QueueView::Folder("k1".to_string()));
+    let mut harness = harness_of(world);
+    harness
+        .get_by_role_and_label(Role::Button, "New folder")
+        .click();
+    harness.run();
+    // The settings are open before the answer comes.
+    harness
+        .state_mut()
+        .state
+        .open_settings(mock_config(), mock_script_files(), fonts());
+    harness.run();
+    harness
+        .state_mut()
+        .state
+        .on_event(folder_created("k4"), &mut Vec::new());
+    harness.run();
+    click_last_button(&mut harness, "Cancel");
+    assert!(harness.state().state.dialog.is_none());
+    // A folder that the dialog itself asked for, whose answer comes late, does
+    // not bring the dialog back.
+    harness
+        .state_mut()
+        .state
+        .on_event(folder_created("k5"), &mut Vec::new());
+    harness.run();
+    assert!(
+        harness.state().state.dialog.is_none(),
+        "the dialog came back for a folder that the window did not ask for"
+    );
+}
+
 /// Renders the states of `settings.html` to `target/gui-shots/<name of the
 /// mock's image>.png`, at the mock's size and at two pixels per point, for a
 /// person to put next to `target/mock-shots`. Run it with

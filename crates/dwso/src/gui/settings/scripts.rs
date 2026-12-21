@@ -50,6 +50,7 @@ impl Settings {
         let rows_form = Form {
             look,
             label_width: form.label_width - SPACE_4,
+            reveal: form.reveal,
         };
         form::at(ui, inner, |ui| {
             let (title, _) = ui.allocate_exact_size(vec2(inner.width(), control), Sense::hover());

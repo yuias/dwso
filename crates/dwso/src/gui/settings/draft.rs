@@ -272,7 +272,20 @@ impl Draft {
     /// again, but `sent` is not, becomes a difference too: the first request
     /// may set it, and the new one has to put it back.
     pub fn basis_after(&self, sent: &Config) -> Config {
-        merge(&self.original, &self.config, sent.clone())
+        let mut basis = merge(&self.original, &self.config, sent.clone());
+        // The folders are those of the original: one that was created since
+        // is in it as it is, so that what the draft changed in it is a
+        // difference, and one that was deleted is not.
+        basis
+            .folders
+            .retain(|id, _| self.original.folders.contains_key(id));
+        for (id, folder) in &self.original.folders {
+            basis
+                .folders
+                .entry(id.clone())
+                .or_insert_with(|| folder.clone());
+        }
+        basis
     }
 
     /// The core applied a request. Its differences, `sent` against `basis` (the

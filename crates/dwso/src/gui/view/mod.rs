@@ -756,6 +756,9 @@ impl ViewState {
                 script_files,
             } => match &mut self.dialog {
                 Some(Dialog::Settings(settings)) => {
+                    // The window's request for a folder is answered, however the
+                    // dialog came to be open.
+                    self.folder_wanted = false;
                     settings.on_folder_created(&id, &config, script_files);
                 }
                 // From the toolbar or the menu: the settings open on the new

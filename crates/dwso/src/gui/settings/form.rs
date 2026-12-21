@@ -44,6 +44,8 @@ pub struct Form<'a> {
     pub look: &'a Look,
     /// The width of the label column; the controls start after it and the gap.
     pub label_width: f32,
+    /// The field of an error is to be scrolled into view with its message.
+    pub reveal: bool,
 }
 
 impl<'a> Form<'a> {
@@ -135,6 +137,10 @@ impl<'a> Form<'a> {
             galley,
             egui::Color32::PLACEHOLDER,
         );
+        if self.reveal {
+            let field = Rect::from_min_max(controls.min, pos2(controls.max.x, rect.bottom()));
+            ui.scroll_to_rect(field, None);
+        }
     }
 
     /// A check box at the start of `controls`.

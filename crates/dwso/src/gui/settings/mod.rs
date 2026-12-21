@@ -95,6 +95,9 @@ struct Refused {
     /// The revision of the draft that was refused. The message goes with the
     /// next edit.
     revision: u64,
+    /// The dialog did not go to the field, because the user was busy with
+    /// something else: the note shows the text too.
+    in_note: bool,
 }
 
 /// A request that OK sent, and has no answer to yet.
@@ -110,6 +113,8 @@ struct Pending {
     /// difference between it and `sent`; when the answer is Ok exactly that
     /// becomes part of the original.
     basis: Config,
+    /// The revision of the draft when it was sent.
+    revision: u64,
     /// The wait is over: the dialog can be used again, and an answer that
     /// still comes is taken in as before.
     stalled: bool,
@@ -146,6 +151,9 @@ pub struct Settings {
     /// taken for those of the one before.
     serial: u64,
     focus: Option<(Id, u8)>,
+    /// Frames that the field of an error is scrolled into view for, with its
+    /// message: a window that is small hides it under the footer.
+    reveal: u8,
     /// The folder that the Folders tab shows.
     folder: Option<String>,
     /// The folder that the list showed as selected in the last frame, to see
@@ -225,6 +233,7 @@ impl Settings {
             popup: None,
             serial: 0,
             focus: None,
+            reveal: 0,
             folder: None,
             folder_seen: None,
             confirm: None,
@@ -286,7 +295,12 @@ impl Settings {
                 }
             }
             Err(error) => {
-                if self.at_a_field(&error)
+                // A user who has edited since is typing somewhere: the tab and
+                // the focus stay, or the rest of a word would land in another
+                // field.
+                let untouched = self.draft.revision() == answered.revision;
+                if untouched
+                    && self.at_a_field(&error)
                     && let Some(target) = &error.target
                 {
                     self.tab = Tab::of_target(target);
@@ -297,10 +311,12 @@ impl Settings {
                     if let Some(id) = field_id(target) {
                         self.focus = Some((id, FOCUS_FRAMES));
                     }
+                    self.reveal = FOCUS_FRAMES;
                 }
                 self.refused = Some(Refused {
                     problem: Problem::Refused(error),
                     revision: self.draft.revision(),
+                    in_note: !untouched,
                 });
                 Answer::Open
             }
@@ -338,6 +354,7 @@ impl Settings {
                 ..error
             }),
             revision: self.draft.revision(),
+            in_note: false,
         });
     }
 
@@ -362,9 +379,11 @@ impl Settings {
                 self.folder = Some(id.clone());
             }
             self.focus = Some((number_id(&error.field), FOCUS_FRAMES));
+            self.reveal = FOCUS_FRAMES;
             self.refused = Some(Refused {
                 problem: Problem::Number(error),
                 revision: self.draft.revision(),
+                in_note: false,
             });
             return false;
         }
@@ -388,6 +407,7 @@ impl Settings {
             since: now,
             sent: self.draft.config.clone(),
             basis: basis.clone(),
+            revision: self.draft.revision(),
             stalled: false,
         });
         out.push(Output::Intent(Intent::ApplySettings {
@@ -449,7 +469,8 @@ impl Settings {
     /// and the notices. The second is whether it is an error.
     fn note(&self, t: &Translator) -> Option<(String, bool)> {
         if let Some(Problem::Refused(error)) = self.problem()
-            && !self.at_a_field(error)
+            && (!self.at_a_field(error)
+                || self.refused.as_ref().is_some_and(|refused| refused.in_note))
         {
             return Some((localize_command_error(t, &error.error), true));
         }
@@ -656,6 +677,9 @@ impl Settings {
         let key = self.popup.as_mut().map(|popup| popup.show(ctx, look));
         self.close_list(key);
         self.confirm_delete(env);
+        if self.reveal > 0 {
+            self.reveal -= 1;
+        }
         let out = &mut *env.out;
         out.extend(self.outbox.drain(..).map(Output::Intent));
 
@@ -740,7 +764,11 @@ impl Settings {
                                 let labels = self.labels(t);
                                 let label_width =
                                     Form::label_column(ui, &labels, SETTING_LABEL_WIDTH);
-                                let form = Form { look, label_width };
+                                let form = Form {
+                                    look,
+                                    label_width,
+                                    reveal: self.reveal > 0,
+                                };
                                 match self.tab {
                                     Tab::General => self.general(ui, &form, t),
                                     Tab::Downloads => self.downloads(ui, &form, t),
