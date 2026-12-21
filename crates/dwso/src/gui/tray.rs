@@ -107,6 +107,8 @@ const ICON_ID: u32 = 1;
 /// while the window is destroyed.
 struct State {
     post: Box<dyn Fn(TrayCommand)>,
+    /// Sends a request to the notification area. A test puts its own in place.
+    shell: Cell<fn(NOTIFY_ICON_MESSAGE, &NOTIFYICONDATAW) -> bool>,
     /// The number of the broadcast message that Explorer sends after a restart.
     taskbar_created: u32,
     /// The icon is in the notification area.
@@ -120,6 +122,12 @@ struct State {
     labels: RefCell<Labels>,
     /// The menu is open. A second request for it meanwhile is ignored.
     in_menu: Cell<bool>,
+}
+
+fn notify_shell(message: NOTIFY_ICON_MESSAGE, data: &NOTIFYICONDATAW) -> bool {
+    // SAFETY: `data` is filled in and lives for the call; the window and the
+    // icon that it names are ours.
+    unsafe { Shell_NotifyIconW(message, data) }.as_bool()
 }
 
 impl State {
@@ -144,10 +152,7 @@ impl State {
         message: NOTIFY_ICON_MESSAGE,
         flags: NOTIFY_ICON_DATA_FLAGS,
     ) -> bool {
-        let data = self.data(hwnd, flags);
-        // SAFETY: `data` is filled in and lives for the call; the window and the
-        // icon are ours.
-        unsafe { Shell_NotifyIconW(message, &data) }.as_bool()
+        (self.shell.get())(message, &self.data(hwnd, flags))
     }
 
     /// Adds the icon, in the version whose messages [`callback`] reads.
@@ -164,10 +169,10 @@ impl State {
         added
     }
 
-    /// Adds the icon after `TaskbarCreated`. The same message comes when the
-    /// scale of the primary display changes, and the icon is still there then,
-    /// so that adding it again would fail; remove it first and ignore the
-    /// answer, which is false when Explorer has none.
+    /// Adds the icon when it may or may not be there: after `TaskbarCreated`,
+    /// which also comes when the scale of the primary display changes, and after
+    /// a request that failed. Adding an icon that is there would fail, so it is
+    /// removed first; the answer is false when Explorer has none, and ignored.
     fn add_again(&self, hwnd: HWND) -> bool {
         self.ready.set(false);
         self.notify(hwnd, NIM_DELETE, NIF_MESSAGE | NIF_ICON | NIF_TIP);
@@ -405,6 +410,7 @@ impl Tray {
         let taskbar_created = unsafe { RegisterWindowMessageW(w!("TaskbarCreated")) };
         let state = Rc::new(State {
             post,
+            shell: Cell::new(notify_shell),
             taskbar_created,
             ready: Cell::new(false),
             shell_used: Cell::new(false),
@@ -494,20 +500,21 @@ impl Tray {
         self.state.ready.get()
     }
 
-    /// Asks the notification area whether it still has the icon, which does not
-    /// change how the icon looks or what its tooltip says. `ready` goes stale
-    /// while Explorer is down, because nothing tells the program until it is
-    /// back, so this is asked before the window is hidden.
+    /// Makes sure that the icon is in the notification area, which is asked
+    /// before the window is hidden. `ready` goes stale while Explorer is down,
+    /// because nothing tells the program until it is back. The request does not
+    /// change the icon. If it fails, the icon is added again, so that one failure
+    /// does not keep the window from being hidden from then on.
     pub fn verify(&self) -> bool {
-        if !self.ready() {
-            return false;
+        let state = &self.state;
+        if state.ready.get() && state.notify(self.hwnd, NIM_MODIFY, NIF_MESSAGE | NIF_SHOWTIP) {
+            return true;
         }
-        let present = self.state.notify(self.hwnd, NIM_MODIFY, NIF_MESSAGE);
-        if !present {
-            tracing::warn!("the icon is not in the notification area any more");
-            self.state.ready.set(false);
+        let added = state.add_again(self.hwnd);
+        if !added {
+            tracing::warn!("the icon is not in the notification area and cannot be added");
         }
-        present
+        added
     }
 
     /// Closes the menu if it is open. `TrackPopupMenu` runs its own message
@@ -540,7 +547,8 @@ impl Tray {
         };
         let old = self.state.icon.replace(new);
         if self.ready() {
-            self.state.notify(self.hwnd, NIM_MODIFY, NIF_ICON);
+            self.state
+                .notify(self.hwnd, NIM_MODIFY, NIF_ICON | NIF_SHOWTIP);
         }
         // SAFETY: the old icon is no longer set anywhere, as the call has returned.
         let _ = unsafe { DestroyIcon(old) };
@@ -682,6 +690,38 @@ mod tests {
         tray.state.ready.set(true);
         drop(tray);
         assert!(posted.borrow().is_empty());
+
+        // A notification area that refuses one request while it has the icon: the
+        // icon is added again, and the check answers yes, then and later.
+        thread_local! {
+            static HAS_ICON: Cell<bool> = const { Cell::new(true) };
+            static REFUSE: Cell<bool> = const { Cell::new(true) };
+            static DOWN: Cell<bool> = const { Cell::new(false) };
+        }
+        let tray = make();
+        tray.state.ready.set(true);
+        tray.state.shell.set(|message, _| {
+            if DOWN.get() {
+                return false;
+            }
+            match message {
+                NIM_ADD => !HAS_ICON.replace(true),
+                NIM_DELETE => HAS_ICON.replace(false),
+                NIM_MODIFY => HAS_ICON.get() && !REFUSE.replace(false),
+                _ => HAS_ICON.get(),
+            }
+        });
+        assert!(tray.verify());
+        assert!(tray.ready());
+        assert!(tray.verify());
+        // Without Explorer the answer is no, and yes again once it is back.
+        DOWN.set(true);
+        assert!(!tray.verify());
+        assert!(!tray.ready());
+        DOWN.set(false);
+        assert!(tray.verify());
+        drop(tray);
+        assert!(!HAS_ICON.get());
     }
 
     #[test]
