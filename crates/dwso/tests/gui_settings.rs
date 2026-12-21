@@ -8,6 +8,7 @@ mod gui_fixture;
 mod offscreen;
 
 use dwso::app::config::{Config, Gui};
+use dwso::gui::close::CloseSource;
 use dwso::gui::dialogs::Dialog;
 use dwso::gui::settings::draft::Tab;
 use dwso::gui::view::Output;
@@ -112,12 +113,30 @@ fn applications(world: &World) -> Vec<(&Config, &Config)> {
         .out
         .iter()
         .filter_map(|output| match output {
-            Output::Intent(Intent::ApplySettings { original, draft }) => {
-                Some((&**original, &**draft))
-            }
+            Output::Intent(Intent::ApplySettings {
+                original, draft, ..
+            }) => Some((&**original, &**draft)),
             _ => None,
         })
         .collect()
+}
+
+/// The numbers of the requests that OK sent, in order.
+fn request_numbers(world: &World) -> Vec<u64> {
+    world
+        .out
+        .iter()
+        .filter_map(|output| match output {
+            Output::Intent(Intent::ApplySettings { request, .. }) => Some(*request),
+            _ => None,
+        })
+        .collect()
+}
+
+/// The answer of the core to the request that OK sent last.
+fn answer(world: &World, result: Result<(), SettingsError>) -> UiEvent {
+    let request = *request_numbers(world).last().expect("OK sent a request");
+    UiEvent::SettingsApplied { request, result }
 }
 
 #[test]
@@ -234,9 +253,8 @@ fn two_changes_and_ok_send_one_request_with_exactly_these_differences_and_wait_f
     // The answer closes the dialog, and the notice that follows it is the
     // window's, not the dialog's.
     let world = harness.state_mut();
-    world
-        .state
-        .on_event(UiEvent::SettingsApplied(Ok(())), &mut Vec::new());
+    let event = answer(world, Ok(()));
+    world.state.on_event(event, &mut Vec::new());
     assert!(world.state.dialog.is_none());
     world.state.on_event(
         UiEvent::Notice(dwso::ui::intent::Notice::RestartRequired(vec![
@@ -264,9 +282,8 @@ fn a_refused_draft_marks_its_tab_and_shows_the_text_at_its_field() {
         )),
     };
     let world = harness.state_mut();
-    world
-        .state
-        .on_event(UiEvent::SettingsApplied(Err(error)), &mut Vec::new());
+    let event = answer(world, Err(error));
+    world.state.on_event(event, &mut Vec::new());
     harness.run();
 
     // The tab that holds the field is shown, with the text under the field.
@@ -279,7 +296,11 @@ fn a_refused_draft_marks_its_tab_and_shows_the_text_at_its_field() {
     let field = harness.get_by_role_and_label(Role::TextInput, "Max active folders");
     let (field, message) = (field.rect(), message.rect);
     assert!(message.top() >= field.bottom() && message.top() - field.bottom() < 8.0);
-    assert_eq!(message.left().round(), field.left().round());
+    // The refused field has the keyboard focus, and the node of a field that is
+    // being edited is its text, inside the border: the left edge of the
+    // column is that of a field that is not.
+    let column = harness.get_by_role_and_label(Role::TextInput, "Retry count");
+    assert_eq!(message.left().round(), column.rect().left().round());
     // The dialog is not locked by a refusal: the change can be fixed and sent.
     assert!(!settings(&harness).is_applying());
     // The tab has a mark, which is an icon of its own.
@@ -327,9 +348,8 @@ fn a_refusal_that_no_row_shows_is_in_the_note_and_none_is_silent() {
             target,
         };
         let world = harness.state_mut();
-        world
-            .state
-            .on_event(UiEvent::SettingsApplied(Err(error)), &mut Vec::new());
+        let event = answer(world, Err(error));
+        world.state.on_event(event, &mut Vec::new());
         // A refusal needs a request that it answers.
         harness.run();
         let painted = painted_text(&harness);
@@ -1217,10 +1237,9 @@ fn a_refusal_of_a_folder_shows_its_text_at_the_field_of_that_folder() {
     click_tab(&mut harness, "General");
     type_into_skip_preview(&mut harness);
     press_ok(&mut harness);
-    harness
-        .state_mut()
-        .state
-        .on_event(UiEvent::SettingsApplied(Err(error)), &mut Vec::new());
+    let world = harness.state_mut();
+    let event = answer(world, Err(error));
+    world.state.on_event(event, &mut Vec::new());
     harness.run();
     assert_eq!(settings(&harness).tab(), Tab::Folders);
     let message = painted_text(&harness)
@@ -1294,6 +1313,1043 @@ fn header_values_of_a_folder_are_masked_in_text_tooltip_and_name() {
             );
         }
     }
+}
+
+// ---------------------------------------------------------------------------
+// What a request of OK does in each state of the dialog.
+// ---------------------------------------------------------------------------
+
+fn refusal(text: &str, target: Option<SettingsTarget>) -> SettingsError {
+    SettingsError {
+        error: CommandError::ValidationFailed {
+            error: text.to_string(),
+        },
+        target,
+    }
+}
+
+fn reply(request: u64, result: Result<(), SettingsError>) -> UiEvent {
+    UiEvent::SettingsApplied { request, result }
+}
+
+/// The dialog with 5 typed into Retry count, which the config has as 3, and
+/// OK pressed as the state says.
+fn in_state(state: &str) -> Harness<'static, World> {
+    let mut harness = harness_of(open_world("en"));
+    click_tab(&mut harness, "Downloads");
+    type_into(&mut harness, "Retry count", "5");
+    match state {
+        "none" => {}
+        "waiting" => press_ok(&mut harness),
+        "unlocked" => {
+            press_ok(&mut harness);
+            harness.run_steps(50);
+        }
+        "refused" => {
+            press_ok(&mut harness);
+            let event = reply(1, Err(refusal("refused", None)));
+            harness.state_mut().state.on_event(event, &mut Vec::new());
+            harness.run();
+        }
+        other => panic!("no state {other}"),
+    }
+    harness
+}
+
+/// What the window shows of the dialog and the status bar, in one line.
+fn picture(harness: &Harness<'_, World>) -> String {
+    let world = harness.state();
+    let notice = match &world.state.notice {
+        None => "none",
+        Some(notice) if notice.is_error() => "error",
+        Some(_) => "info",
+    };
+    let sent = request_numbers(world).len();
+    // The text of the refusal that the test sent last, wherever it is shown.
+    let text = if painted_text(harness)
+        .iter()
+        .any(|text| text.text.contains("refused now") || text.text.contains(": foreign"))
+    {
+        " text=shown"
+    } else {
+        ""
+    };
+    match &world.state.dialog {
+        Some(Dialog::Settings(settings)) => {
+            let draft = settings.draft();
+            format!(
+                "open applying={} retry={} original={} folders={}/{} sent={sent} notice={notice}{text}",
+                settings.is_applying(),
+                draft.config.download.retry_count,
+                draft.original().download.retry_count,
+                draft.config.folders.len(),
+                draft.original().folders.len(),
+            )
+        }
+        _ => format!("closed sent={sent} notice={notice}{text}"),
+    }
+}
+
+#[test]
+fn every_event_is_taken_in_every_state_of_a_request() {
+    let hide = |harness: &mut Harness<'_, World>| {
+        let world = harness.state_mut();
+        world.snapshot.gui.on_close = "tray".to_string();
+        world
+            .state
+            .request_close(CloseSource::WindowButton, &world.snapshot, true);
+        harness.run();
+    };
+    // One row for each event: what it gives in the states none (nothing was
+    // sent), waiting, unlocked (the wait is over, the dialog is open and the
+    // answer still counts) and refused (answered with a refusal).
+    let rows: [(&str, [&str; 4]); 13] = [
+        (
+            "ok answer",
+            [
+                "open applying=false retry=5 original=3 folders=3/3 sent=0 notice=none",
+                "closed sent=1 notice=none",
+                "closed sent=1 notice=none",
+                "open applying=false retry=5 original=3 folders=3/3 sent=1 notice=none",
+            ],
+        ),
+        (
+            "refusal",
+            [
+                "open applying=false retry=5 original=3 folders=3/3 sent=0 notice=none text=shown",
+                "open applying=false retry=5 original=3 folders=3/3 sent=1 notice=none text=shown",
+                "open applying=false retry=5 original=3 folders=3/3 sent=1 notice=none text=shown",
+                "open applying=false retry=5 original=3 folders=3/3 sent=1 notice=none text=shown",
+            ],
+        ),
+        (
+            "settings after a reload",
+            [
+                "open applying=false retry=5 original=3 folders=3/3 sent=0 notice=none",
+                "open applying=true retry=5 original=3 folders=3/3 sent=1 notice=none",
+                "open applying=false retry=5 original=3 folders=3/3 sent=1 notice=none",
+                "open applying=false retry=5 original=3 folders=3/3 sent=1 notice=none",
+            ],
+        ),
+        (
+            "folder created",
+            [
+                "open applying=false retry=5 original=3 folders=4/4 sent=0 notice=none",
+                "open applying=true retry=5 original=3 folders=4/4 sent=1 notice=none",
+                "open applying=false retry=5 original=3 folders=4/4 sent=1 notice=none",
+                "open applying=false retry=5 original=3 folders=4/4 sent=1 notice=none",
+            ],
+        ),
+        (
+            "folder deleted",
+            [
+                "open applying=false retry=5 original=3 folders=2/2 sent=0 notice=none",
+                "open applying=true retry=5 original=3 folders=2/2 sent=1 notice=none",
+                "open applying=false retry=5 original=3 folders=2/2 sent=1 notice=none",
+                "open applying=false retry=5 original=3 folders=2/2 sent=1 notice=none",
+            ],
+        ),
+        (
+            "cancel",
+            [
+                "closed sent=0 notice=none",
+                "closed sent=1 notice=none",
+                "closed sent=1 notice=none",
+                "closed sent=1 notice=none",
+            ],
+        ),
+        (
+            "cancel, then refusal",
+            [
+                "closed sent=0 notice=error text=shown",
+                "closed sent=1 notice=error text=shown",
+                "closed sent=1 notice=error text=shown",
+                "closed sent=1 notice=error text=shown",
+            ],
+        ),
+        (
+            "cancel, then ok answer",
+            [
+                "closed sent=0 notice=none",
+                "closed sent=1 notice=none",
+                "closed sent=1 notice=none",
+                "closed sent=1 notice=none",
+            ],
+        ),
+        (
+            "second ok",
+            [
+                "open applying=true retry=5 original=3 folders=3/3 sent=1 notice=none",
+                "open applying=true retry=5 original=3 folders=3/3 sent=1 notice=none",
+                "open applying=true retry=5 original=3 folders=3/3 sent=2 notice=none",
+                "open applying=true retry=5 original=3 folders=3/3 sent=2 notice=none",
+            ],
+        ),
+        (
+            "window closed",
+            [
+                "closed sent=0 notice=none",
+                "closed sent=1 notice=none",
+                "closed sent=1 notice=none",
+                "closed sent=1 notice=none",
+            ],
+        ),
+        (
+            "window closed, then refusal",
+            [
+                "closed sent=0 notice=error text=shown",
+                "closed sent=1 notice=error text=shown",
+                "closed sent=1 notice=error text=shown",
+                "closed sent=1 notice=error text=shown",
+            ],
+        ),
+        (
+            "window closed, then ok answer",
+            [
+                "closed sent=0 notice=none",
+                "closed sent=1 notice=none",
+                "closed sent=1 notice=none",
+                "closed sent=1 notice=none",
+            ],
+        ),
+        (
+            "answer of another dialog's request",
+            [
+                "open applying=false retry=5 original=3 folders=3/3 sent=0 notice=none text=shown",
+                "open applying=true retry=5 original=3 folders=3/3 sent=1 notice=none text=shown",
+                "open applying=false retry=5 original=3 folders=3/3 sent=1 notice=none text=shown",
+                "open applying=false retry=5 original=3 folders=3/3 sent=1 notice=none text=shown",
+            ],
+        ),
+    ];
+    let mut wrong = Vec::new();
+    for (event, wanted) in rows {
+        for (state, wanted) in ["none", "waiting", "unlocked", "refused"]
+            .iter()
+            .zip(wanted)
+        {
+            let mut harness = in_state(state);
+            // The number of the request that was sent, or the one that the next
+            // would get.
+            let request = request_numbers(harness.state())
+                .last()
+                .copied()
+                .unwrap_or(1);
+            let refused = || reply(request, Err(refusal("refused now", None)));
+            let ok = || reply(request, Ok(()));
+            match event {
+                "ok answer" => harness.state_mut().state.on_event(ok(), &mut Vec::new()),
+                "refusal" => harness
+                    .state_mut()
+                    .state
+                    .on_event(refused(), &mut Vec::new()),
+                "settings after a reload" => {
+                    let config = changed_elsewhere(|c| c.download.user_agent = "elsewhere".into());
+                    let event = UiEvent::Settings {
+                        config: Box::new(config),
+                        script_files: mock_script_files(),
+                    };
+                    harness.state_mut().state.on_event(event, &mut Vec::new());
+                }
+                "folder created" => {
+                    let event = folder_created("k4");
+                    harness.state_mut().state.on_event(event, &mut Vec::new());
+                }
+                "folder deleted" => {
+                    let event = UiEvent::FolderDeleted("k2".to_string());
+                    harness.state_mut().state.on_event(event, &mut Vec::new());
+                }
+                "cancel" => click_last_button(&mut harness, "Cancel"),
+                "cancel, then refusal" | "cancel, then ok answer" => {
+                    click_last_button(&mut harness, "Cancel");
+                    let event = if event.ends_with("refusal") {
+                        refused()
+                    } else {
+                        ok()
+                    };
+                    harness.state_mut().state.on_event(event, &mut Vec::new());
+                }
+                "second ok" => press_ok(&mut harness),
+                "window closed" => hide(&mut harness),
+                "window closed, then refusal" | "window closed, then ok answer" => {
+                    hide(&mut harness);
+                    let event = if event.ends_with("refusal") {
+                        refused()
+                    } else {
+                        ok()
+                    };
+                    harness.state_mut().state.on_event(event, &mut Vec::new());
+                }
+                "answer of another dialog's request" => {
+                    // A number that no OK of this dialog sent.
+                    let event = reply(request + 100, Err(refusal("foreign", None)));
+                    harness.state_mut().state.on_event(event, &mut Vec::new());
+                }
+                other => panic!("no event {other}"),
+            }
+            harness.run();
+            let shown = picture(&harness);
+            if shown != *wanted {
+                wrong.push(format!(
+                    "{event} / {state}:\n  got    {shown}\n  wanted {wanted}"
+                ));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+#[test]
+fn the_answer_to_the_first_ok_does_not_end_the_dialog_of_the_second_and_its_refusal_is_shown() {
+    let mut harness = in_state("unlocked");
+    // "Press OK again": nothing changed, and it sends the request once more.
+    press_ok(&mut harness);
+    assert_eq!(request_numbers(harness.state()), [1, 2]);
+
+    // The first answer comes late and is good: the second is still out.
+    let event = reply(1, Ok(()));
+    harness.state_mut().state.on_event(event, &mut Vec::new());
+    harness.run();
+    assert!(matches!(
+        harness.state().state.dialog,
+        Some(Dialog::Settings(_))
+    ));
+    assert!(settings(&harness).is_applying());
+
+    // The refusal of the second one is at its field, and not lost.
+    let event = reply(
+        2,
+        Err(refusal(
+            "limits do not fit",
+            Some(SettingsTarget::App(ApplicationSettingsField::RetryCount)),
+        )),
+    );
+    harness.state_mut().state.on_event(event, &mut Vec::new());
+    harness.run();
+    assert!(!settings(&harness).is_applying());
+    assert!(
+        painted_text(&harness)
+            .iter()
+            .any(|text| text.text.contains("limits do not fit"))
+    );
+}
+
+#[test]
+fn a_refusal_after_cancel_is_in_the_status_bar() {
+    let mut harness = in_state("waiting");
+    click_last_button(&mut harness, "Cancel");
+    assert!(harness.state().state.dialog.is_none());
+    let event = reply(1, Err(refusal("the limits do not fit", None)));
+    harness.state_mut().state.on_event(event, &mut Vec::new());
+    harness.run();
+    assert!(
+        painted_text(&harness)
+            .iter()
+            .any(|text| text.text.contains("the limits do not fit")),
+        "the refusal is not shown anywhere"
+    );
+}
+
+#[test]
+fn a_value_put_back_after_the_unlock_is_still_a_difference_when_the_answer_comes() {
+    // Sent as 5; put back to the 3 that the config had; then the answer.
+    let mut harness = in_state("unlocked");
+    type_into(&mut harness, "Retry count", "3");
+    let event = reply(1, Ok(()));
+    harness.state_mut().state.on_event(event, &mut Vec::new());
+    harness.run();
+    assert!(
+        matches!(harness.state().state.dialog, Some(Dialog::Settings(_))),
+        "what the user put back was taken for unchanged and the dialog closed"
+    );
+    let draft = settings(&harness).draft();
+    assert_eq!(draft.config.download.retry_count, 3);
+    assert_eq!(draft.original().download.retry_count, 5);
+    assert!(draft.is_changed());
+    // OK sends the difference from what the core has now.
+    press_ok(&mut harness);
+    let [_, (original, draft)] = applications(harness.state())[..] else {
+        panic!("a second request is expected");
+    };
+    let commands = settings_commands(original, draft);
+    assert!(
+        matches!(
+            commands[..],
+            [dwso::ui::commands::Command::UpdateRetryCount { value: 3 }]
+        ),
+        "{commands:?}"
+    );
+
+    // OK before the answer: the value is back at the config's, but the core
+    // may have set 5 already, so the request must put 3 back.
+    let mut harness = in_state("unlocked");
+    type_into(&mut harness, "Retry count", "3");
+    press_ok(&mut harness);
+    assert!(
+        matches!(harness.state().state.dialog, Some(Dialog::Settings(_))),
+        "OK closed the dialog while the request for 5 was out"
+    );
+    let [_, (original, draft)] = applications(harness.state())[..] else {
+        panic!("a second request is expected");
+    };
+    let commands = settings_commands(original, draft);
+    assert!(
+        matches!(
+            commands[..],
+            [dwso::ui::commands::Command::UpdateRetryCount { value: 3 }]
+        ),
+        "{commands:?}"
+    );
+}
+
+#[test]
+fn an_ok_answer_after_a_reload_a_new_folder_and_a_deleted_one_leaves_no_false_difference() {
+    let mut harness = in_state("waiting");
+    // Behind the request in the core's queue: a new folder, a deleted one, and
+    // a config that has the request's value and a change from elsewhere.
+    let events = [
+        folder_created("k4"),
+        UiEvent::FolderDeleted("k2".to_string()),
+        UiEvent::Settings {
+            config: Box::new(changed_elsewhere(|config| {
+                config.download.retry_count = 5;
+                config.download.user_agent = "elsewhere".to_string();
+                config.folders.insert(
+                    "k4".to_string(),
+                    dwso::app::config::Folder {
+                        name: "New Folder".to_string(),
+                        ..Default::default()
+                    },
+                );
+                config.folders.remove("k2");
+            })),
+            script_files: mock_script_files(),
+        },
+    ];
+    for event in events {
+        harness.state_mut().state.on_event(event, &mut Vec::new());
+    }
+    harness.run();
+    // The dialog took in what the core said, and kept the user's 5.
+    assert_eq!(settings(&harness).draft().config.download.retry_count, 5);
+    harness
+        .state_mut()
+        .state
+        .on_event(reply(1, Ok(())), &mut Vec::new());
+    harness.run();
+    assert!(
+        harness.state().state.dialog.is_none(),
+        "the answer left a difference that nobody made: {}",
+        picture(&harness)
+    );
+}
+
+// ---------------------------------------------------------------------------
+// Enter in a dialog.
+// ---------------------------------------------------------------------------
+
+/// The dialog with its check box changed, so that OK would send a request, and
+/// nothing has the keyboard focus.
+fn changed_without_focus() -> Harness<'static, World> {
+    let mut harness = harness_of(open_world("en"));
+    harness
+        .get_by_role_and_label(Role::CheckBox, "Skip download preview")
+        .click();
+    harness.run();
+    let ctx = harness.ctx.clone();
+    ctx.memory_mut(|memory| {
+        if let Some(id) = memory.focused() {
+            memory.surrender_focus(id);
+        }
+    });
+    harness.run();
+    harness
+}
+
+fn focus_and_enter(harness: &mut Harness<'_, World>, role: Role, name: &str) {
+    harness.get_by_role_and_label(role, name).focus();
+    harness.run();
+    harness.key_press(Key::Enter);
+    harness.run();
+}
+
+#[test]
+fn enter_belongs_to_the_focused_button_tab_check_box_or_select_and_runs_the_default_elsewhere() {
+    // A tab takes its Enter and shows its panel.
+    let mut harness = changed_without_focus();
+    focus_and_enter(&mut harness, Role::Tab, "Downloads");
+    assert_eq!(settings(&harness).tab(), Tab::Downloads);
+    assert!(applications(harness.state()).is_empty());
+
+    // A check box toggles.
+    let mut harness = changed_without_focus();
+    assert!(settings(&harness).draft().is_changed());
+    focus_and_enter(&mut harness, Role::CheckBox, "Skip download preview");
+    assert!(!settings(&harness).draft().is_changed());
+    assert!(applications(harness.state()).is_empty());
+
+    // A select opens its list.
+    let mut harness = changed_without_focus();
+    focus_and_enter(&mut harness, Role::ComboBox, "Language");
+    assert!(
+        harness
+            .query_by_role_and_label(Role::ListBoxOption, "日本語")
+            .is_some(),
+        "the list of the select is not open"
+    );
+    assert!(applications(harness.state()).is_empty());
+
+    // Cancel cancels, and OK is not run in its place.
+    let mut harness = changed_without_focus();
+    focus_and_enter(&mut harness, Role::Button, "Cancel");
+    assert!(harness.state().state.dialog.is_none());
+    assert!(applications(harness.state()).is_empty());
+
+    // A button of the form takes it: New asks for a folder, and sends no OK.
+    let mut harness = changed_without_focus();
+    click_tab(&mut harness, "Folders");
+    focus_and_enter(&mut harness, Role::Button, "New");
+    assert!(
+        harness
+            .state()
+            .out
+            .iter()
+            .any(|output| matches!(output, Output::Intent(Intent::CreateFolder)))
+    );
+    assert!(applications(harness.state()).is_empty());
+
+    // In a text field, and with no focus, Enter is the default: OK.
+    let mut harness = changed_without_focus();
+    click_tab(&mut harness, "Downloads");
+    harness
+        .get_by_role_and_label(Role::TextInput, "User agent")
+        .click();
+    harness.run();
+    harness.key_press(Key::Enter);
+    harness.run();
+    assert_eq!(applications(harness.state()).len(), 1, "text field");
+    let mut harness = changed_without_focus();
+    harness.key_press(Key::Enter);
+    harness.run();
+    assert_eq!(applications(harness.state()).len(), 1, "no focus");
+
+    // Text that an input method commits with Enter is the input method's.
+    let mut harness = changed_without_focus();
+    click_tab(&mut harness, "Downloads");
+    harness
+        .get_by_role_and_label(Role::TextInput, "User agent")
+        .click();
+    harness.run();
+    harness.event(egui::Event::Ime(egui::ImeEvent::Preedit {
+        text: "あ".to_string(),
+        active_range_chars: None,
+    }));
+    harness.run();
+    harness.event(egui::Event::Ime(egui::ImeEvent::Commit("あ".to_string())));
+    harness.key_press(Key::Enter);
+    harness.run();
+    assert!(applications(harness.state()).is_empty(), "IME commit");
+}
+
+#[test]
+fn the_questions_keep_their_default_and_a_focused_button_answers_for_itself() {
+    // The question of a delete: Cancel is the default.
+    let mut harness = open_folders("en");
+    choose_folder(&mut harness, "Music");
+    click_last_button(&mut harness, "Delete");
+    harness.key_press(Key::Enter);
+    harness.run();
+    assert!(
+        harness
+            .query_by_role_and_label(Role::Button, "Delete folder")
+            .is_none(),
+        "Enter on the question did not cancel it"
+    );
+    assert!(
+        !harness
+            .state()
+            .out
+            .iter()
+            .any(|output| matches!(output, Output::Intent(Intent::DeleteFolder(_))))
+    );
+
+    // Enter on the Delete button of the folder asks, and only asks: the
+    // same key must not answer the question that it opens. The next one does.
+    harness
+        .get_all_by_role_and_label(Role::Button, "Delete")
+        .last()
+        .expect("Delete")
+        .focus();
+    harness.run();
+    harness.key_press(Key::Enter);
+    harness.run();
+    assert!(
+        harness
+            .query_by_role_and_label(Role::Button, "Delete folder")
+            .is_some(),
+        "the question is not open"
+    );
+    harness.key_press(Key::Enter);
+    harness.run();
+    assert!(
+        harness
+            .query_by_role_and_label(Role::Button, "Delete folder")
+            .is_none(),
+        "the second Enter did not cancel"
+    );
+
+    // The focused Delete folder button of the question deletes.
+    click_last_button(&mut harness, "Delete");
+    harness
+        .get_by_role_and_label(Role::Button, "Delete folder")
+        .focus();
+    harness.run();
+    harness.key_press(Key::Enter);
+    harness.run();
+    assert!(matches!(
+        harness.state().out.last(),
+        Some(Output::Intent(Intent::DeleteFolder(id))) if id == "k2"
+    ));
+}
+
+#[test]
+fn enter_in_the_add_dialog_runs_add_only_from_a_field_and_a_focused_cancel_cancels() {
+    let mut harness = harness_of(World::new(mock()));
+    let open = |harness: &mut Harness<'_, World>| {
+        harness
+            .get_by_role_and_label(Role::Button, "Add download")
+            .click();
+        harness.run();
+        harness
+            .get_by_role_and_label(Role::TextInput, "URL")
+            .type_text("https://example.com/a.bin");
+        harness.run();
+    };
+    let sends = |harness: &Harness<'_, World>| {
+        harness
+            .state()
+            .out
+            .iter()
+            .filter(|output| {
+                matches!(
+                    output,
+                    Output::Intent(Intent::Add { .. } | Intent::Preview { .. })
+                )
+            })
+            .count()
+    };
+    open(&mut harness);
+    focus_and_enter(&mut harness, Role::Button, "Cancel");
+    assert!(harness.state().state.dialog.is_none());
+    assert_eq!(sends(&harness), 0, "Enter on Cancel added the download");
+
+    open(&mut harness);
+    harness.key_press(Key::Enter);
+    harness.run();
+    assert_eq!(sends(&harness), 1, "Enter in the field is the default");
+}
+
+// ---------------------------------------------------------------------------
+// Where a refusal puts the user.
+// ---------------------------------------------------------------------------
+
+#[test]
+fn a_wrong_number_in_a_folder_that_is_not_shown_selects_that_folder_and_focuses_the_box() {
+    let mut harness = open_folders("en");
+    choose_folder(&mut harness, "Music");
+    type_into(&mut harness, "Max concurrent", "abc");
+    choose_folder(&mut harness, "Movies");
+    assert_eq!(
+        harness
+            .get_by_role_and_label(Role::TextInput, "Name")
+            .value()
+            .as_deref(),
+        Some("Movies")
+    );
+    // The focus is in another box than the one that is wrong, or in none.
+    press_ok(&mut harness);
+    assert!(applications(harness.state()).is_empty());
+    harness.run();
+    let name = harness.get_by_role_and_label(Role::TextInput, "Name");
+    assert_eq!(
+        name.value().as_deref(),
+        Some("Music"),
+        "the editor does not show the folder with the wrong number"
+    );
+    let limit = harness.get_by_role_and_label(Role::TextInput, "Max concurrent");
+    assert_eq!(limit.value().as_deref(), Some("abc"));
+    assert!(
+        limit.is_focused(),
+        "the box with the wrong number has no focus"
+    );
+    assert!(
+        painted_text(&harness)
+            .iter()
+            .any(|text| text.text == "Invalid number: 'abc'. Enter a whole number."),
+        "the message is not shown at the box"
+    );
+}
+
+#[test]
+fn the_field_of_a_refusal_has_the_keyboard_focus() {
+    use dwso::ui::settings_fields::SettingsField;
+    // (the tab to start from, the target of the refusal, the role and the name
+    // of the control that gets the focus)
+    let cases = [
+        (
+            "Downloads",
+            SettingsTarget::App(ApplicationSettingsField::MaxActiveFolders),
+            Role::TextInput,
+            "Max active folders",
+        ),
+        (
+            "Downloads",
+            SettingsTarget::App(ApplicationSettingsField::UserAgent),
+            Role::TextInput,
+            "User agent",
+        ),
+        (
+            "General",
+            SettingsTarget::App(ApplicationSettingsField::Language),
+            Role::ComboBox,
+            "Language",
+        ),
+        (
+            "General",
+            SettingsTarget::App(ApplicationSettingsField::SkipDownloadPreview),
+            Role::CheckBox,
+            "Skip download preview",
+        ),
+        (
+            "Folders",
+            SettingsTarget::Folder("k2".to_string(), SettingsField::FolderName),
+            Role::TextInput,
+            "Name",
+        ),
+        (
+            "Folders",
+            SettingsTarget::Folder("k2".to_string(), SettingsField::FolderMaxConcurrent),
+            Role::TextInput,
+            "Max concurrent",
+        ),
+        (
+            "Folders",
+            SettingsTarget::Folder("k2".to_string(), SettingsField::FolderAutoStart),
+            Role::CheckBox,
+            "Auto-start downloads",
+        ),
+    ];
+    for (tab, target, role, name) in cases {
+        let mut harness = harness_of(open_world("en"));
+        click_tab(&mut harness, "Downloads");
+        type_into(&mut harness, "Retry count", "7");
+        click_tab(&mut harness, tab);
+        press_ok(&mut harness);
+        let event = answer(
+            harness.state(),
+            Err(refusal("not accepted", Some(target.clone()))),
+        );
+        harness.state_mut().state.on_event(event, &mut Vec::new());
+        harness.run();
+        harness.run();
+        let nodes = harness.get_all_by_role_and_label(role, name);
+        assert!(
+            nodes.last().is_some_and(|node| node.is_focused()),
+            "{target:?}: `{name}` has no focus"
+        );
+    }
+}
+
+#[test]
+fn a_dialog_that_was_closed_is_not_brought_back_by_an_answer_that_nobody_waits_for() {
+    let mut world = World::new(mock());
+    world.state.show(QueueView::Folder("k1".to_string()));
+    let mut harness = harness_of(world);
+    // New folder, and Settings before the core has answered either.
+    harness
+        .get_by_role_and_label(Role::Button, "New folder")
+        .click();
+    harness.run();
+    harness
+        .get_by_role_and_label(Role::Button, "Settings")
+        .click();
+    harness.run();
+    assert!(harness.state().state.dialog.is_none());
+
+    // The new folder opens the dialog; the answer to Settings finds it open.
+    let settings_answer = || UiEvent::Settings {
+        config: Box::new(mock_config()),
+        script_files: mock_script_files(),
+    };
+    harness
+        .state_mut()
+        .state
+        .on_event(folder_created("k4"), &mut Vec::new());
+    harness
+        .state_mut()
+        .state
+        .on_event(settings_answer(), &mut Vec::new());
+    harness.run();
+    assert!(matches!(
+        harness.state().state.dialog,
+        Some(Dialog::Settings(_))
+    ));
+    click_last_button(&mut harness, "Cancel");
+    assert!(harness.state().state.dialog.is_none());
+
+    // What comes after that, a reload's answer for instance, opens nothing.
+    harness
+        .state_mut()
+        .state
+        .on_event(settings_answer(), &mut Vec::new());
+    harness.run();
+    assert!(
+        harness.state().state.dialog.is_none(),
+        "the answer of a request that was made long ago brought the dialog back"
+    );
+}
+
+// ---------------------------------------------------------------------------
+// The list of folders.
+// ---------------------------------------------------------------------------
+
+/// The config of the mock with 40 more folders, so that the list of folders
+/// scrolls. They sort before the mock's, as "Folder 01" and so on.
+fn config_with_many_folders() -> Config {
+    let mut config = mock_config();
+    for n in 1..=40 {
+        config.folders.insert(
+            format!("f{n:02}"),
+            dwso::app::config::Folder {
+                name: format!("Folder {n:02}"),
+                ..Default::default()
+            },
+        );
+    }
+    config
+}
+
+fn many_folders() -> Harness<'static, World> {
+    let mut world = open_world("en");
+    world
+        .state
+        .open_settings(config_with_many_folders(), mock_script_files(), fonts());
+    let mut harness = harness_of(world);
+    click_tab(&mut harness, "Folders");
+    harness
+}
+
+/// Whether the row of the list that has this name is between the tabs and the
+/// buttons under the list.
+fn row_in_view(harness: &Harness<'_, World>, name: &str) -> bool {
+    let row = harness
+        .get_by_role_and_label(Role::ListBoxOption, name)
+        .rect();
+    let top = harness.get_by_role_and_label(Role::Tab, "Folders").rect();
+    let bottom = harness.get_by_role_and_label(Role::Button, "New").rect();
+    row.top() >= top.bottom() && row.bottom() <= bottom.top()
+}
+
+#[test]
+fn the_list_of_folders_scrolls_to_the_selected_folder_and_has_the_arrow_keys() {
+    let mut harness = many_folders();
+    assert!(row_in_view(&harness, "Folder 01"));
+    assert!(
+        !row_in_view(&harness, "default"),
+        "the list does not scroll"
+    );
+
+    // A new folder is selected, and far down.
+    let mut config = config_with_many_folders();
+    config.folders.insert(
+        "k4".to_string(),
+        dwso::app::config::Folder {
+            name: "New Folder".to_string(),
+            ..Default::default()
+        },
+    );
+    let event = UiEvent::FolderCreated {
+        id: "k4".to_string(),
+        config: Box::new(config),
+        script_files: mock_script_files(),
+    };
+    harness.state_mut().state.on_event(event, &mut Vec::new());
+    harness.run();
+    assert!(
+        row_in_view(&harness, "New Folder"),
+        "the selected folder is not in view"
+    );
+
+    // Tab reaches the list.
+    harness.get_by_role_and_label(Role::Tab, "Folders").focus();
+    harness.run();
+    let mut presses = 0;
+    while harness
+        .query_by_role_and_label(Role::ListBox, "Folders")
+        .is_none_or(|list| !list.is_focused())
+    {
+        presses += 1;
+        assert!(presses < 30, "Tab does not reach the list of folders");
+        harness.key_press(Key::Tab);
+        harness.run();
+    }
+    let name = |harness: &Harness<'_, World>| {
+        harness
+            .get_by_role_and_label(Role::TextInput, "Name")
+            .value()
+            .unwrap_or_default()
+    };
+    assert_eq!(name(&harness), "New Folder");
+
+    // Down and Up change the folder, and the list follows it.
+    harness.key_press(Key::ArrowDown);
+    harness.run();
+    assert_eq!(name(&harness), "default");
+    assert!(row_in_view(&harness, "default"));
+    harness.key_press(Key::ArrowDown);
+    harness.run();
+    assert_eq!(name(&harness), "default", "the last folder has no next one");
+    for expected in ["New Folder", "Music", "Movies", "Folder 40"] {
+        harness.key_press(Key::ArrowUp);
+        harness.run();
+        assert_eq!(name(&harness), expected);
+        assert!(row_in_view(&harness, expected));
+    }
+    // The arrow keys did not change the draft.
+    assert!(!settings(&harness).draft().is_changed());
+
+    // In a text field they are the field's: the folder stays.
+    harness
+        .get_by_role_and_label(Role::TextInput, "Save path")
+        .click();
+    harness.run();
+    harness.key_press(Key::ArrowDown);
+    harness.key_press(Key::ArrowUp);
+    harness.run();
+    assert_eq!(name(&harness), "Folder 40");
+
+    // A refusal of a folder far down shows it.
+    let error = refusal(
+        "not accepted",
+        Some(SettingsTarget::Folder(
+            "f02".to_string(),
+            dwso::ui::settings_fields::SettingsField::FolderSavePath,
+        )),
+    );
+    click_tab(&mut harness, "General");
+    type_into_skip_preview(&mut harness);
+    press_ok(&mut harness);
+    let event = answer(harness.state(), Err(error));
+    harness.state_mut().state.on_event(event, &mut Vec::new());
+    harness.run();
+    assert_eq!(name(&harness), "Folder 02");
+    assert!(row_in_view(&harness, "Folder 02"));
+}
+
+#[test]
+fn the_policy_and_the_text_of_the_referrer_follow_the_core_unless_the_draft_changed_them() {
+    use dwso::app::referrer::{Referrer, ReferrerPolicy};
+    use dwso::gui::settings::draft::Draft;
+    let referrer = |policy, custom: &str| Referrer {
+        policy,
+        custom: custom.to_string(),
+    };
+    let mut opened = mock_config();
+    opened.download.referrer = referrer(ReferrerPolicy::Custom, "https://a.example/");
+
+    // The draft changed the text. Elsewhere the policy changed.
+    let mut draft = Draft::new(opened.clone());
+    draft.config_mut().download.referrer.custom = "https://b.example/".to_string();
+    let mut incoming = opened.clone();
+    incoming.download.referrer.policy = ReferrerPolicy::SameAsUrl;
+    draft.rebase(incoming.clone());
+    assert_eq!(
+        draft.config.download.referrer,
+        referrer(ReferrerPolicy::SameAsUrl, "https://b.example/"),
+        "the draft wrote the old policy back"
+    );
+    assert_eq!(
+        draft.original().download.referrer,
+        incoming.download.referrer
+    );
+
+    // The draft changed the policy. Elsewhere the text changed.
+    let mut draft = Draft::new(opened.clone());
+    draft.config_mut().download.referrer.policy = ReferrerPolicy::UrlOrigin;
+    let mut incoming = opened.clone();
+    incoming.download.referrer.custom = "https://c.example/".to_string();
+    draft.rebase(incoming);
+    assert_eq!(
+        draft.config.download.referrer,
+        referrer(ReferrerPolicy::UrlOrigin, "https://c.example/")
+    );
+}
+
+#[test]
+fn a_long_script_name_is_cut_in_its_label_and_does_not_widen_the_column() {
+    let long = format!("{}.js", "x".repeat(200));
+    let with_long = |tab: &str| {
+        let mut files = mock_script_files();
+        files.push(long.clone());
+        let mut world = open_world("en");
+        world.state.open_settings(mock_config(), files, fonts());
+        let mut harness = harness_of(world);
+        click_tab(&mut harness, tab);
+        if tab == "Folders" {
+            choose_folder(&mut harness, "default");
+        }
+        harness
+    };
+    let card_right = |harness: &Harness<'_, World>| {
+        harness
+            .get_by_role_and_label(Role::Button, "OK")
+            .rect()
+            .right()
+    };
+
+    // The folder editor: the select of the file stays inside the dialog, at
+    // the place where the labels of the other rows end.
+    let harness = with_long("Folders");
+    let select = harness.get_by_role_and_label(Role::ComboBox, &long).rect();
+    let name = harness
+        .get_by_role_and_label(Role::TextInput, "Name")
+        .rect();
+    assert!(select.right() <= card_right(&harness), "{select:?}");
+    assert!(
+        (select.left() - name.left()).abs() < 1.0,
+        "the select is not under the fields of the other rows: {select:?} {name:?}"
+    );
+    // The controls keep the room that the longest of them needs.
+    assert!(
+        card_right(&harness) - name.left() > 240.0,
+        "the label column left {} points to the controls",
+        card_right(&harness) - name.left()
+    );
+    let label = painted_text(&harness)
+        .into_iter()
+        .find(|text| text.text == long)
+        .expect("the label is drawn");
+    assert!(label.elided, "the label is not cut");
+    assert!(label.rect.right() <= select.left());
+
+    // The Scripts tab: the name stops before its check box, and the whole
+    // name is the tooltip.
+    let mut harness = with_long("Scripts");
+    let check = harness.get_by_role_and_label(Role::CheckBox, &long).rect();
+    let label = painted_text(&harness)
+        .into_iter()
+        .find(|text| text.text == long)
+        .expect("the label is drawn");
+    assert!(label.elided);
+    assert!(label.rect.right() <= check.left(), "{label:?} {check:?}");
+    harness.hover_at(label.rect.center());
+    harness.run_steps(40);
+    assert!(
+        painted_text(&harness)
+            .iter()
+            .any(|text| text.text == long && !text.elided),
+        "the full name is not shown as a tooltip"
+    );
 }
 
 /// Renders the states of `settings.html` to `target/gui-shots/<name of the
@@ -1375,9 +2431,8 @@ fn screens() {
                 target: Some(SettingsTarget::App(ApplicationSettingsField::MaxActiveFolders)),
             };
             let world = harness.state_mut();
-            world
-                .state
-                .on_event(UiEvent::SettingsApplied(Err(error)), &mut Vec::new());
+            let event = answer(world, Err(error));
+            world.state.on_event(event, &mut Vec::new());
             harness.run();
         }
         // The pointer rests on nothing, so that no part shows its hover state.

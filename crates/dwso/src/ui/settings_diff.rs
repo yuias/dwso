@@ -9,7 +9,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::app::config::{Config, Folder, Gui, ValidationError};
-use crate::ui::commands::{Command, CommandError, edit_config};
+use crate::ui::commands::{Command, CommandError, Names, edit_config_with};
 use crate::ui::settings_fields::{ApplicationSettingsField, SettingsField};
 
 /// The field of a settings draft that a refused change belongs to, so a front
@@ -148,12 +148,54 @@ pub fn apply_command(
             merge_gui(&mut config.gui, &original.gui, gui);
             Ok(())
         }
-        _ => edit_config(config, command),
+        // The policy and the text of a referrer are one value of the config and
+        // two settings of the dialog. A draft that changed the text must not
+        // write back a policy that was changed elsewhere meanwhile.
+        Command::UpdateReferrer { referrer } => {
+            let (current, before) = (&mut config.download.referrer, &original.download.referrer);
+            if before.policy != referrer.policy {
+                current.policy = referrer.policy;
+            }
+            if before.custom != referrer.custom {
+                current.custom.clone_from(&referrer.custom);
+            }
+            Ok(())
+        }
+        // A rename is checked against the final names by `check_final_names`,
+        // so that a chain or a swap is not refused by the order of its renames.
+        _ => edit_config_with(config, command, Names::Later),
     };
     result.map_err(|error| SettingsError {
         error,
         target: target_of(command),
     })
+}
+
+/// The rule that a rename checks at once, for a draft: after all of its
+/// commands were applied to `config`, no folder that the draft renamed has the
+/// name of another folder. Names that two folders had before, and the draft did
+/// not touch, are not its fault. The error is that of the single command, and
+/// names the folder that was renamed.
+pub fn check_final_names(config: &Config, commands: &[Command]) -> Result<(), SettingsError> {
+    for command in commands {
+        let Command::UpdateFolderName { folder_id, .. } = command else {
+            continue;
+        };
+        let Some(name) = config.folders.get(folder_id).map(|folder| &folder.name) else {
+            continue;
+        };
+        if config
+            .folders
+            .iter()
+            .any(|(id, folder)| id != folder_id && folder.name == *name)
+        {
+            return Err(SettingsError {
+                error: CommandError::DuplicateFolderName { name: name.clone() },
+                target: target_of(command),
+            });
+        }
+    }
+    Ok(())
 }
 
 fn merge_gui(current: &mut Gui, original: &Gui, draft: &Gui) {

@@ -163,6 +163,10 @@ pub enum CommandError {
     /// A default download directory edit resolved to an empty (or
     /// whitespace-only) value.
     EmptyDefaultDirectory,
+    /// A folder save path edit resolved to an empty (or whitespace-only)
+    /// value. A file that already holds one still loads: it means the default
+    /// directory.
+    EmptyFolderSavePath,
     /// A folder name edit collided with another folder's display name.
     DuplicateFolderName {
         name: String,
@@ -223,6 +227,7 @@ impl std::fmt::Display for CommandError {
             CommandError::EmptyDefaultDirectory => {
                 write!(f, "Default download directory cannot be empty")
             }
+            CommandError::EmptyFolderSavePath => write!(f, "Folder save path cannot be empty"),
             CommandError::DuplicateFolderName { name } => {
                 write!(f, "A folder named '{name}' already exists")
             }
@@ -305,6 +310,27 @@ async fn commit_config_edit(
 /// config is refused. The language is only stored here; switching the
 /// translator is up to the caller, after the config was saved.
 pub fn edit_config(config: &mut Config, command: &Command) -> Result<(), CommandError> {
+    edit_config_with(config, command, Names::Now)
+}
+
+/// When a folder rename looks at the names of the other folders.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Names {
+    /// At once: a name that another folder has now is taken. This is the rule
+    /// of one rename at a time, as the text interface and the pipe make them.
+    Now,
+    /// Not at all: the caller applies a whole draft and checks the names that
+    /// the folders end with, so that a chain or a swap of names is not refused
+    /// by the order of its renames.
+    Later,
+}
+
+/// [`edit_config`], with the choice of when a rename checks the names.
+pub fn edit_config_with(
+    config: &mut Config,
+    command: &Command,
+    names: Names,
+) -> Result<(), CommandError> {
     match command {
         Command::UpdateMaxConcurrent { value } => config.download.max_concurrent = *value,
         Command::UpdateMaxConcurrentPerFolder { value } => {
@@ -341,10 +367,11 @@ pub fn edit_config(config: &mut Config, command: &Command) -> Result<(), Command
             if config.is_default_folder(folder_id) && new_name != DEFAULT_FOLDER_NAME {
                 return Err(CommandError::DefaultFolderRename);
             }
-            if config
-                .folders
-                .iter()
-                .any(|(id, f)| id != folder_id && f.name == new_name)
+            if names == Names::Now
+                && config
+                    .folders
+                    .iter()
+                    .any(|(id, f)| id != folder_id && f.name == new_name)
             {
                 return Err(CommandError::DuplicateFolderName {
                     name: new_name.to_string(),
@@ -353,6 +380,11 @@ pub fn edit_config(config: &mut Config, command: &Command) -> Result<(), Command
             folder_mut(config, folder_id)?.name = new_name.to_string();
         }
         Command::UpdateFolderSavePath { folder_id, value } => {
+            // A blank path is refused here, not when a file is read: a file that
+            // holds one still loads, and means the default directory.
+            if value.to_string_lossy().trim().is_empty() {
+                return Err(CommandError::EmptyFolderSavePath);
+            }
             folder_mut(config, folder_id)?.save_path = value.clone();
         }
         Command::UpdateFolderMaxConcurrent { folder_id, value } => {
@@ -1006,6 +1038,47 @@ mod tests {
 
         let missing = error_of(set_folder("nope", None), &state, &manager).await;
         assert!(matches!(missing, CommandError::FolderNotFound { .. }));
+    }
+
+    #[tokio::test]
+    async fn a_blank_folder_save_path_is_refused_and_one_in_the_file_still_loads() {
+        let mut config = Config::default();
+        config
+            .folders
+            .insert("folder-1".to_string(), folder_named("Movies"));
+        let (env, state, manager) = fixture(config);
+        let set = |value: &str| Command::UpdateFolderSavePath {
+            folder_id: "folder-1".to_string(),
+            value: PathBuf::from(value),
+        };
+
+        // The TUI sends the text of its box as it is, so the command refuses
+        // it, and nothing of the config changes.
+        succeed(set("movies"), &state, &manager).await;
+        let file_before = std::fs::read(env.dir.config_file()).unwrap();
+        for blank in ["", "   "] {
+            let refused = error_of(set(blank), &state, &manager).await;
+            assert!(
+                matches!(refused, CommandError::EmptyFolderSavePath),
+                "{blank:?}: {refused:?}"
+            );
+        }
+        assert_eq!(
+            state.config.read().await.folders["folder-1"].save_path,
+            PathBuf::from("movies")
+        );
+        assert_eq!(std::fs::read(env.dir.config_file()).unwrap(), file_before);
+
+        // A file that holds an empty path is not refused when it is read: the
+        // folder takes the default directory, as it did before.
+        std::fs::write(
+            env.dir.config_file(),
+            "[download]\ndefault_directory = \"/data/dl\"\n\n[folders.abc]\nname = \"Abc\"\nsave_path = \"\"\n",
+        )
+        .unwrap();
+        let loaded = Config::load(&env.dir);
+        assert_eq!(loaded.load_error(), None);
+        assert_eq!(loaded.folders["abc"].save_path, PathBuf::from("/data/dl"));
     }
 
     #[tokio::test]

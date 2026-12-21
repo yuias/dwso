@@ -17,6 +17,7 @@ pub fn localize_command_error(i18n: &Translator, err: &CommandError) -> String {
         CommandError::ReloadActiveDownloads => i18n.t("cmd-error-reload-active-downloads"),
         CommandError::EmptyFolderName => i18n.t("cmd-error-empty-folder-name"),
         CommandError::EmptyDefaultDirectory => i18n.t("cmd-error-empty-default-directory"),
+        CommandError::EmptyFolderSavePath => i18n.t("cmd-error-empty-folder-save-path"),
         CommandError::DuplicateFolderName { name } => {
             i18n.t_args("cmd-error-duplicate-folder-name", &[("name", name)])
         }
@@ -74,6 +75,7 @@ mod tests {
             CommandError::ReloadActiveDownloads,
             CommandError::EmptyFolderName,
             CommandError::EmptyDefaultDirectory,
+            CommandError::EmptyFolderSavePath,
             CommandError::DuplicateFolderName {
                 name: text("Movies"),
             },

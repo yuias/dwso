@@ -75,8 +75,10 @@ pub enum Intent {
     SetMaxConcurrent(u32),
     OpenSettings,
     /// `original` is the config the dialog opened with; only its differences
-    /// from `draft` are applied.
+    /// from `draft` are applied. `request` tells the answer which dialog and
+    /// which OK it belongs to.
     ApplySettings {
+        request: u64,
         original: Box<Config>,
         draft: Box<Config>,
     },
@@ -311,7 +313,11 @@ pub enum UiEvent {
         config: Box<Config>,
         script_files: Vec<String>,
     },
-    SettingsApplied(Result<(), SettingsError>),
+    /// The answer to the `ApplySettings` with the same `request`.
+    SettingsApplied {
+        request: u64,
+        result: Result<(), SettingsError>,
+    },
     FolderCreated {
         id: String,
         config: Box<Config>,

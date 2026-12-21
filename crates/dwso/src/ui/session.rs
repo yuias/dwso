@@ -16,7 +16,8 @@ use crate::ui::intent::Reorder;
 use crate::ui::item_edit::{ItemEditReport, ItemEditorState, apply_item_edit};
 use crate::ui::queue_ops::{self, AddRequest, OpReport};
 use crate::ui::settings_diff::{
-    SettingsError, SettingsTarget, apply_command, settings_commands, target_of, validation_target,
+    SettingsError, SettingsTarget, apply_command, check_final_names, settings_commands, target_of,
+    validation_target,
 };
 use crate::ui::settings_fields::ApplicationSettingsField;
 use crate::util::i18n;
@@ -514,6 +515,7 @@ impl Session {
                 for command in &commands {
                     apply_command(config, original, command)?;
                 }
+                check_final_names(config, &commands)?;
                 // `update_config_with` validates too, but hands out only the
                 // text of the errors, and the field to blame needs their type.
                 config.validate().map_err(|errors| SettingsError {
@@ -1303,5 +1305,235 @@ mod tests {
         draft.folders.get_mut(FOLDER).unwrap().save_path = "elsewhere".into();
         let refused = session.apply_settings(&original, &draft).await.unwrap_err();
         assert!(matches!(refused.error, CommandError::FolderNotFound { .. }));
+    }
+
+    /// `limited_session` with three more folders: a, b and c, named Alpha,
+    /// Beta and Gamma.
+    async fn named_session(env: &TestEnv) -> (Session, Config) {
+        let (session, _) = limited_session(env).await;
+        let config = {
+            let mut config = session.state.config.write().await;
+            for (id, name) in [("a", "Alpha"), ("b", "Beta"), ("c", "Gamma")] {
+                config.folders.insert(
+                    id.to_string(),
+                    Folder {
+                        name: name.to_string(),
+                        auto_start_downloads: false,
+                        ..Folder::default()
+                    },
+                );
+            }
+            config.save(&env.dir).unwrap();
+            config.clone()
+        };
+        (session, config)
+    }
+
+    fn name_folders(config: &mut Config, names: &[(&str, &str)]) {
+        for (id, name) in names {
+            config.folders.get_mut(*id).unwrap().name = name.to_string();
+        }
+    }
+
+    /// Everything that a refused draft must leave as it was.
+    struct Untouched {
+        config: Config,
+        file: Vec<u8>,
+        limits: crate::download::slots::Limits,
+    }
+
+    impl Untouched {
+        async fn of(session: &Session, env: &TestEnv) -> Self {
+            Self {
+                config: session.state.config.read().await.clone(),
+                file: std::fs::read(env.dir.config_file()).unwrap(),
+                limits: session.manager.limits(),
+            }
+        }
+
+        async fn assert_same(&self, session: &Session, env: &TestEnv) {
+            assert_eq!(*session.state.config.read().await, self.config);
+            assert_eq!(std::fs::read(env.dir.config_file()).unwrap(), self.file);
+            assert_eq!(session.manager.limits(), self.limits);
+        }
+    }
+
+    #[tokio::test]
+    async fn the_names_of_a_draft_are_checked_against_the_names_it_ends_with() {
+        let env = TestEnv::new();
+        let (session, original) = named_session(&env).await;
+
+        // A chain: each takes the name that the next one gives up.
+        let mut draft = original.clone();
+        name_folders(&mut draft, &[("a", "Beta"), ("b", "Gamma"), ("c", "Delta")]);
+        session.apply_settings(&original, &draft).await.unwrap();
+        let saved = Config::load(&env.dir);
+        let names: Vec<_> = ["a", "b", "c"]
+            .map(|id| saved.folders[id].name.as_str())
+            .into();
+        assert_eq!(names, ["Beta", "Gamma", "Delta"]);
+
+        // A swap.
+        let original = session.state.config.read().await.clone();
+        let mut draft = original.clone();
+        name_folders(&mut draft, &[("a", "Gamma"), ("b", "Beta")]);
+        session.apply_settings(&original, &draft).await.unwrap();
+        let saved = Config::load(&env.dir);
+        assert_eq!(
+            (
+                saved.folders["a"].name.as_str(),
+                saved.folders["b"].name.as_str()
+            ),
+            ("Gamma", "Beta")
+        );
+
+        // A name that stays taken is refused with everything else of the
+        // draft: not the config in memory, the file or the limits changes.
+        let original = session.state.config.read().await.clone();
+        let before = Untouched::of(&session, &env).await;
+        let mut draft = original.clone();
+        name_folders(&mut draft, &[("a", "Delta")]);
+        draft.download.retry_count += 1;
+        draft.download.max_concurrent = 9;
+        let refused = session.apply_settings(&original, &draft).await.unwrap_err();
+        assert!(
+            matches!(&refused.error, CommandError::DuplicateFolderName { name } if name == "Delta"),
+            "{refused:?}"
+        );
+        assert_eq!(
+            refused.target,
+            Some(SettingsTarget::Folder(
+                "a".to_string(),
+                crate::ui::settings_fields::SettingsField::FolderName
+            ))
+        );
+        before.assert_same(&session, &env).await;
+        // Two folders that end with the same new name.
+        let mut draft = original.clone();
+        name_folders(&mut draft, &[("a", "Same"), ("b", "Same")]);
+        let refused = session.apply_settings(&original, &draft).await.unwrap_err();
+        assert!(matches!(
+            refused.error,
+            CommandError::DuplicateFolderName { .. }
+        ));
+        before.assert_same(&session, &env).await;
+        // The default folder keeps its name, and a name is not blank.
+        let mut draft = original.clone();
+        draft.folders.get_mut(DEFAULT_KEY).unwrap().name = "Renamed".to_string();
+        let refused = session.apply_settings(&original, &draft).await.unwrap_err();
+        assert!(matches!(refused.error, CommandError::DefaultFolderRename));
+        let mut draft = original.clone();
+        name_folders(&mut draft, &[("a", "  ")]);
+        let refused = session.apply_settings(&original, &draft).await.unwrap_err();
+        assert!(matches!(refused.error, CommandError::EmptyFolderName));
+        before.assert_same(&session, &env).await;
+
+        // A name that two folders had before the draft is no fault of a draft
+        // that does not rename them.
+        {
+            let mut config = session.state.config.write().await;
+            config.folders.get_mut("c").unwrap().name = "Gamma".to_string();
+            config.folders.get_mut("b").unwrap().name = "Gamma".to_string();
+        }
+        let original = session.state.config.read().await.clone();
+        let mut draft = original.clone();
+        draft.download.retry_count += 1;
+        name_folders(&mut draft, &[("a", "Epsilon")]);
+        session.apply_settings(&original, &draft).await.unwrap();
+
+        // One folder at a time, the command keeps its check.
+        let single = handle_command(
+            Command::UpdateFolderName {
+                folder_id: "a".to_string(),
+                value: "Gamma".to_string(),
+            },
+            session.state.clone(),
+            session.manager.clone(),
+        )
+        .await;
+        assert!(matches!(
+            single,
+            CommandResponse::Error(CommandError::DuplicateFolderName { .. })
+        ));
+    }
+
+    #[tokio::test]
+    async fn a_blank_save_path_in_a_draft_is_refused_at_its_field_and_changes_nothing() {
+        let env = TestEnv::new();
+        let (session, original) = named_session(&env).await;
+        let before = Untouched::of(&session, &env).await;
+        let mut draft = original.clone();
+        draft.folders.get_mut("b").unwrap().save_path = "   ".into();
+        draft.download.retry_count += 1;
+        let refused = session.apply_settings(&original, &draft).await.unwrap_err();
+        assert!(matches!(refused.error, CommandError::EmptyFolderSavePath));
+        assert_eq!(
+            refused.target,
+            Some(SettingsTarget::Folder(
+                "b".to_string(),
+                crate::ui::settings_fields::SettingsField::FolderSavePath
+            ))
+        );
+        before.assert_same(&session, &env).await;
+
+        // A folder that has a blank path already is not refused while the
+        // draft leaves the path alone.
+        session
+            .state
+            .config
+            .write()
+            .await
+            .folders
+            .get_mut("b")
+            .unwrap()
+            .save_path = Default::default();
+        let original = session.state.config.read().await.clone();
+        let mut draft = original.clone();
+        draft.download.retry_count += 1;
+        name_folders(&mut draft, &[("b", "Bravo")]);
+        session.apply_settings(&original, &draft).await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn the_policy_and_the_text_of_a_referrer_are_applied_as_the_draft_changed_them() {
+        use crate::app::referrer::{Referrer, ReferrerPolicy};
+        let _restore = RestoreEnglish;
+        let env = TestEnv::new();
+        let (session, _) = limited_session(&env).await;
+        let set = |policy, custom: &str| Command::UpdateReferrer {
+            referrer: Referrer {
+                policy,
+                custom: custom.to_string(),
+            },
+        };
+        let send =
+            |command| handle_command(command, session.state.clone(), session.manager.clone());
+        send(set(ReferrerPolicy::Custom, "https://a.example/")).await;
+        let original = session.state.config.read().await.clone();
+
+        // After the dialog opened the policy was changed elsewhere; the draft
+        // changed the text only.
+        send(set(ReferrerPolicy::SameAsUrl, "https://a.example/")).await;
+        let mut draft = original.clone();
+        draft.download.referrer.custom = "https://b.example/".to_string();
+        session.apply_settings(&original, &draft).await.unwrap();
+        let referrer = session.state.config.read().await.download.referrer.clone();
+        assert_eq!(
+            (referrer.policy, referrer.custom.as_str()),
+            (ReferrerPolicy::SameAsUrl, "https://b.example/")
+        );
+
+        // The other way round: the text was changed elsewhere, the draft took
+        // another policy.
+        let original = session.state.config.read().await.clone();
+        send(set(ReferrerPolicy::SameAsUrl, "https://c.example/")).await;
+        let mut draft = original.clone();
+        draft.download.referrer.policy = ReferrerPolicy::Custom;
+        session.apply_settings(&original, &draft).await.unwrap();
+        let referrer = session.state.config.read().await.download.referrer.clone();
+        assert_eq!(
+            (referrer.policy, referrer.custom.as_str()),
+            (ReferrerPolicy::Custom, "https://c.example/")
+        );
     }
 }

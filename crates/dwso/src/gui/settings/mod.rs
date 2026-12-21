@@ -99,14 +99,32 @@ struct Refused {
 
 /// A request that OK sent, and has no answer to yet.
 #[derive(Debug)]
-struct Applying {
+struct Pending {
+    /// The number that the answer carries.
+    request: u64,
     /// When it was sent, on the clock of the frames.
     since: f64,
-    /// What was sent: what the original becomes when the answer is Ok.
+    /// The draft as it was sent.
     sent: Config,
+    /// The original that the request carried. What the request asks for is the
+    /// difference between it and `sent`; when the answer is Ok exactly that
+    /// becomes part of the original.
+    basis: Config,
     /// The wait is over: the dialog can be used again, and an answer that
     /// still comes is taken in as before.
     stalled: bool,
+}
+
+/// What the dialog made of an answer of the core.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Answer {
+    /// No request of this dialog has that number: the answer belongs to a
+    /// dialog that was closed, or was answered already.
+    Foreign,
+    /// It was taken in, and the dialog stays.
+    Open,
+    /// Everything in the dialog is applied: it is done.
+    Done,
 }
 
 #[derive(Debug)]
@@ -120,7 +138,9 @@ pub struct Settings {
     /// A notice that arrived while the dialog is open, and the revision of the
     /// draft then.
     notice: Option<(Notice, u64)>,
-    applying: Option<Applying>,
+    /// The requests that wait for an answer, oldest first. More than one is
+    /// there when OK was pressed again after the wait was over.
+    pending: Vec<Pending>,
     popup: Option<Popup<Select>>,
     /// Counts the lists that were opened, so that one list's parts are not
     /// taken for those of the one before.
@@ -128,6 +148,9 @@ pub struct Settings {
     focus: Option<(Id, u8)>,
     /// The folder that the Folders tab shows.
     folder: Option<String>,
+    /// The folder that the list showed as selected in the last frame, to see
+    /// when another one is.
+    folder_seen: Option<String>,
     /// The folder that a delete asks about.
     confirm: Option<String>,
     /// The name of the folder is to be selected as soon as it has the focus.
@@ -150,6 +173,43 @@ fn text_id(field: App) -> Id {
     Id::unique(("settingstext", field.label_key().to_string()))
 }
 
+fn select_id(which: &Select) -> Id {
+    Id::unique(("settingsselect", which))
+}
+
+/// The control of the field that a refusal names, which takes the keyboard
+/// focus. The settings of the window have no row of their own where `[gui]`
+/// as a whole is the target.
+fn field_id(target: &SettingsTarget) -> Option<Id> {
+    use crate::ui::settings_fields::SettingsField as F;
+    Some(match target {
+        SettingsTarget::App(field) => match field {
+            App::Language => select_id(&Select::Language),
+            App::SkipDownloadPreview => check_id("skippreview"),
+            App::DefaultDirectory | App::UserAgent => text_id(*field),
+            App::MaxConcurrent => number_id(&Number::MaxConcurrent),
+            App::MaxConcurrentPerFolder => number_id(&Number::MaxConcurrentPerFolder),
+            App::MaxActiveFolders => number_id(&Number::MaxActiveFolders),
+            App::RetryCount => number_id(&Number::RetryCount),
+            App::ReferrerPolicy => select_id(&Select::Referrer),
+            App::ScriptsEnabled => check_id("scripts"),
+        },
+        SettingsTarget::Folder(id, field) => match field {
+            F::FolderName => folders::name_id(id),
+            F::FolderSavePath => folders::path_id(id),
+            F::FolderAutoDate | F::FolderAutoStart | F::FolderPreventDuplicateUrl => {
+                check_id(&format!("{id} {}", field.label_key()))
+            }
+            F::FolderScripts => select_id(&Select::FolderScripts(id.clone())),
+            F::FolderMaxConcurrent => number_id(&Number::FolderMaxConcurrent(id.clone())),
+            F::FolderUserAgent => folders::agent_id(id),
+            F::FolderReferrerPolicy => select_id(&Select::FolderReferrer(id.clone())),
+            F::FolderHeaders => return None,
+        },
+        SettingsTarget::Gui => return None,
+    })
+}
+
 impl Settings {
     /// Opens on the General tab with `config` as both the original and the
     /// draft. `families` are the installed fonts.
@@ -161,11 +221,12 @@ impl Settings {
             families,
             refused: None,
             notice: None,
-            applying: None,
+            pending: Vec::new(),
             popup: None,
             serial: 0,
             focus: None,
             folder: None,
+            folder_seen: None,
             confirm: None,
             select_name: false,
             outbox: Vec::new(),
@@ -180,11 +241,10 @@ impl Settings {
         &self.draft
     }
 
-    /// Whether OK has sent a request that nothing has answered yet.
+    /// Whether OK has sent a request that nothing has answered yet, and the
+    /// wait for it is not over.
     pub fn is_applying(&self) -> bool {
-        self.applying
-            .as_ref()
-            .is_some_and(|applying| !applying.stalled)
+        self.pending.iter().any(|pending| !pending.stalled)
     }
 
     /// The core reported its config after a reload: it is the new original,
@@ -194,21 +254,36 @@ impl Settings {
         self.script_files = script_files;
     }
 
-    /// The core answered OK. Gives whether the dialog is done: it is when
-    /// everything that is in it was applied.
-    pub fn on_applied(&mut self, result: Result<(), SettingsError>) -> bool {
-        let Some(applying) = self.applying.take() else {
-            // Nothing that this dialog sent is waiting: an answer to a request
-            // of a dialog that was closed.
-            return false;
+    /// The core answered a request of OK. The core answers in the order of the
+    /// requests, so a request that is older than the one answered will not be
+    /// answered any more.
+    pub fn on_applied(&mut self, request: u64, result: Result<(), SettingsError>) -> Answer {
+        let Some(at) = self
+            .pending
+            .iter()
+            .position(|pending| pending.request == request)
+        else {
+            return Answer::Foreign;
         };
+        let newer = self.pending.len() > at + 1;
+        let answered = self
+            .pending
+            .drain(..=at)
+            .next_back()
+            .expect("`at` is in range");
         match result {
             Ok(()) => {
-                // What was sent is the config now. What the user changed after
-                // that, if the wait had ended, is still a difference.
-                self.draft.rebase(applying.sent);
+                // What the request asked for is the config now. What the user
+                // changed after it was sent, which may be the value that the
+                // original had before, is still a difference. A newer request
+                // is not answered yet: the dialog waits for it.
+                self.draft.applied(&answered.sent, &answered.basis);
                 self.refused = None;
-                !self.draft.is_changed()
+                if newer || self.draft.is_changed() {
+                    Answer::Open
+                } else {
+                    Answer::Done
+                }
             }
             Err(error) => {
                 if self.at_a_field(&error)
@@ -219,12 +294,15 @@ impl Settings {
                     if let SettingsTarget::Folder(id, _) = target {
                         self.folder = Some(id.clone());
                     }
+                    if let Some(id) = field_id(target) {
+                        self.focus = Some((id, FOCUS_FRAMES));
+                    }
                 }
                 self.refused = Some(Refused {
                     problem: Problem::Refused(error),
                     revision: self.draft.revision(),
                 });
-                false
+                Answer::Open
             }
         }
     }
@@ -250,20 +328,38 @@ impl Settings {
         }
     }
 
+    /// The core refused a request that this dialog did not send: the one of a
+    /// dialog that was closed. Nothing of it belongs to a field here, so the
+    /// note shows it, in place of an older one, until the next edit.
+    pub fn on_stale_refusal(&mut self, error: SettingsError) {
+        self.refused = Some(Refused {
+            problem: Problem::Refused(SettingsError {
+                target: None,
+                ..error
+            }),
+            revision: self.draft.revision(),
+        });
+    }
+
     /// A notice arrived while the dialog is open: it is shown in the dialog.
     pub fn on_notice(&mut self, notice: Notice) {
         self.notice = Some((notice, self.draft.revision()));
     }
 
-    /// OK: checks the numbers, and sends the draft if it differs from the
-    /// original. Gives whether the dialog is done.
-    fn ok(&mut self, now: f64, out: &mut Vec<Output>) -> bool {
+    /// OK: checks the numbers, and sends what the draft changes, if it changes
+    /// anything: the request gets the next number of `requests`. Gives whether
+    /// the dialog is done.
+    fn ok(&mut self, now: f64, requests: &mut u64, out: &mut Vec<Output>) -> bool {
         if self.is_applying() {
             return false;
         }
         if let Err(error) = self.draft.parse() {
             if TABS.contains(&error.field.tab()) {
                 self.tab = error.field.tab();
+            }
+            // The editor shows one folder: the one with the wrong number.
+            if let Number::FolderMaxConcurrent(id) = &error.field {
+                self.folder = Some(id.clone());
             }
             self.focus = Some((number_id(&error.field), FOCUS_FRAMES));
             self.refused = Some(Refused {
@@ -272,18 +368,31 @@ impl Settings {
             });
             return false;
         }
-        if !self.draft.is_changed() {
+        // A request that is still out may have set values: they are what the
+        // core has when this one arrives, so a value that the draft has put
+        // back to the original's must be sent as a difference from them. The
+        // original of the request is the original, with the values of the last
+        // request in the fields where the draft equals the original.
+        let basis = match self.pending.last() {
+            Some(last) => self.draft.basis_after(&last.sent),
+            None => self.draft.original().clone(),
+        };
+        if !self.draft.differs_from(&basis) {
             return true;
         }
         self.refused = None;
         self.notice = None;
-        self.applying = Some(Applying {
+        *requests += 1;
+        self.pending.push(Pending {
+            request: *requests,
             since: now,
             sent: self.draft.config.clone(),
+            basis: basis.clone(),
             stalled: false,
         });
         out.push(Output::Intent(Intent::ApplySettings {
-            original: Box::new(self.draft.original().clone()),
+            request: *requests,
+            original: Box::new(basis),
             draft: Box::new(self.draft.config.clone()),
         }));
         false
@@ -344,11 +453,7 @@ impl Settings {
         {
             return Some((localize_command_error(t, &error.error), true));
         }
-        if self
-            .applying
-            .as_ref()
-            .is_some_and(|applying| applying.stalled)
-        {
+        if self.pending.iter().any(|pending| pending.stalled) && !self.is_applying() {
             return Some((t.t("gui-settings-no-answer"), true));
         }
         self.notice
@@ -508,12 +613,10 @@ impl Settings {
         let now = ctx.input(|input| input.time);
 
         // A request that nothing answers must not hold the dialog for ever.
-        if let Some(applying) = self.applying.as_mut()
-            && !applying.stalled
-        {
-            let left = applying.since + APPLY_WAIT - now;
+        for pending in self.pending.iter_mut().filter(|pending| !pending.stalled) {
+            let left = pending.since + APPLY_WAIT - now;
             if left <= 0.0 {
-                applying.stalled = true;
+                pending.stalled = true;
             } else {
                 ctx.request_repaint_after(std::time::Duration::from_secs_f64(left));
             }
@@ -540,7 +643,6 @@ impl Settings {
         };
         let fixed = Fixed {
             size,
-            button_count: 3,
             default: (!self.is_applying()).then_some(OK),
             // The question of a delete, drawn after the card, is on top of it and
             // reads the keys.
@@ -559,7 +661,7 @@ impl Settings {
 
         match action {
             Some(Action::Cancel | Action::Button(CANCEL)) => false,
-            Some(Action::Button(OK)) => !self.ok(now, out),
+            Some(Action::Button(OK)) => !self.ok(now, env.requests, out),
             Some(Action::Button(RELOAD)) => {
                 self.notice = None;
                 out.push(Output::Intent(Intent::ReloadConfig));
@@ -884,7 +986,7 @@ impl Settings {
             popup.anchor = rect;
         }
         let value = self.value(&which, t);
-        let id = Id::unique(("settingsselect", &which));
+        let id = select_id(&which);
         let response =
             parts::select_button(ui, id, rect, &value, name, open, true, muted, form.look);
         if response.clicked() && !open {

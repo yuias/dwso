@@ -260,6 +260,30 @@ impl Draft {
                 .any(|(number, text)| number.parse(text).is_err())
     }
 
+    /// Whether the draft is another setting than `config`.
+    pub fn differs_from(&self, config: &Config) -> bool {
+        !same(&self.config, config)
+    }
+
+    /// The original for a request that is sent while the request that sent
+    /// `sent` has no answer. The draft's differences from the original stay
+    /// differences, so the request carries everything that the draft changed,
+    /// also if the first one was lost. A field where the draft is the original
+    /// again, but `sent` is not, becomes a difference too: the first request
+    /// may set it, and the new one has to put it back.
+    pub fn basis_after(&self, sent: &Config) -> Config {
+        merge(&self.original, &self.config, sent.clone())
+    }
+
+    /// The core applied a request. Its differences, `sent` against `basis` (the
+    /// original that it carried), become part of the original, laid over what
+    /// the original is now. The draft and the typed texts stay as they are:
+    /// what the user changed since the request was sent is still a difference,
+    /// also when it is the value that the original had before.
+    pub fn applied(&mut self, sent: &Config, basis: &Config) {
+        self.original = merge(sent, basis, self.original.clone());
+    }
+
     /// Takes in a config that the engine reports while the dialog is open, as
     /// the new original. A field that the draft did not change takes the new
     /// value, on both sides. A field that the draft changed keeps its value,
@@ -267,84 +291,7 @@ impl Draft {
     /// a difference that OK applies. Folders that appeared are added, and
     /// folders that are gone are removed.
     pub fn rebase(&mut self, incoming: Config) {
-        let mut merged = incoming.clone();
-        let (draft, old) = (&self.config, &self.original);
-
-        macro_rules! keep {
-            ($($path:tt).+) => {
-                if draft.$($path).+ != old.$($path).+ {
-                    merged.$($path).+ = draft.$($path).+.clone();
-                }
-            };
-        }
-        keep!(general.language);
-        keep!(general.skip_download_preview);
-        keep!(download.default_directory);
-        keep!(download.max_concurrent);
-        keep!(download.max_concurrent_per_folder);
-        keep!(download.parallel_folder_count);
-        keep!(download.retry_count);
-        keep!(download.user_agent);
-        keep!(download.referrer);
-        keep!(scripts.enabled);
-        keep!(gui.theme);
-        keep!(gui.density);
-        keep!(gui.on_close);
-        keep!(gui.font_family);
-        keep!(gui.font_size);
-        keep!(gui.log_font_family);
-        keep!(gui.log_font_size);
-
-        // A missing entry is a script that is on.
-        let on =
-            |files: &BTreeMap<String, bool>, name: &str| files.get(name).copied().unwrap_or(true);
-        for name in draft.scripts.files.keys().chain(old.scripts.files.keys()) {
-            let value = on(&draft.scripts.files, name);
-            if value != on(&old.scripts.files, name) {
-                merged.scripts.files.insert(name.clone(), value);
-            }
-        }
-
-        for (id, folder) in &mut merged.folders {
-            let (Some(mine), Some(before)) = (draft.folders.get(id), old.folders.get(id)) else {
-                continue;
-            };
-            macro_rules! keep_folder {
-                ($($field:ident),*) => {
-                    $(if mine.$field != before.$field {
-                        folder.$field = mine.$field.clone();
-                    })*
-                };
-            }
-            keep_folder!(
-                name,
-                save_path,
-                auto_date_directory,
-                auto_start_downloads,
-                prevent_duplicate_url,
-                scripts_enabled,
-                max_concurrent,
-                user_agent,
-                referrer
-            );
-            let empty = BTreeMap::new();
-            let (mine_files, before_files) = (
-                mine.script_files.as_ref().unwrap_or(&empty),
-                before.script_files.as_ref().unwrap_or(&empty),
-            );
-            let mut files = folder.script_files.clone().unwrap_or_default();
-            for name in mine_files.keys().chain(before_files.keys()) {
-                let value = mine_files.get(name).copied();
-                if value != before_files.get(name).copied() {
-                    match value {
-                        Some(value) => files.insert(name.clone(), value),
-                        None => files.remove(name),
-                    };
-                }
-            }
-            folder.script_files = (!files.is_empty()).then_some(files);
-        }
-
+        let merged = merge(&self.config, &self.original, incoming.clone());
         // A box that held a number takes the value that the field now has
         // unless the user's number is the difference: its text then stays.
         let before = std::mem::replace(&mut self.original, incoming);
@@ -390,4 +337,93 @@ fn same(a: &Config, b: &Config) -> bool {
         config
     };
     normal(a) == normal(b)
+}
+
+/// `incoming` with every field that `changed` has another value for than
+/// `base` set to the value of `changed`: what a change that was made from
+/// `base` to `changed` asks for, laid over the config that is current now.
+fn merge(changed: &Config, base: &Config, incoming: Config) -> Config {
+    let mut merged = incoming;
+    macro_rules! keep {
+        ($($path:tt).+) => {
+            if changed.$($path).+ != base.$($path).+ {
+                merged.$($path).+ = changed.$($path).+.clone();
+            }
+        };
+    }
+    keep!(general.language);
+    keep!(general.skip_download_preview);
+    keep!(download.default_directory);
+    keep!(download.max_concurrent);
+    keep!(download.max_concurrent_per_folder);
+    keep!(download.parallel_folder_count);
+    keep!(download.retry_count);
+    keep!(download.user_agent);
+    // The policy and the text are two settings, though the config has them as
+    // one value: a policy changed elsewhere is not undone by an edit of the text.
+    keep!(download.referrer.policy);
+    keep!(download.referrer.custom);
+    keep!(scripts.enabled);
+    keep!(gui.theme);
+    keep!(gui.density);
+    keep!(gui.on_close);
+    keep!(gui.font_family);
+    keep!(gui.font_size);
+    keep!(gui.log_font_family);
+    keep!(gui.log_font_size);
+
+    // A missing entry is a script that is on.
+    let on = |files: &BTreeMap<String, bool>, name: &str| files.get(name).copied().unwrap_or(true);
+    for name in changed
+        .scripts
+        .files
+        .keys()
+        .chain(base.scripts.files.keys())
+    {
+        let value = on(&changed.scripts.files, name);
+        if value != on(&base.scripts.files, name) {
+            merged.scripts.files.insert(name.clone(), value);
+        }
+    }
+
+    for (id, folder) in &mut merged.folders {
+        let (Some(mine), Some(before)) = (changed.folders.get(id), base.folders.get(id)) else {
+            continue;
+        };
+        macro_rules! keep_folder {
+            ($($field:ident),*) => {
+                $(if mine.$field != before.$field {
+                    folder.$field = mine.$field.clone();
+                })*
+            };
+        }
+        keep_folder!(
+            name,
+            save_path,
+            auto_date_directory,
+            auto_start_downloads,
+            prevent_duplicate_url,
+            scripts_enabled,
+            max_concurrent,
+            user_agent,
+            referrer
+        );
+        let empty = BTreeMap::new();
+        let (mine_files, before_files) = (
+            mine.script_files.as_ref().unwrap_or(&empty),
+            before.script_files.as_ref().unwrap_or(&empty),
+        );
+        let mut files = folder.script_files.clone().unwrap_or_default();
+        for name in mine_files.keys().chain(before_files.keys()) {
+            let value = mine_files.get(name).copied();
+            if value != before_files.get(name).copied() {
+                match value {
+                    Some(value) => files.insert(name.clone(), value),
+                    None => files.remove(name),
+                };
+            }
+        }
+        folder.script_files = (!files.is_empty()).then_some(files);
+    }
+    merged
 }

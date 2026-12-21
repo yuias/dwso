@@ -24,8 +24,8 @@ use crate::ui::settings_fields::SettingsField as F;
 use crate::util::i18n::Translator;
 use crate::util::redact::display_header_value;
 use egui::{
-    Align, CornerRadius, FontFamily, FontId, Id, Rect, Role, ScrollArea, Sense, Stroke, StrokeKind,
-    Ui, WidgetInfo, pos2, vec2,
+    Align, CornerRadius, EventFilter, FontFamily, FontId, Id, Key, Modifiers, Rect, Role,
+    ScrollArea, Sense, Stroke, StrokeKind, Ui, WidgetInfo, pos2, vec2,
 };
 
 /// The width of a select that is not as wide as the others: the policy of a
@@ -35,8 +35,16 @@ const NARROW: f32 = NUMBER_BOX_WIDTH * 5.0 / 2.0;
 /// Sets one of the switches of a folder.
 type Switch = fn(&mut Folder, bool);
 
-fn name_id(folder: &str) -> Id {
+pub(super) fn name_id(folder: &str) -> Id {
     Id::unique(("settingsfoldername", folder.to_string()))
+}
+
+pub(super) fn path_id(folder: &str) -> Id {
+    Id::unique(("settingsfolderpath", folder.to_string()))
+}
+
+pub(super) fn agent_id(folder: &str) -> Id {
+    Id::unique(("settingsfolderagent", folder.to_string()))
 }
 
 impl Settings {
@@ -231,8 +239,51 @@ impl Settings {
         let list = Rect::from_min_max(area.min, pos2(area.right(), actions.top() - SPACE_3));
         let radius = CornerRadius::same(RADIUS_MD as u8);
         ui.painter().rect_filled(list, radius, p.field.to_color32());
-        let selected = self.selected_folder();
         let ids = self.folder_ids();
+        let mut selected = self.selected_folder();
+
+        // The list as a whole takes the keyboard focus, and Up and Down move
+        // the selection. Only a focused list reads them: in a text field they
+        // are the field's.
+        let list_id = Id::unique("settingsfolderlist");
+        let list_focused = ui.memory(|memory| memory.has_focus(list_id));
+        if list_focused {
+            let step = ui.input_mut(|input| {
+                if input.consume_key(Modifiers::NONE, Key::ArrowDown) {
+                    1
+                } else if input.consume_key(Modifiers::NONE, Key::ArrowUp) {
+                    -1
+                } else {
+                    0
+                }
+            });
+            let at = ids.iter().position(|id| Some(id) == selected.as_ref());
+            if step != 0
+                && let Some(at) = at
+                && let Some(next) = at.checked_add_signed(step).and_then(|next| ids.get(next))
+            {
+                self.folder = Some(next.clone());
+                selected = self.folder.clone();
+            }
+        }
+        let response = ui.interact(list, list_id, Sense::focusable_noninteractive());
+        response.widget_info(|| WidgetInfo::labeled(Role::ListBox, true, t.t("gui-folders")));
+        if list_focused {
+            // The arrow keys act on the list, and do not move the focus away.
+            ui.memory_mut(|memory| {
+                memory.set_focus_lock_filter(
+                    list_id,
+                    EventFilter {
+                        vertical_arrows: true,
+                        ..EventFilter::default()
+                    },
+                );
+            });
+        }
+        // A folder that became the selected one by anything but a click may be
+        // out of sight.
+        let reveal = self.folder_seen != selected;
+        self.folder_seen.clone_from(&selected);
         let inner = list.shrink2(vec2(HAIRLINE, HAIRLINE + SPACE_1));
         form::at(ui, inner, |ui| {
             ScrollArea::vertical()
@@ -258,6 +309,12 @@ impl Settings {
                         });
                         let painter = ui.painter().clone();
                         parts::row_background(&painter, row, look, chosen, &response);
+                        if chosen && reveal {
+                            ui.scroll_to_rect(row, None);
+                        }
+                        if chosen && list_focused {
+                            parts::focus_ring(&painter, row, look);
+                        }
                         let tint = if chosen { p.text } else { p.muted };
                         icons::paint(
                             &painter,
@@ -415,8 +472,11 @@ impl Settings {
             .iter()
             .map(|name| (name.clone(), false))
             .collect();
+        // The name of a script file may widen the column, but only up to half of
+        // the room: the controls of the rows need the rest, and a longer name
+        // is cut.
         let label_width = Form::label_column(ui, &labels, SETTING_LABEL_WIDTH)
-            .max(Form::label_column(ui, &files, 0.0) + SPACE_5);
+            .max((Form::label_column(ui, &files, 0.0) + SPACE_5).min(ui.available_width() / 2.0));
         let form = Form { look, label_width };
 
         // The slot is as wide as the word it holds, and not narrower than the
@@ -481,7 +541,7 @@ impl Settings {
             let response = form.text_box(
                 ui,
                 rest,
-                Id::unique(("settingsfolderpath", id.clone())),
+                path_id(&id),
                 &label,
                 &mut text,
                 message.is_some(),
@@ -650,7 +710,7 @@ impl Settings {
             let response = form.text_box(
                 ui,
                 rest,
-                Id::unique(("settingsfolderagent", id.clone())),
+                agent_id(&id),
                 &label,
                 &mut text,
                 message.is_some(),

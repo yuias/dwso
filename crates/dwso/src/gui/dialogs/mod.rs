@@ -32,7 +32,8 @@ pub struct Env<'a> {
     pub look: &'a Look,
     pub snapshot: &'a Snapshot,
     pub composition: &'a Composition,
-    /// The number that the next request for a preview gets.
+    /// The number of the last request that gets an answer with its number: a
+    /// preview, or OK of the settings. The next request counts up from it.
     pub requests: &'a mut u64,
     pub out: &'a mut Vec<Output>,
 }

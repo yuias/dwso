@@ -23,7 +23,7 @@ use crate::gui::font_files;
 use crate::gui::keys::{self, AltTap, MENU_KEY, Nav};
 use crate::gui::parts::{self, Axis};
 use crate::gui::selection::{Selection, Step};
-use crate::gui::settings::Settings;
+use crate::gui::settings::{Answer, Settings};
 use crate::gui::style::Look;
 use crate::gui::style::tokens::HAIRLINE;
 use crate::ui::intent::{Intent, Notice, UiEvent};
@@ -140,7 +140,8 @@ pub struct ViewState {
     pub folder_wanted: bool,
     /// What an input method is composing, which Enter and Escape must not cut.
     pub composition: dialog::Composition,
-    /// The number of the last request for a preview that was sent.
+    /// The number of the last request that was sent and gets an answer with
+    /// its number: a preview, or OK of the settings.
     pub requests: u64,
     pub about: AboutInfo,
     /// The rows of the folders that the tree showed in the last frame, with
@@ -362,6 +363,8 @@ impl ViewState {
         script_files: Vec<String>,
         families: Vec<String>,
     ) {
+        // Whatever asked for the dialog has its answer now.
+        self.settings_wanted = false;
         self.dialog = Some(Dialog::Settings(Box::new(Settings::open(
             config,
             script_files,
@@ -733,15 +736,20 @@ impl ViewState {
             UiEvent::Settings {
                 config,
                 script_files,
-            } => match &mut self.dialog {
-                Some(Dialog::Settings(settings)) => settings.on_settings(*config, script_files),
-                None if self.settings_wanted => {
-                    self.settings_wanted = false;
-                    self.open_settings(*config, script_files, font_files::families());
+            } => {
+                // The question is answered, whichever way the dialog opened.
+                let wanted = std::mem::take(&mut self.settings_wanted);
+                match &mut self.dialog {
+                    Some(Dialog::Settings(settings)) => {
+                        settings.on_settings(*config, script_files);
+                    }
+                    None if wanted => {
+                        self.open_settings(*config, script_files, font_files::families());
+                    }
+                    // Another dialog is open, or nobody asked: nothing to open.
+                    _ => {}
                 }
-                // Another dialog is open, or nobody asked: nothing to open.
-                _ => self.settings_wanted = false,
-            },
+            }
             UiEvent::FolderCreated {
                 id,
                 config,
@@ -767,11 +775,25 @@ impl ViewState {
                     settings.on_folder_deleted(&id);
                 }
             }
-            UiEvent::SettingsApplied(result) => {
-                if let Some(Dialog::Settings(settings)) = &mut self.dialog
-                    && settings.on_applied(result)
-                {
-                    self.dialog = None;
+            UiEvent::SettingsApplied { request, result } => {
+                let answer = match &mut self.dialog {
+                    Some(Dialog::Settings(settings)) => {
+                        settings.on_applied(request, result.clone())
+                    }
+                    _ => Answer::Foreign,
+                };
+                match (answer, result) {
+                    (Answer::Done, _) => self.dialog = None,
+                    // A refusal that this dialog did not ask for is not lost:
+                    // the user cancelled while the core was working, or the
+                    // window was closed. It is shown like any other notice, in
+                    // the note of the settings if they are open again, else in
+                    // the status bar.
+                    (Answer::Foreign, Err(error)) => match &mut self.dialog {
+                        Some(Dialog::Settings(settings)) => settings.on_stale_refusal(error),
+                        _ => self.notice = Some(Notice::Failed(error.error)),
+                    },
+                    _ => {}
                 }
             }
             _ => {}

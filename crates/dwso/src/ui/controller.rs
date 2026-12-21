@@ -560,15 +560,20 @@ impl Worker {
                 }
             }
             Intent::OpenSettings => reporter.sink.send(reporter.settings_event().await),
-            Intent::ApplySettings { original, draft } => {
+            Intent::ApplySettings {
+                request,
+                original,
+                draft,
+            } => {
                 let result = session.apply_settings(&original, &draft).await;
                 let restart = match &result {
                     Ok(fields) if !fields.is_empty() => Some(fields.clone()),
                     _ => None,
                 };
-                reporter
-                    .sink
-                    .send(UiEvent::SettingsApplied(result.map(|_| ())));
+                reporter.sink.send(UiEvent::SettingsApplied {
+                    request,
+                    result: result.map(|_| ()),
+                });
                 // After the answer, because the dialog closes on it and the
                 // notice belongs in the status bar, not in the dialog.
                 if let Some(fields) = restart {
@@ -1260,6 +1265,7 @@ mod tests {
         draft.download.retry_count += 1;
         draft.gui.theme = "dark".to_string();
         intents.send(Intent::ApplySettings {
+            request: 1,
             original: Box::new(original.clone()),
             draft: Box::new(draft),
         });
@@ -1267,6 +1273,7 @@ mod tests {
         let mut refused = original.clone();
         refused.folders.get_mut(OTHER_ID).unwrap().name = "default".to_string();
         intents.send(Intent::ApplySettings {
+            request: 2,
             original: Box::new(original.clone()),
             draft: Box::new(refused),
         });
@@ -1286,12 +1293,18 @@ mod tests {
             matches!(
                 answers.as_slice(),
                 [
-                    UiEvent::SettingsApplied(Ok(())),
+                    UiEvent::SettingsApplied {
+                        request: 1,
+                        result: Ok(()),
+                    },
                     UiEvent::Notice(Notice::RestartRequired(fields)),
-                    UiEvent::SettingsApplied(Err(SettingsError {
-                        error: CommandError::DuplicateFolderName { .. },
-                        target: Some(SettingsTarget::Folder(id, _)),
-                    })),
+                    UiEvent::SettingsApplied {
+                        request: 2,
+                        result: Err(SettingsError {
+                            error: CommandError::DuplicateFolderName { .. },
+                            target: Some(SettingsTarget::Folder(id, _)),
+                        }),
+                    },
                 ] if fields == &[ApplicationSettingsField::RetryCount] && id == OTHER_ID
             ),
             "unexpected answers to the drafts ({} events)",

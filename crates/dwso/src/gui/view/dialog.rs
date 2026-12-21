@@ -1,7 +1,8 @@
 //! The frame that every dialog has: a scrim over the window, a card with a
 //! title and a close button, a body that the dialog draws, and a footer of
 //! buttons with the default one. It also decides which key does what while a
-//! dialog is open: Enter runs the default button, Escape and the close button
+//! dialog is open: Enter runs the default button unless a widget other than a
+//! text field has the focus, Escape and the close button
 //! cancel, Tab stays among the controls of the dialog, and a click on the
 //! scrim does nothing.
 
@@ -92,21 +93,18 @@ pub fn button_id(card: Id, index: usize) -> Id {
     Id::unique(("dialogbutton", card, index))
 }
 
-/// What Enter and Escape did in this frame. A button of the footer that has
-/// the keyboard focus takes Enter itself. Both keys are consumed, so no other
-/// part of the window sees them.
-fn read_keys(
-    ctx: &Context,
-    composition: &Composition,
-    card: Id,
-    button_count: usize,
-    default: Option<usize>,
-) -> Option<Action> {
-    let button_focused = ctx
-        .memory(|memory| (0..button_count).any(|index| memory.has_focus(button_id(card, index))));
+/// What Enter and Escape did in this frame. Enter is the default button's only
+/// when no widget has the keyboard focus, or the one that has it is a text
+/// field. Any other focused widget (a button, a tab, a check box, a select)
+/// does something with Enter itself, and must still see the key. Escape and
+/// the Enter that the default takes are consumed, so no other part of the
+/// window sees them.
+fn read_keys(ctx: &Context, composition: &Composition, default: Option<usize>) -> Option<Action> {
+    let widget_focused =
+        ctx.memory(|memory| memory.focused().is_some()) && !ctx.text_edit_focused();
     let (enter, escape) = ctx.input_mut(|input| {
         (
-            input.consume_key(Modifiers::NONE, Key::Enter),
+            !widget_focused && input.consume_key(Modifiers::NONE, Key::Enter),
             input.consume_key(Modifiers::NONE, Key::Escape),
         )
     });
@@ -114,7 +112,7 @@ fn read_keys(
         None
     } else if escape {
         Some(Action::Cancel)
-    } else if enter && !button_focused {
+    } else if enter {
         default.map(Action::Button)
     } else {
         None
@@ -212,7 +210,7 @@ pub fn show(
     };
     let inside = outer - 2.0 * (sizes.dialog_padding + HAIRLINE);
     let default = default.filter(|index| buttons.get(*index).is_some_and(|button| button.enabled));
-    let key = read_keys(ctx, composition, card.id, buttons.len(), default);
+    let key = read_keys(ctx, composition, default);
     let clicked = modal(ctx, look, card, inside, None, |ui| {
         // The gap under a header is 16, of which the header takes back 8.
         ui.add_space(SPACE_6 - SPACE_4);
@@ -246,8 +244,6 @@ pub fn show(
 /// footer.
 pub struct Fixed {
     pub size: Vec2,
-    /// How many buttons the footer has: the ones that `button_id` names.
-    pub button_count: usize,
     /// The button that Enter runs, if it can run.
     pub default: Option<usize>,
     /// Whether Enter and Escape are this dialog's. They are not while another
@@ -279,7 +275,7 @@ pub fn show_fixed(
         fixed.size.y - 2.0 * HAIRLINE - (sizes.dialog_padding - SPACE_2) - sizes.dialog_padding;
     let key = fixed
         .keys
-        .then(|| read_keys(ctx, composition, card.id, fixed.button_count, fixed.default))
+        .then(|| read_keys(ctx, composition, fixed.default))
         .flatten();
     let clicked = modal(ctx, look, card, inside, Some(height), |ui| {
         // The header takes back 8 of the gap under it.
