@@ -63,9 +63,9 @@ mod sys {
         OPEN_EXISTING,
     };
     use windows::Win32::System::Console::{
-        AllocConsole, CONSOLE_MODE, GetConsoleMode, GetConsoleProcessList, GetConsoleWindow,
-        GetStdHandle, STD_ERROR_HANDLE, STD_HANDLE, STD_INPUT_HANDLE, STD_OUTPUT_HANDLE,
-        SetStdHandle,
+        AllocConsole, CONSOLE_MODE, FreeConsole, GetConsoleMode, GetConsoleProcessList,
+        GetConsoleWindow, GetStdHandle, STD_ERROR_HANDLE, STD_HANDLE, STD_INPUT_HANDLE,
+        STD_OUTPUT_HANDLE, SetStdHandle,
     };
     use windows::Win32::UI::WindowsAndMessaging::{MB_ICONERROR, MB_OK, MessageBoxW};
     use windows::core::{HSTRING, w};
@@ -151,6 +151,25 @@ mod sys {
         }
         Ok(())
     }
+
+    /// Returns how many console handles were cleared.
+    pub fn detach() -> usize {
+        // Asked first: once the console is gone its handles no longer answer.
+        let on_console: Vec<_> = [STD_INPUT_HANDLE, STD_OUTPUT_HANDLE, STD_ERROR_HANDLE]
+            .into_iter()
+            .filter(|&id| std_handle(id).is_some_and(is_console))
+            .collect();
+        // Fails when there is no console, which is the state wanted.
+        // SAFETY: no argument.
+        let _ = unsafe { FreeConsole() };
+        // A file opened from now on can get the number of a closed console
+        // handle, and `eprintln!` would then write into that file.
+        for &id in &on_console {
+            // SAFETY: a null handle is how a process without a console starts.
+            let _ = unsafe { SetStdHandle(id, HANDLE::default()) };
+        }
+        on_console.len()
+    }
 }
 
 #[cfg(windows)]
@@ -169,6 +188,33 @@ pub fn stdio_facts() -> StdioFacts {
 #[cfg(windows)]
 pub fn ensure_terminal() -> std::io::Result<()> {
     sys::ensure_terminal()
+}
+
+/// Frees the console of a window that stays open after the shell that started
+/// it, so that Ctrl+C or closing the terminal does not end dwso before its last
+/// save. Std handles that pointed to the console are cleared; redirected ones
+/// stay.
+///
+/// Returns the sink to use from now on: stderr only if it is redirected, else a
+/// message box. `_sink`, chosen at start-up, may have rested on the console
+/// that is gone.
+pub fn detach(_sink: ErrorSink) -> ErrorSink {
+    let facts = stdio_facts();
+    let sink = sink_after_detach(&facts);
+    #[cfg(windows)]
+    let cleared = sys::detach();
+    #[cfg(not(windows))]
+    let cleared = 0;
+    tracing::info!(cleared, "console detached");
+    sink
+}
+
+fn sink_after_detach(facts: &StdioFacts) -> ErrorSink {
+    if facts.stderr_valid && !facts.stderr_is_console {
+        ErrorSink::Stderr
+    } else {
+        ErrorSink::MessageBox
+    }
 }
 
 #[cfg(not(windows))]
@@ -194,6 +240,27 @@ pub fn ensure_terminal() -> std::io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_detached_process_keeps_only_a_redirected_stderr() {
+        let facts = |stderr_valid, stderr_is_console, console_processes| StdioFacts {
+            stderr_valid,
+            stderr_is_console,
+            console_processes,
+            has_console_window: true,
+        };
+        // A shell shares the console, so `error_sink` said stderr; once the
+        // console is freed that stderr is gone.
+        assert_eq!(
+            sink_after_detach(&facts(true, true, 2)),
+            ErrorSink::MessageBox
+        );
+        assert_eq!(
+            sink_after_detach(&facts(false, false, 0)),
+            ErrorSink::MessageBox
+        );
+        assert_eq!(sink_after_detach(&facts(true, false, 2)), ErrorSink::Stderr);
+    }
 
     #[test]
     fn error_sink_follows_the_four_facts() {

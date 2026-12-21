@@ -1,0 +1,602 @@
+//! The window: one winit window drawn by egui through wgpu. It owns the view
+//! and decides when a frame is drawn. The loop sleeps until something happens.
+
+use crate::gui::surface::{Starter, Surface, resize_target};
+use crate::gui::view::{self, Frame, Output, ViewState};
+use crate::ui::intent::{IntentSender, UiEvent, UiSink};
+use crate::ui::snapshot::Snapshot;
+use egui::{ThemePreference, ViewportId};
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+use winit::application::ApplicationHandler;
+use winit::dpi::LogicalSize;
+use winit::event::WindowEvent;
+use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoopProxy};
+use winit::platform::windows::WindowAttributesExtWindows;
+use winit::window::{Window, WindowId};
+
+/// The shortest time between two frames that the program asks for itself. A
+/// frame drawn for the window system (a resize, uncovering the window, the
+/// pointer) is not held back. Without a gap a frame that cannot be presented
+/// would be asked for again at once.
+pub const FRAME_INTERVAL: Duration = Duration::from_millis(16);
+
+/// How many times in a row a frame that was not presented is asked for again,
+/// until something else asks for one. A surface that is lost is made anew in
+/// the next frame, so one retry is the usual cure; the rest is margin.
+const MAX_RETRIES: u32 = 3;
+
+/// How long a test run lasts at most.
+const TEST_DEADLINE: Duration = Duration::from_secs(20);
+
+/// What reaches the window from other threads. Events are rare, so the size of
+/// the largest one does not matter.
+#[allow(clippy::large_enum_variant)]
+pub enum HostEvent {
+    Ui(UiEvent),
+    /// The graphics device was lost. Nothing is drawn again.
+    GraphicsLost(String),
+}
+
+/// Delivers the controller's events to the loop, which also wakes it.
+pub struct ProxySink(EventLoopProxy<HostEvent>);
+
+impl ProxySink {
+    pub fn new(proxy: EventLoopProxy<HostEvent>) -> Self {
+        Self(proxy)
+    }
+}
+
+impl UiSink for ProxySink {
+    fn send(&self, event: UiEvent) {
+        // The loop has ended: nobody is left to tell.
+        let _ = self.0.send_event(HostEvent::Ui(event));
+    }
+}
+
+/// What a test asks of the window.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct Options {
+    /// The window is never shown, frames are drawn without waiting for the
+    /// window system, and the loop ends after this many frames or after 20 s.
+    pub exit_after_frames: Option<u32>,
+}
+
+/// What `about_to_wait` has to do.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Poll {
+    Draw,
+    /// Sleep until the time, or until the next event if there is none.
+    Wait(Option<Instant>),
+}
+
+/// When frames are wanted and when they may be drawn.
+#[derive(Debug)]
+struct Pacer {
+    /// A frame is wanted.
+    wanted: bool,
+    /// A frame was asked of the window system, and its `RedrawRequested` has
+    /// not come.
+    requested: bool,
+    last_frame: Option<Instant>,
+    /// When egui asked to be drawn again, for a time that is not now.
+    repaint_at: Option<Instant>,
+    /// Frames in a row that were not presented and were asked for again.
+    retries: u32,
+}
+
+impl Pacer {
+    /// The first frame is wanted.
+    fn new() -> Self {
+        Self {
+            wanted: true,
+            requested: false,
+            last_frame: None,
+            repaint_at: None,
+            retries: 0,
+        }
+    }
+
+    fn want(&mut self) {
+        self.wanted = true;
+    }
+
+    /// The window system will send `RedrawRequested` for a frame that it
+    /// caused itself.
+    fn requested_by_system(&mut self) {
+        self.wanted = false;
+        self.requested = true;
+    }
+
+    /// An answer that may never come, as for a minimised window, must not
+    /// block the next request.
+    fn forget_request(&mut self) {
+        self.requested = false;
+    }
+
+    /// A frame was drawn or skipped. `delay` is when egui asked for the next
+    /// one.
+    fn drawn(&mut self, now: Instant, delay: Duration, presented: bool) {
+        self.requested = false;
+        self.last_frame = Some(now);
+        if presented {
+            self.retries = 0;
+            self.wanted |= delay.is_zero();
+        } else if self.retries < MAX_RETRIES {
+            // Asked for again, but no more than a few times: a surface that
+            // never gives a texture must not cost a frame every 16 ms.
+            self.retries += 1;
+            self.wanted = true;
+        }
+        if !delay.is_zero() {
+            self.repaint_at = now.checked_add(delay);
+        }
+    }
+
+    /// A frame was not drawn because the window has no area.
+    fn skipped(&mut self, now: Instant) {
+        self.requested = false;
+        self.last_frame = Some(now);
+    }
+
+    fn poll(&mut self, now: Instant, drawable: bool) -> Poll {
+        if self.repaint_at.is_some_and(|at| at <= now) {
+            self.repaint_at = None;
+            self.wanted = true;
+        }
+        // A window with no area gets no frame and no timer; its `Resized`
+        // wakes the loop again.
+        if !drawable {
+            return Poll::Wait(None);
+        }
+        if self.wanted && !self.requested {
+            let ready = self.last_frame.map_or(now, |last| last + FRAME_INTERVAL);
+            if ready <= now {
+                self.wanted = false;
+                self.requested = true;
+                return Poll::Draw;
+            }
+            return Poll::Wait(Some(self.repaint_at.map_or(ready, |at| at.min(ready))));
+        }
+        Poll::Wait(self.repaint_at)
+    }
+}
+
+/// What exists once the window does. The painter comes first, so that it is
+/// dropped before the window it draws in.
+struct Live {
+    surface: Surface,
+    input: egui_winit::State,
+    window: Arc<Window>,
+}
+
+pub struct Host {
+    ctx: egui::Context,
+    proxy: EventLoopProxy<HostEvent>,
+    intents: IntentSender,
+    starter: Starter,
+    options: Options,
+    /// Runs once the window and its painter exist.
+    on_window: Option<Box<dyn FnOnce()>>,
+    live: Option<Live>,
+    snapshot: Option<Arc<Snapshot>>,
+    view: ViewState,
+    pacer: Pacer,
+    /// The window is shown. Until then, and always in a test, frames are drawn
+    /// without waiting for the window system, which sends none for a hidden
+    /// window.
+    visible: bool,
+    frames: u64,
+    wakeups: u64,
+    started: Instant,
+    deadline: Option<Instant>,
+    failure: Option<String>,
+}
+
+impl Host {
+    pub fn new(
+        ctx: egui::Context,
+        proxy: EventLoopProxy<HostEvent>,
+        intents: IntentSender,
+        starter: Starter,
+        options: Options,
+        on_window: Box<dyn FnOnce()>,
+    ) -> Self {
+        // The theme of Windows, also when the user changes it.
+        ctx.set_theme(ThemePreference::System);
+        let started = Instant::now();
+        Self {
+            ctx,
+            proxy,
+            intents,
+            starter,
+            options,
+            on_window: Some(on_window),
+            live: None,
+            snapshot: None,
+            view: ViewState::default(),
+            pacer: Pacer::new(),
+            visible: false,
+            frames: 0,
+            wakeups: 0,
+            started,
+            deadline: options.exit_after_frames.map(|_| started + TEST_DEADLINE),
+            failure: None,
+        }
+    }
+
+    /// Why the window could not be opened or kept, if it could not.
+    pub fn failure(&mut self) -> Option<String> {
+        self.failure.take()
+    }
+
+    fn fail(&mut self, event_loop: &ActiveEventLoop, message: String) {
+        tracing::error!("{message}");
+        self.failure.get_or_insert(message);
+        event_loop.exit();
+    }
+
+    fn open(&mut self, event_loop: &ActiveEventLoop) -> Result<Live, String> {
+        let attributes = Window::default_attributes()
+            .with_title("dwso")
+            .with_inner_size(LogicalSize::new(1120.0, 700.0))
+            .with_min_inner_size(LogicalSize::new(720.0, 480.0))
+            // Shown after the first frame, so that no empty window flashes.
+            .with_visible(false)
+            // The window takes drops through OLE itself.
+            .with_drag_and_drop(false);
+        let window = Arc::new(
+            event_loop
+                .create_window(attributes)
+                .map_err(|error| format!("cannot open the window: {error}"))?,
+        );
+        let proxy = self.proxy.clone();
+        let surface = Surface::create(
+            &self.starter,
+            &self.ctx,
+            &window,
+            event_loop.owned_display_handle(),
+            move |message| {
+                let _ = proxy.send_event(HostEvent::GraphicsLost(message));
+            },
+        )?;
+        let input = egui_winit::State::new(
+            self.ctx.clone(),
+            ViewportId::ROOT,
+            event_loop,
+            Some(window.scale_factor() as f32),
+            window.theme(),
+            surface.max_texture_side(),
+        );
+        Ok(Live {
+            surface,
+            input,
+            window,
+        })
+    }
+
+    /// Whether the window has an area to draw in. A minimised one has none.
+    fn drawable(&self) -> bool {
+        self.live
+            .as_ref()
+            .is_some_and(|live| resize_target(live.window.inner_size()).is_some())
+    }
+
+    fn apply(&mut self, outputs: Vec<Output>, event_loop: &ActiveEventLoop) {
+        for output in outputs {
+            match output {
+                Output::Intent(intent) => self.intents.send(intent),
+                // Nothing reads the clipboard yet.
+                Output::Paste => {}
+                Output::CloseRequested => event_loop.exit(),
+            }
+        }
+    }
+
+    fn redraw(&mut self, event_loop: &ActiveEventLoop) {
+        let now = Instant::now();
+        let Some(live) = &mut self.live else {
+            self.pacer.skipped(now);
+            return;
+        };
+        // A minimised window has no area, and nothing is drawn until it has.
+        if resize_target(live.window.inner_size()).is_none() {
+            self.pacer.skipped(now);
+            return;
+        }
+        let mut outputs = Vec::new();
+        let input = live.input.take_egui_input(&live.window);
+        let snapshot = self.snapshot.clone();
+        let mut output = self.ctx.run_ui(input, |ui| match &snapshot {
+            Some(snapshot) => view::window(
+                ui,
+                &mut Frame {
+                    snapshot,
+                    state: &mut self.view,
+                    out: &mut outputs,
+                },
+            ),
+            // Before the first snapshot there is nothing to show.
+            None => {
+                egui::CentralPanel::default_margins().show(ui, |_| {});
+            }
+        });
+        live.input
+            .handle_platform_output(&live.window, output.platform_output);
+        let primitives = self.ctx.tessellate(output.shapes, output.pixels_per_point);
+        let delay = output
+            .viewport_output
+            .get(&ViewportId::ROOT)
+            .map_or(Duration::MAX, |viewport| viewport.repaint_delay);
+        let clear = self
+            .ctx
+            .global_style()
+            .visuals
+            .panel_fill
+            .to_normalized_gamma_f32();
+        let presented = live.surface.paint(
+            &live.window,
+            output.pixels_per_point,
+            clear,
+            &primitives,
+            std::mem::take(&mut output.textures_delta),
+        );
+        self.frames += 1;
+        tracing::trace!(frame = self.frames, presented, ?delay, "frame drawn");
+        if self.frames == 1 {
+            tracing::info!(
+                elapsed_ms = self.started.elapsed().as_millis() as u64,
+                presented,
+                "first frame drawn"
+            );
+        }
+        if !self.visible && self.options.exit_after_frames.is_none() {
+            live.window.set_visible(true);
+            self.visible = true;
+        }
+        self.pacer.drawn(Instant::now(), delay, presented);
+        // The first frame was drawn while the window was hidden; the next one
+        // is the one the user sees.
+        if self.frames == 1 {
+            self.pacer.want();
+        }
+        self.apply(outputs, event_loop);
+        if self
+            .options
+            .exit_after_frames
+            .is_some_and(|frames| self.frames >= u64::from(frames))
+        {
+            event_loop.exit();
+        }
+    }
+}
+
+impl ApplicationHandler<HostEvent> for Host {
+    fn resumed(&mut self, event_loop: &ActiveEventLoop) {
+        if self.live.is_some() || self.failure.is_some() {
+            return;
+        }
+        match self.open(event_loop) {
+            Ok(live) => {
+                self.live = Some(live);
+                if let Some(on_window) = self.on_window.take() {
+                    on_window();
+                }
+            }
+            Err(message) => self.fail(event_loop, message),
+        }
+    }
+
+    fn user_event(&mut self, event_loop: &ActiveEventLoop, event: HostEvent) {
+        match event {
+            HostEvent::Ui(UiEvent::Quit) => event_loop.exit(),
+            HostEvent::Ui(event) => {
+                if let UiEvent::Snapshot(snapshot) = &event {
+                    self.snapshot = Some(snapshot.clone());
+                }
+                let mut outputs = Vec::new();
+                self.view.on_event(event, &mut outputs);
+                self.apply(outputs, event_loop);
+                self.pacer.want();
+                // While the user holds the title bar or a border, Windows runs
+                // its own message loop, which delivers this event but never
+                // reaches `about_to_wait`.
+                if self.visible
+                    && self.pacer.poll(Instant::now(), self.drawable()) == Poll::Draw
+                    && let Some(live) = &self.live
+                {
+                    live.window.request_redraw();
+                }
+            }
+            HostEvent::GraphicsLost(message) => {
+                self.fail(
+                    event_loop,
+                    format!("the graphics device was lost: {message}"),
+                );
+            }
+        }
+    }
+
+    fn window_event(&mut self, event_loop: &ActiveEventLoop, id: WindowId, event: WindowEvent) {
+        let Some(live) = &mut self.live else {
+            return;
+        };
+        if live.window.id() != id {
+            return;
+        }
+        let response = live.input.on_window_event(&live.window, &event);
+        // Egui reports a repaint for `RedrawRequested` itself; acting on it
+        // would draw frames back to back. Its own requests come through the
+        // repaint delay of a frame.
+        if response.repaint && !matches!(event, WindowEvent::RedrawRequested) {
+            live.window.request_redraw();
+            self.pacer.requested_by_system();
+        }
+        match event {
+            WindowEvent::CloseRequested => event_loop.exit(),
+            WindowEvent::Resized(size) => {
+                live.surface.resized(size);
+                self.pacer.forget_request();
+                if resize_target(size).is_some() {
+                    self.pacer.want();
+                }
+            }
+            WindowEvent::RedrawRequested => self.redraw(event_loop),
+            _ => {}
+        }
+    }
+
+    fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
+        self.wakeups += 1;
+        let now = Instant::now();
+        if self.deadline.is_some_and(|deadline| deadline <= now) {
+            tracing::warn!("the test run reached its time limit");
+            event_loop.exit();
+        }
+        if event_loop.exiting() {
+            // The loop checks for the exit only after a wake, and nothing is
+            // left that would wake it.
+            event_loop.set_control_flow(ControlFlow::Poll);
+            return;
+        }
+        let drawable = self.drawable();
+        let mut poll = self.pacer.poll(now, drawable);
+        if poll == Poll::Draw {
+            let direct = !self.visible;
+            if direct {
+                self.redraw(event_loop);
+            } else if let Some(live) = &self.live {
+                live.window.request_redraw();
+            }
+            // The state after the frame, or after asking for one.
+            poll = self.pacer.poll(Instant::now(), drawable);
+        }
+        // A frame that was just drawn may have been the last one.
+        if event_loop.exiting() {
+            event_loop.set_control_flow(ControlFlow::Poll);
+            return;
+        }
+        let wake_at = match poll {
+            Poll::Wait(at) => at,
+            // Cannot follow a frame that was just drawn.
+            Poll::Draw => Some(Instant::now() + FRAME_INTERVAL),
+        };
+        let wake_at = match (wake_at, self.deadline) {
+            (Some(a), Some(b)) => Some(a.min(b)),
+            (a, b) => a.or(b),
+        };
+        event_loop.set_control_flow(wake_at.map_or(ControlFlow::Wait, ControlFlow::WaitUntil));
+    }
+
+    fn exiting(&mut self, _event_loop: &ActiveEventLoop) {
+        tracing::info!(
+            frames = self.frames,
+            wakeups = self.wakeups,
+            "window loop ended"
+        );
+        // Dropping the window only posts a message that nobody reads any more,
+        // so it would stay on the screen, dead, until the last save is done.
+        if let Some(live) = &self.live {
+            live.window.set_visible(false);
+        }
+        // The painter goes before the window.
+        self.live = None;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn at(base: Instant, ms: u64) -> Instant {
+        base + Duration::from_millis(ms)
+    }
+
+    /// A pacer that drew its first frame at `base`, with nothing more asked.
+    fn idle(base: Instant) -> Pacer {
+        let mut pacer = Pacer::new();
+        assert_eq!(pacer.poll(base, true), Poll::Draw);
+        pacer.drawn(base, Duration::MAX, true);
+        pacer
+    }
+
+    #[test]
+    fn an_idle_window_has_no_frame_and_no_timer() {
+        let base = Instant::now();
+        let mut pacer = idle(base);
+        assert_eq!(pacer.poll(at(base, 1), true), Poll::Wait(None));
+        assert_eq!(pacer.poll(at(base, 60_000), true), Poll::Wait(None));
+    }
+
+    #[test]
+    fn frames_that_the_program_asks_for_keep_a_gap() {
+        let base = Instant::now();
+        let mut pacer = idle(base);
+        pacer.want();
+        let due = at(base, 16);
+        assert_eq!(pacer.poll(at(base, 5), true), Poll::Wait(Some(due)));
+        assert_eq!(pacer.poll(due, true), Poll::Draw);
+        // Asked for, and not answered yet: no second request.
+        pacer.want();
+        assert_eq!(pacer.poll(at(base, 40), true), Poll::Wait(None));
+    }
+
+    #[test]
+    fn a_delayed_repaint_of_egui_comes_when_it_is_due_and_not_before() {
+        let base = Instant::now();
+        let mut pacer = idle(base);
+        pacer.drawn(at(base, 100), Duration::from_millis(500), true);
+        assert_eq!(
+            pacer.poll(at(base, 200), true),
+            Poll::Wait(Some(at(base, 600)))
+        );
+        assert_eq!(pacer.poll(at(base, 600), true), Poll::Draw);
+    }
+
+    #[test]
+    fn a_frame_that_is_not_presented_is_asked_for_a_few_times_only() {
+        let base = Instant::now();
+        let mut pacer = idle(base);
+        let mut now = base;
+        let mut drawn = 0;
+        // Something keeps wanting frames, and none of them is shown.
+        pacer.want();
+        for _ in 0..20 {
+            now += FRAME_INTERVAL;
+            if pacer.poll(now, true) == Poll::Draw {
+                drawn += 1;
+                pacer.drawn(now, Duration::ZERO, false);
+            }
+        }
+        assert_eq!(drawn, MAX_RETRIES + 1);
+        assert_eq!(pacer.poll(now + FRAME_INTERVAL, true), Poll::Wait(None));
+        // A frame that is shown starts the count again.
+        pacer.want();
+        now += FRAME_INTERVAL;
+        assert_eq!(pacer.poll(now, true), Poll::Draw);
+        pacer.drawn(now, Duration::MAX, true);
+        assert_eq!(pacer.retries, 0);
+    }
+
+    #[test]
+    fn a_window_with_no_area_gets_no_frame_and_no_timer() {
+        let base = Instant::now();
+        let mut pacer = idle(base);
+        pacer.want();
+        assert_eq!(pacer.poll(at(base, 100), false), Poll::Wait(None));
+        // It was wanted all along, and is drawn once there is an area again.
+        assert_eq!(pacer.poll(at(base, 200), true), Poll::Draw);
+    }
+
+    #[test]
+    fn an_unanswered_request_does_not_block_the_next_one() {
+        let base = Instant::now();
+        let mut pacer = idle(base);
+        pacer.want();
+        assert_eq!(pacer.poll(at(base, 20), true), Poll::Draw);
+        // `RedrawRequested` never came, as for a window that was minimised.
+        pacer.forget_request();
+        pacer.want();
+        assert_eq!(pacer.poll(at(base, 40), true), Poll::Draw);
+    }
+}

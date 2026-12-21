@@ -5,7 +5,7 @@ use dwso::app::{bootstrap, logging};
 use dwso::cli::remote::{self, RouteDecision};
 use dwso::cli::{self, Cli};
 use dwso::ipc::protocol::PIPE_ENV;
-use dwso::paths::{self, Lookup};
+use dwso::paths::{self, ConfigDir, Lookup};
 use dwso::tui;
 
 /// What the process was asked to be.
@@ -14,15 +14,17 @@ enum Mode {
     Command,
     Daemon,
     Tui,
+    Gui,
 }
 
 fn mode(cli: &Cli) -> Mode {
-    // `--tui` and `--headless` are ignored with a subcommand; without one,
-    // the TUI is the default and `--tui` only names it.
-    match (&cli.command, cli.headless) {
-        (Some(_), _) => Mode::Command,
-        (None, true) => Mode::Daemon,
-        (None, false) => Mode::Tui,
+    // `--tui`, `--gui` and `--headless` are ignored with a subcommand; without
+    // one, the TUI is the default and `--tui` only names it.
+    match (&cli.command, cli.headless, cli.gui) {
+        (Some(_), _, _) => Mode::Command,
+        (None, true, _) => Mode::Daemon,
+        (None, false, true) => Mode::Gui,
+        (None, false, false) => Mode::Tui,
     }
 }
 
@@ -33,12 +35,17 @@ fn main() {
     // Decided before the TUI may allocate a console. The daemon and the
     // commands run unattended or in a shell, so they always use stderr.
     let sink = match mode {
-        Mode::Tui => console::error_sink(&console::stdio_facts()),
+        Mode::Tui | Mode::Gui => console::error_sink(&console::stdio_facts()),
         Mode::Command | Mode::Daemon => ErrorSink::Stderr,
     };
     let result = match tokio::runtime::Runtime::new() {
         Ok(runtime) => {
-            let result = runtime.block_on(run(cli, mode, sink));
+            let result = match mode {
+                // The window owns this thread: winit and OLE need it, so the
+                // runtime only serves the tasks that the window starts.
+                Mode::Gui => run_gui(&runtime, &cli, sink),
+                _ => runtime.block_on(run(cli, mode, sink)),
+            };
             // Dropping the runtime would wait for blocking tasks, and a read
             // from an unreachable network path can block for a long time.
             std::mem::forget(runtime);
@@ -56,9 +63,10 @@ fn main() {
     std::process::exit(code);
 }
 
-async fn run(cli: Cli, mode: Mode, sink: ErrorSink) -> Result<i32> {
-    // The only place that looks for the config directory and the pipe override;
-    // everything below receives them.
+/// The only place that looks for the config directory and the pipe override;
+/// everything below receives them. Also starts the log, whose panic hook is
+/// the only trace of a panic when the process has no console.
+fn prepare(cli: &Cli) -> Result<(ConfigDir, Option<String>)> {
     let dir = paths::resolve(&Lookup::from_process(cli.config.as_deref()))
         .context("find the config directory")?;
     let pipe_env = std::env::var(PIPE_ENV).ok();
@@ -70,6 +78,22 @@ async fn run(cli: Cli, mode: Mode, sink: ErrorSink) -> Result<i32> {
     tracing::info!("starting dwso");
     // `Cli`'s Debug output hides header and referrer values.
     tracing::trace!("CLI arguments: {cli:?}");
+    Ok((dir, pipe_env))
+}
+
+#[cfg(windows)]
+fn run_gui(runtime: &tokio::runtime::Runtime, cli: &Cli, sink: ErrorSink) -> Result<i32> {
+    let (dir, pipe_env) = prepare(cli)?;
+    dwso::gui::run::run(runtime, &dir, pipe_env.as_deref(), sink)
+}
+
+#[cfg(not(windows))]
+fn run_gui(_: &tokio::runtime::Runtime, _: &Cli, _: ErrorSink) -> Result<i32> {
+    anyhow::bail!("the window is only available on Windows")
+}
+
+async fn run(cli: Cli, mode: Mode, sink: ErrorSink) -> Result<i32> {
+    let (dir, pipe_env) = prepare(&cli)?;
 
     match (mode, cli.command) {
         (Mode::Command, Some(command)) => {
@@ -93,6 +117,7 @@ async fn run(cli: Cli, mode: Mode, sink: ErrorSink) -> Result<i32> {
         }
         (Mode::Command, None) => unreachable!("a command mode has a subcommand"),
         (Mode::Daemon, _) => cli::daemon::run(&dir, pipe_env.as_deref()).await,
+        (Mode::Gui, _) => unreachable!("the window runs outside the async runtime"),
         (Mode::Tui, _) => {
             tui::run_tui(&dir, pipe_env.as_deref(), &|message| {
                 console::show_error(sink, message)

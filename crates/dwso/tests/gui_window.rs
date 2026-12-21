@@ -1,0 +1,369 @@
+#![cfg(windows)]
+//! The window as a process: `dwso --gui` against a throwaway config directory
+//! and pipe. No window is ever shown: `DWSO_GUI_EXIT_AFTER_FRAMES` keeps it
+//! hidden, and every output is piped, so no message box can open either.
+
+mod common;
+
+use chrono::{DateTime, Utc};
+use common::{TestEnv, run};
+use dwso::ipc::client;
+use dwso::ipc::protocol::{ControlRequest, ControlResponse};
+use std::io::Read;
+use std::process::{Child, ExitStatus, Stdio};
+use std::time::{Duration, Instant, SystemTime};
+use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
+use windows::Win32::UI::WindowsAndMessaging::{
+    EnumWindows, GetWindowTextW, GetWindowThreadProcessId, PostMessageW, WM_CLOSE,
+};
+use windows::core::BOOL;
+
+const FRAMES: &str = "DWSO_GUI_EXIT_AFTER_FRAMES";
+const URL: &str = "https://example.com/window.bin";
+
+/// Far more frames than the run lasts: only a close, a shutdown or the 20 s
+/// limit of a test ends it.
+const MANY: &str = "100000";
+
+fn write_config(env: &TestEnv) {
+    std::fs::write(
+        env.config.config_file(),
+        format!(
+            "[download]\ndefault_directory = '{}'\n[scripts]\nenabled = false\n",
+            env.downloads().display()
+        ),
+    )
+    .expect("write config");
+}
+
+fn gui(env: &TestEnv, frames: &str) -> std::process::Command {
+    let mut command = env.command();
+    command.arg("--gui").arg("-v").env(FRAMES, frames);
+    command
+}
+
+fn text(bytes: &[u8]) -> String {
+    String::from_utf8_lossy(bytes).into_owned()
+}
+
+fn queue_modified(env: &TestEnv) -> SystemTime {
+    std::fs::metadata(env.config.queue_file())
+        .expect("queue.json exists")
+        .modified()
+        .expect("modification time")
+}
+
+fn queue_text(env: &TestEnv) -> String {
+    std::fs::read_to_string(env.config.queue_file()).expect("read queue.json")
+}
+
+/// Every line of the log that has a `msg`, with its time.
+fn log(env: &TestEnv) -> Vec<(DateTime<Utc>, serde_json::Value)> {
+    let mut lines = Vec::new();
+    for entry in std::fs::read_dir(env.config.logs_dir()).expect("log directory") {
+        let path = entry.expect("log entry").path();
+        for line in std::fs::read_to_string(path).expect("read log").lines() {
+            let value: serde_json::Value = serde_json::from_str(line).expect("log line is JSON");
+            let time = value["time"].as_str().expect("log time");
+            lines.push((time.parse().expect("RFC 3339 time"), value));
+        }
+    }
+    lines
+}
+
+fn logged(env: &TestEnv, msg: &str) -> bool {
+    log(env).iter().any(|(_, line)| line["msg"] == msg)
+}
+
+/// A window process that is still running. It is killed if the test fails
+/// before it ends.
+struct Window {
+    child: Child,
+    stderr: Option<std::thread::JoinHandle<Vec<u8>>>,
+    started: Instant,
+}
+
+impl Window {
+    fn spawn(env: &TestEnv) -> Self {
+        let mut command = gui(env, MANY);
+        command
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
+        let started = Instant::now();
+        let mut child = command.spawn().expect("spawn dwso --gui");
+        // Read on their own threads, so that a chatty child never blocks on a
+        // full pipe.
+        let mut stdout = child.stdout.take().expect("stdout pipe");
+        std::thread::spawn(move || std::io::copy(&mut stdout, &mut std::io::sink()));
+        let mut stderr = child.stderr.take().expect("stderr pipe");
+        let stderr = std::thread::spawn(move || {
+            let mut buf = Vec::new();
+            let _ = stderr.read_to_end(&mut buf);
+            buf
+        });
+        Self {
+            child,
+            stderr: Some(stderr),
+            started,
+        }
+    }
+
+    /// Waits until the window process answers on its pipe.
+    fn wait_for_pipe(&mut self, env: &TestEnv) {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .expect("runtime");
+        let deadline = Instant::now() + Duration::from_secs(15);
+        loop {
+            let answer = runtime.block_on(client::send(
+                &env.pipe,
+                &ControlRequest::Ping,
+                Some(Duration::from_secs(2)),
+            ));
+            if let Ok(ControlResponse::Pong { pid, .. }) = answer {
+                assert_eq!(pid, self.child.id(), "another process answers the pipe");
+                return;
+            }
+            assert!(
+                self.child.try_wait().expect("poll dwso").is_none(),
+                "the window ended before it served its pipe"
+            );
+            assert!(Instant::now() < deadline, "the pipe was not served in 15 s");
+            std::thread::sleep(Duration::from_millis(50));
+        }
+    }
+
+    /// The exit status and what the process wrote to stderr. Fails the test,
+    /// and ends the process, if it runs longer than `within`.
+    fn finish(mut self, within: Duration) -> (ExitStatus, String) {
+        let deadline = Instant::now() + within;
+        let status = loop {
+            if let Some(status) = self.child.try_wait().expect("poll dwso") {
+                break status;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "dwso did not end within {within:?}"
+            );
+            std::thread::sleep(Duration::from_millis(20));
+        };
+        let stderr = self.stderr.take().expect("stderr reader").join().unwrap();
+        (status, text(&stderr))
+    }
+}
+
+impl Drop for Window {
+    fn drop(&mut self) {
+        if self.child.try_wait().ok().flatten().is_none() {
+            let _ = self.child.kill();
+            let _ = self.child.wait();
+        }
+    }
+}
+
+/// Adds `URL` through the window's pipe and waits until it is in the queue
+/// file. Returns when the file was last written.
+fn add_through_the_pipe(env: &TestEnv) -> SystemTime {
+    let output = run({
+        let mut command = env.command();
+        command.args(["add", URL]);
+        command
+    });
+    assert_eq!(output.status.code(), Some(0), "{}", text(&output.stderr));
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while !queue_text(env).contains(URL) {
+        assert!(
+            Instant::now() < deadline,
+            "the URL never reached queue.json"
+        );
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    // Lets a save that is still running end, so that a later write is the last
+    // save.
+    std::thread::sleep(Duration::from_millis(300));
+    queue_modified(env)
+}
+
+#[test]
+fn three_frames_end_the_window_and_the_queue_is_saved() {
+    let env = TestEnv::new();
+    write_config(&env);
+
+    let output = run(gui(&env, "3"));
+
+    assert_eq!(output.status.code(), Some(0), "{}", text(&output.stderr));
+    assert_eq!(text(&output.stderr), "");
+    let queue: serde_json::Value = serde_json::from_str(&queue_text(&env)).expect("queue JSON");
+    assert_eq!(queue["tasks"].as_array().map(Vec::len), Some(0));
+    assert!(logged(&env, "console detached"));
+    assert!(logged(&env, "first frame drawn"));
+}
+
+#[test]
+fn bad_input_ends_the_start_with_exit_1_and_names_the_cause() {
+    let env = TestEnv::new();
+    std::fs::write(env.config.config_file(), "[download\n").unwrap();
+    let output = run(gui(&env, "3"));
+    assert_eq!(output.status.code(), Some(1));
+    assert!(text(&output.stderr).contains("config.toml"), "{output:?}");
+
+    let env = TestEnv::new();
+    write_config(&env);
+    let output = run(gui(&env, "many"));
+    assert_eq!(output.status.code(), Some(1));
+    assert!(text(&output.stderr).contains(FRAMES), "{output:?}");
+}
+
+#[test]
+fn a_graphics_start_that_fails_still_saves_the_queue() {
+    let env = TestEnv::new();
+    write_config(&env);
+    let added = run({
+        let mut command = env.command();
+        command.args(["add", URL]);
+        command
+    });
+    assert_eq!(added.status.code(), Some(0), "{}", text(&added.stderr));
+    let before = queue_modified(&env);
+    std::thread::sleep(Duration::from_millis(50));
+
+    let output = run({
+        let mut command = gui(&env, "3");
+        command.env("DWSO_GUI_REFUSE_START", "1");
+        command
+    });
+
+    assert_eq!(output.status.code(), Some(1));
+    assert!(
+        text(&output.stderr).contains("graphics start refused"),
+        "{output:?}"
+    );
+    assert!(queue_text(&env).contains(URL));
+    assert!(queue_modified(&env) > before, "the queue was not saved");
+}
+
+#[test]
+fn a_running_window_serves_the_pipe_sleeps_when_idle_and_ends_on_shutdown() {
+    let env = TestEnv::new();
+    write_config(&env);
+    let mut window = Window::spawn(&env);
+    window.wait_for_pipe(&env);
+
+    // A second start finds the pipe taken.
+    let second = run(gui(&env, "3"));
+    assert_eq!(second.status.code(), Some(4), "{}", text(&second.stderr));
+
+    let saved = add_through_the_pipe(&env);
+    // The change arrives as a snapshot and is drawn; after that nothing is.
+    std::thread::sleep(Duration::from_millis(1000));
+    let idle_from = Utc::now();
+    std::thread::sleep(Duration::from_secs(4));
+    let idle_until = Utc::now();
+
+    let stopped = run({
+        let mut command = env.command();
+        command.args(["daemon", "stop"]);
+        command
+    });
+    assert_eq!(stopped.status.code(), Some(0), "{}", text(&stopped.stderr));
+    let started = window.started;
+    let (status, stderr) = window.finish(Duration::from_secs(10));
+
+    assert_eq!(status.code(), Some(0), "{stderr}");
+    assert!(
+        started.elapsed() < Duration::from_secs(19),
+        "the 20 s limit ended the run, not the shutdown"
+    );
+    assert!(!logged(&env, "the test run reached its time limit"));
+    assert!(queue_text(&env).contains(URL));
+    assert!(
+        queue_modified(&env) > saved,
+        "the queue was not saved at the end"
+    );
+
+    let frames: Vec<_> = log(&env)
+        .into_iter()
+        .filter(|(_, line)| line["msg"] == "frame drawn")
+        .map(|(time, _)| time)
+        .collect();
+    assert!(frames.len() >= 3, "the window drew {} frames", frames.len());
+    let idle: Vec<_> = frames
+        .iter()
+        .filter(|&&time| time > idle_from && time < idle_until)
+        .collect();
+    assert!(
+        idle.is_empty(),
+        "{} frames while idle, the first at {:?}",
+        idle.len(),
+        idle[0]
+    );
+}
+
+/// The window titled "dwso" of the process.
+fn window_of(pid: u32) -> Option<HWND> {
+    struct Search {
+        pid: u32,
+        found: Option<HWND>,
+    }
+    unsafe extern "system" fn visit(hwnd: HWND, lparam: LPARAM) -> BOOL {
+        // SAFETY: `lparam` is the `Search` that `window_of` keeps alive for the
+        // whole enumeration.
+        let search = unsafe { &mut *(lparam.0 as *mut Search) };
+        let mut owner = 0;
+        // SAFETY: plain queries of a window handle that the system just gave.
+        unsafe { GetWindowThreadProcessId(hwnd, Some(&mut owner)) };
+        if owner == search.pid {
+            let mut title = [0u16; 16];
+            // SAFETY: as above.
+            let n = unsafe { GetWindowTextW(hwnd, &mut title) };
+            if String::from_utf16_lossy(&title[..n.max(0) as usize]) == "dwso" {
+                search.found = Some(hwnd);
+            }
+        }
+        // Go on until the window is found.
+        search.found.is_none().into()
+    }
+    let mut search = Search { pid, found: None };
+    // SAFETY: the callback only reads and writes `search`, which outlives it.
+    // Ending the enumeration early is reported as an error.
+    let _ = unsafe { EnumWindows(Some(visit), LPARAM(&mut search as *mut Search as isize)) };
+    search.found
+}
+
+#[test]
+fn closing_the_window_ends_the_loop_and_saves_the_queue() {
+    let env = TestEnv::new();
+    write_config(&env);
+    let mut window = Window::spawn(&env);
+    window.wait_for_pipe(&env);
+    let saved = add_through_the_pipe(&env);
+
+    // The window is created when the loop starts, a moment after the pipe is up.
+    let deadline = Instant::now() + Duration::from_secs(15);
+    let hwnd = loop {
+        if let Some(hwnd) = window_of(window.child.id()) {
+            break hwnd;
+        }
+        assert!(Instant::now() < deadline, "the window never appeared");
+        std::thread::sleep(Duration::from_millis(50));
+    };
+    // What the close button of a window sends; the window is hidden, so no
+    // pointer or key is involved.
+    // SAFETY: posts a message to a window of the process that this test started.
+    unsafe { PostMessageW(Some(hwnd), WM_CLOSE, WPARAM(0), LPARAM(0)) }.expect("post WM_CLOSE");
+
+    let started = window.started;
+    let (status, stderr) = window.finish(Duration::from_secs(10));
+
+    assert_eq!(status.code(), Some(0), "{stderr}");
+    assert!(
+        started.elapsed() < Duration::from_secs(19),
+        "the 20 s limit ended the run, not the close"
+    );
+    assert!(
+        queue_modified(&env) > saved,
+        "the queue was not saved at the end"
+    );
+}

@@ -89,6 +89,11 @@ pub struct Cli {
     #[arg(long, global = true, conflicts_with = "headless")]
     pub tui: bool,
 
+    /// Open the window. Not listed in the help while the window is unfinished.
+    /// Ignored when a subcommand is given.
+    #[arg(long, global = true, hide = true, conflicts_with_all = ["headless", "tui"])]
+    pub gui: bool,
+
     /// Enable verbose logging (TRACE level)
     #[arg(short, long, global = true)]
     pub verbose: bool,
