@@ -146,7 +146,7 @@ impl DownloadManager {
 
     /// Same rule as `is_in_flight`, for a caller that already has the task in
     /// hand (snapshot loops) and wants to avoid a second `get_by_id`.
-    pub(super) async fn task_in_flight(&self, task: &DownloadTask) -> bool {
+    pub async fn task_in_flight(&self, task: &DownloadTask) -> bool {
         task.status == DownloadStatus::Downloading
             || self.run_state(task.id).await != RunState::Idle
     }

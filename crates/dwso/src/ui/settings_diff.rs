@@ -8,8 +8,26 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::app::config::{Config, Folder};
-use crate::ui::commands::Command;
-use crate::ui::settings_fields::SettingsField;
+use crate::ui::commands::{Command, CommandError};
+use crate::ui::settings_fields::{ApplicationSettingsField, SettingsField};
+
+/// The field of a settings draft that a refused change belongs to, so a front
+/// end can mark it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SettingsTarget {
+    App(ApplicationSettingsField),
+    /// A field of the folder with this id.
+    Folder(String, SettingsField),
+    Gui,
+}
+
+/// Why a settings draft was refused. Nothing of it was applied.
+#[derive(Debug, Clone)]
+pub struct SettingsError {
+    pub error: CommandError,
+    /// `None` when no single field is to blame.
+    pub target: Option<SettingsTarget>,
+}
 
 /// Commands that turn `original` into `draft`, in application order.
 ///

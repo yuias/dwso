@@ -10,44 +10,19 @@ use dwso::app::config::ValidationError;
 use dwso::tui::state::{ApplicationSettingsField, SettingsField};
 use dwso::ui::command_i18n::localize_command_error;
 use dwso::ui::commands::CommandError;
+use dwso::ui::intent::IntentKind;
 use dwso::util::i18n::Translator;
 use regex::Regex;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::LazyLock;
 
 /// The requests of the window to the core, as `snake_case` names in the order of
 /// the `Intent` enum (the `[keybindings]` actions are named the same way). A control
 /// names the request it sends in `data-intent`.
-const INTENTS: &[&str] = &[
-    "select_folder",
-    "focus",
-    "add",
-    "register",
-    "preview",
-    "toggle",
-    "retry",
-    "delete",
-    "undo_delete",
-    "reorder",
-    "change_folder",
-    "edit_items",
-    "open_folder",
-    "resume_all",
-    "pause_all",
-    "start_folder",
-    "stop_folder",
-    "delete_folder_tasks",
-    "clear_history",
-    "set_max_concurrent",
-    "open_settings",
-    "apply_settings",
-    "create_folder",
-    "delete_folder",
-    "reload_config",
-    "reload_scripts",
-    "quit",
-];
+static INTENTS: LazyLock<Vec<&'static str>> =
+    LazyLock::new(|| IntentKind::ALL.iter().map(|kind| kind.name()).collect());
 
 /// Intents that no control sends, each with the reason.
 const NO_CONTROL: &[(&str, &str)] = &[(
