@@ -1413,19 +1413,24 @@ fn a_command_that_opens_a_dialog_only_says_so_and_a_disabled_one_does_nothing() 
     assert!(intents(harness.state()).is_empty());
     assert!(harness.state().state.notice.is_some());
 
-    // The notice stays until the next command. Add asks in a dialog that
-    // the window does not have yet: the frame reports the command, no intent.
+    // The notice stays until the next command. Add asks in a dialog: the frame
+    // reports the command and opens it, and sends no intent.
     click_button(&mut harness, "Add download");
-    let world = harness.state_mut();
+    let world = harness.state();
     assert!(matches!(
         world.out.last(),
         Some(Output::Dialog(UiCommand::AddDialog))
     ));
+    assert!(world.state.dialog.is_some());
     assert!(intents(world).is_empty());
     assert!(world.state.notice.is_none());
+    // The dialog takes the window's clicks until it is closed.
+    harness.key_press(Key::Escape);
+    harness.run();
+    assert!(harness.state().state.dialog.is_none());
 
     // Paste is the window's, and a command that is not a dialog sends its intent.
-    world.out.clear();
+    harness.state_mut().out.clear();
     click_button(&mut harness, "Paste links");
     assert!(matches!(harness.state().out.last(), Some(Output::Paste)));
     harness.state_mut().state.notice = Some(Notice::Skipped(1));
@@ -2239,6 +2244,336 @@ fn a_menu_near_the_edge_of_the_smallest_window_stays_inside_it() {
     }
 }
 
+fn download_info(status: u16) -> dwso::download::http_client::DownloadInfo {
+    dwso::download::http_client::DownloadInfo {
+        status,
+        ..gui_fixture::mock_download_info()
+    }
+}
+
+fn is_text_painted<S>(harness: &Harness<'_, S>, text: &str) -> bool {
+    painted_text(harness)
+        .iter()
+        .any(|painted| painted.text == text)
+}
+
+/// Opens the Add dialog with Ctrl+N and types into the URL field.
+fn open_add(harness: &mut Harness<'_, World>, url: &str) {
+    harness.key_press_modifiers(Modifiers::COMMAND, Key::N);
+    harness.run();
+    assert!(
+        harness.state().state.dialog.is_some(),
+        "Ctrl+N opens the dialog"
+    );
+    let field = harness.get_by_role_and_label(Role::TextInput, "URL");
+    field.focus();
+    harness.run();
+    harness
+        .get_by_role_and_label(Role::TextInput, "URL")
+        .type_text(url);
+    harness.run();
+}
+
+#[test]
+fn the_add_dialog_sends_a_url_as_typed_or_as_a_range_and_checks_what_it_takes() {
+    let mut world = World::new(mock());
+    world.snapshot.skip_preview = true;
+    world.out.clear();
+    let mut harness = harness(world, PAGE, None);
+    harness.run();
+
+    // The folder is the selected one, and a typed URL goes as it is.
+    open_add(
+        &mut harness,
+        "https://cdn.example.com/files/archive-2026.zip",
+    );
+    assert!(is_text_painted(&harness, "Add download to default"));
+    harness.key_press(Key::Enter);
+    harness.run();
+    let world = harness.state();
+    let [
+        Intent::Add {
+            url,
+            referrer,
+            expand,
+            folder,
+        },
+    ] = intents(world)[..]
+    else {
+        panic!("{:?}", world.out);
+    };
+    assert_eq!(url, "https://cdn.example.com/files/archive-2026.zip");
+    assert_eq!(
+        (referrer.as_str(), *expand, folder.as_str()),
+        ("", false, "k3")
+    );
+    assert!(world.state.dialog.is_none());
+
+    // A range shows what it adds, and Enter takes it as a range.
+    harness.state_mut().out.clear();
+    open_add(&mut harness, "https://cdn.example.com/files/part[1-10].zip");
+    assert!(is_text_painted(
+        &harness,
+        "Add as range adds 10 downloads: part1.zip ... part10.zip"
+    ));
+    harness.key_press(Key::Enter);
+    harness.run();
+    let world = harness.state();
+    let [Intent::Add { url, expand, .. }] = intents(world)[..] else {
+        panic!("{:?}", world.out);
+    };
+    assert_eq!(url, "https://cdn.example.com/files/part[1-10].zip");
+    assert!(*expand);
+
+    // "Add" takes the same text literally.
+    harness.state_mut().out.clear();
+    open_add(&mut harness, "https://cdn.example.com/files/part[1-10].zip");
+    click_button(&mut harness, "Add");
+    let world = harness.state();
+    let [Intent::Add { expand, .. }] = intents(world)[..] else {
+        panic!("{:?}", world.out);
+    };
+    assert!(!*expand);
+
+    // What cannot be added keeps the dialog open and says why under the field.
+    harness.state_mut().out.clear();
+    open_add(&mut harness, "https://cdn.example.com/a[5-1].zip");
+    harness.key_press(Key::Enter);
+    harness.run();
+    assert!(harness.state().state.dialog.is_some());
+    assert!(is_text_painted(&harness, "Invalid URL range pattern"));
+    assert!(intents(harness.state()).is_empty());
+    // The message goes with the next edit, and a URL without a scheme is refused.
+    harness.key_press(Key::Home);
+    harness
+        .get_by_role_and_label(Role::TextInput, "URL")
+        .type_text("x");
+    harness.run();
+    assert!(!is_text_painted(&harness, "Invalid URL range pattern"));
+    click_button(&mut harness, "Add");
+    assert!(is_text_painted(
+        &harness,
+        "Enter a valid http, https, ftp or ftps URL"
+    ));
+    assert!(intents(harness.state()).is_empty());
+    harness.key_press(Key::Escape);
+    harness.run();
+    assert!(harness.state().state.dialog.is_none());
+
+    // A referrer with a control character is refused.
+    open_add(
+        &mut harness,
+        "https://cdn.example.com/files/archive-2026.zip",
+    );
+    harness
+        .get_by_role_and_label(Role::TextInput, "Referrer")
+        .focus();
+    harness.run();
+    harness
+        .get_by_role_and_label(Role::TextInput, "Referrer")
+        .type_text("https://a.example/\u{7}x");
+    harness.run();
+    click_button(&mut harness, "Add");
+    assert!(harness.state().state.dialog.is_some());
+    assert!(is_text_painted(
+        &harness,
+        "Referrer must not contain control characters"
+    ));
+    assert!(intents(harness.state()).is_empty());
+}
+
+#[test]
+fn the_preview_answers_only_to_the_request_that_is_current_and_add_takes_the_url_asked_for() {
+    let mut world = World::new(mock());
+    world.out.clear();
+    let mut harness = harness(world, PAGE, None);
+    harness.run();
+    let answer = |harness: &mut Harness<'_, World>, request: u64, status: u16| {
+        let world = harness.state_mut();
+        let result = Ok(download_info(status));
+        world
+            .state
+            .on_event(UiEvent::Preview { request, result }, &mut Vec::new());
+        harness.run();
+    };
+    let preview_requests = |harness: &Harness<'_, World>| -> Vec<u64> {
+        harness
+            .state()
+            .out
+            .iter()
+            .filter_map(|output| match output {
+                Output::Intent(Intent::Preview { request, .. }) => Some(*request),
+                _ => None,
+            })
+            .collect()
+    };
+
+    // With the preview on, Enter asks for one and shows that it waits.
+    open_add(&mut harness, "https://download.example.com/a.msi");
+    harness.key_press(Key::Enter);
+    harness.run();
+    assert_eq!(preview_requests(&harness), [1]);
+    assert!(is_text_painted(&harness, "Download preview"));
+    assert!(is_text_painted(&harness, "Fetching information..."));
+    harness.key_press(Key::Escape);
+    harness.run();
+    assert!(harness.state().state.dialog.is_none());
+
+    // The next dialog's request has the next number; the answer to the old
+    // one changes nothing, the answer to the current one shows its size.
+    harness.state_mut().out.clear();
+    open_add(&mut harness, "https://download.example.com/b.msi");
+    harness.key_press(Key::Enter);
+    harness.run();
+    assert_eq!(preview_requests(&harness), [2]);
+    answer(&mut harness, 1, 200);
+    assert!(is_text_painted(&harness, "Fetching information..."));
+    assert!(!is_text_painted(&harness, "312.40 MB"));
+    answer(&mut harness, 2, 200);
+    assert!(is_text_painted(&harness, "312.40 MB"));
+    assert!(is_text_painted(&harness, "Blender-4.5.2-windows-x64.msi"));
+    assert!(!is_text_painted(&harness, "Fetching information..."));
+    harness.key_press(Key::Escape);
+    harness.run();
+
+    // A status of 404 shows the note, and the download can still be added.
+    harness.state_mut().out.clear();
+    open_add(&mut harness, "https://download.example.com/c.msi");
+    harness.key_press(Key::Enter);
+    harness.run();
+    answer(&mut harness, 3, 404);
+    assert!(is_text_painted(
+        &harness,
+        "The server answered with HTTP 404. The download can still be added."
+    ));
+    // The URL that was asked for, as typed, also while an answer is awaited.
+    harness.state_mut().out.clear();
+    harness.key_press(Key::Enter);
+    harness.run();
+    let world = harness.state();
+    let [Intent::Add { url, expand, .. }] = intents(world)[..] else {
+        panic!("{:?}", world.out);
+    };
+    assert_eq!(url, "https://download.example.com/c.msi");
+    assert!(!*expand);
+    assert!(world.state.dialog.is_none());
+
+    // An error of the request shows the note too.
+    open_add(&mut harness, "https://download.example.com/d.msi");
+    harness.key_press(Key::Enter);
+    harness.run();
+    let world = harness.state_mut();
+    world.state.on_event(
+        UiEvent::Preview {
+            request: 4,
+            result: Err("no route".to_string()),
+        },
+        &mut Vec::new(),
+    );
+    harness.run();
+    assert!(is_text_painted(
+        &harness,
+        "Could not fetch download information. The download can still be added."
+    ));
+}
+
+#[test]
+fn while_a_dialog_is_open_it_keeps_what_was_typed_takes_the_keys_and_refuses_drops() {
+    let mut world = World::new(mock());
+    world.state.show(QueueView::Folder("k1".to_string()));
+    world.select("lecture-recording-2026-11.mp4");
+    world.out.clear();
+    let mut harness = harness(world, PAGE, None);
+    harness.run();
+    assert!(harness.state().state.accepts_drops());
+
+    open_add(&mut harness, "https://example.com/kept");
+    assert!(!harness.state().state.accepts_drops());
+    // Snapshots come in meanwhile.
+    for _ in 0..2 {
+        let world = harness.state_mut();
+        world.snapshot.limit += 1;
+        let event = UiEvent::Snapshot(Arc::new(world.snapshot.clone()));
+        world.state.on_event(event, &mut Vec::new());
+        harness.run();
+    }
+    let value = harness
+        .get_by_role_and_label(Role::TextInput, "URL")
+        .accesskit_node()
+        .value()
+        .unwrap_or_default()
+        .to_string();
+    assert_eq!(value, "https://example.com/kept");
+
+    // Tab leaves the fields for the buttons, and keys of the window do
+    // nothing: not Ctrl+A, not Delete.
+    harness.key_press(Key::Tab);
+    harness.key_press(Key::Tab);
+    harness.run();
+    harness.state_mut().out.clear();
+    harness.key_press_modifiers(Modifiers::COMMAND, Key::A);
+    harness.key_press(Key::Delete);
+    harness.run();
+    let world = harness.state();
+    assert_eq!(selected_count(&harness), 1);
+    assert!(
+        world
+            .out
+            .iter()
+            .all(|output| !matches!(output, Output::Dialog(_)))
+    );
+    assert!(world.state.dialog.is_some());
+    // A click beside the card does not close it, and Escape does.
+    harness.drag_at(pos2(30.0, 300.0));
+    harness.drop_at(pos2(30.0, 300.0));
+    harness.run();
+    assert!(harness.state().state.dialog.is_some());
+    harness.key_press(Key::Escape);
+    harness.run();
+    assert!(harness.state().state.dialog.is_none());
+    assert!(harness.state().state.accepts_drops());
+}
+
+#[test]
+fn enter_that_ends_a_composition_does_not_run_the_default_button() {
+    let mut world = World::new(mock());
+    world.snapshot.skip_preview = true;
+    world.out.clear();
+    let mut harness = harness(world, PAGE, None);
+    harness.run();
+    open_add(&mut harness, "https://example.com/a");
+
+    // The input method composes: Enter belongs to it, before and after the commit.
+    harness.event(egui::Event::Ime(egui::ImeEvent::Preedit {
+        text: "にほん".to_string(),
+        active_range_chars: None,
+    }));
+    harness.key_press(Key::Enter);
+    harness.run();
+    assert!(intents(harness.state()).is_empty());
+    harness.event(egui::Event::Ime(egui::ImeEvent::Commit("日本".to_string())));
+    harness.key_press(Key::Enter);
+    harness.run();
+    assert!(intents(harness.state()).is_empty());
+    assert!(harness.state().state.dialog.is_some());
+    // Escape of a composition does not close the dialog either.
+    harness.event(egui::Event::Ime(egui::ImeEvent::Preedit {
+        text: "か".to_string(),
+        active_range_chars: None,
+    }));
+    harness.key_press(Key::Escape);
+    harness.run();
+    assert!(harness.state().state.dialog.is_some());
+    harness.event(egui::Event::Ime(egui::ImeEvent::Commit("か".to_string())));
+    harness.run();
+    harness.run();
+
+    // Once it is over, Enter is the default button again.
+    harness.key_press(Key::Enter);
+    harness.run();
+    assert!(matches!(intents(harness.state())[..], [Intent::Add { .. }]));
+}
+
 /// Renders the states of `main.html` that the view draws to
 /// `target/gui-shots/<name of the mock's image>.png`, at the mock's size and
 /// at two pixels per point, for a person to put next to `target/mock-shots`.
@@ -2310,6 +2645,29 @@ fn screens() {
                     _ => Menu::history(pos2(64.0, 187.0)),
                 });
             }
+            // The Add dialog, with the text that the mock types into it.
+            dialog if dialog.starts_with("dialog-") => {
+                use dwso::gui::dialogs::{Add, Dialog};
+                let url = match dialog {
+                    "dialog-add" | "dialog-add-focus" => {
+                        "https://cdn.example.com/files/archive-2026.zip"
+                    }
+                    "dialog-add-error" => "https://cdn.example.com/files/a[5-1].zip",
+                    "dialog-add-range" => "https://cdn.example.com/files/part[1-10].zip",
+                    _ => {
+                        "https://download.example.com/releases/2025/11/stable/windows/x64/installer/Blender-4.5.2-windows-x64.msi?session=9f3b2c71d0a4"
+                    }
+                };
+                let (folder, name) = ("k1".to_string(), "Movies".to_string());
+                // The mock's dialog has no field focused; the focused one is
+                // what a dialog that was just opened looks like.
+                let add = if dialog == "dialog-add-focus" {
+                    Add::open(folder, name)
+                } else {
+                    Add::prefilled(folder, name, url, "")
+                };
+                world.state.dialog = Some(Dialog::Add(add));
+            }
             "small-ja" => {
                 world.snapshot.translator = Arc::new(Translator::new("ja", None));
                 world.state.notice = Some(Notice::Failed(CommandError::FolderNotFound {
@@ -2331,6 +2689,25 @@ fn screens() {
         };
         let mut harness = harness(world, screen, Some(renderer.clone()));
         harness.run();
+        if extra.starts_with("dialog-preview") {
+            // Enter asks for the preview; the answer is the mock's.
+            harness.key_press(Key::Enter);
+            harness.run();
+            let result = match extra {
+                "dialog-preview" => Some(Ok(gui_fixture::mock_download_info())),
+                "dialog-preview-failed" => Some(Err("no route".to_string())),
+                _ => None,
+            };
+            if let Some(result) = result {
+                let event = UiEvent::Preview { request: 1, result };
+                harness.state_mut().state.on_event(event, &mut Vec::new());
+                harness.run();
+            }
+        }
+        if extra == "dialog-add-error" {
+            harness.key_press(Key::Enter);
+            harness.run();
+        }
         if matches!(extra, "hover" | "press") {
             // The pointer on the second row, pressed or not.
             let over = harness
@@ -2467,6 +2844,55 @@ fn screens() {
                 "folder",
                 "shown",
                 "menu-history",
+            ),
+            (
+                format!("theme-{theme}_dialog-add"),
+                "compact",
+                "folder",
+                "shown",
+                "dialog-add",
+            ),
+            (
+                format!("theme-{theme}_dialog-add-range"),
+                "compact",
+                "folder",
+                "shown",
+                "dialog-add-range",
+            ),
+            (
+                format!("theme-{theme}_dialog-preview"),
+                "compact",
+                "folder",
+                "shown",
+                "dialog-preview",
+            ),
+            (
+                format!("theme-{theme}_dialog-preview-loading"),
+                "compact",
+                "folder",
+                "shown",
+                "dialog-preview-loading",
+            ),
+            (
+                format!("theme-{theme}_dialog-preview-failed"),
+                "compact",
+                "folder",
+                "shown",
+                "dialog-preview-failed",
+            ),
+            (
+                format!("theme-{theme}_dialog-add-focus"),
+                "compact",
+                "folder",
+                "shown",
+                "dialog-add-focus",
+            ),
+            (
+                format!("theme-{theme}_dialog-add-error"),
+                "compact",
+                "folder",
+                "shown",
+                "dialog-add-error",
             ),
             // Not images of the mock: three rows selected, a row under the pointer
             // and pressed, and the smallest window.

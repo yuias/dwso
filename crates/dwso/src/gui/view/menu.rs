@@ -633,7 +633,7 @@ fn run_change_folder(
 ) {
     let shown = state.shown_rows(snapshot);
     let effect = command::change_folder(snapshot, &shown, &state.selection, folder);
-    state.carry_out(effect, &shown, None, ctx, out);
+    state.carry_out(effect, snapshot, &shown, None, ctx, out);
 }
 
 /// Draws the open menu, the layer that takes the clicks beside it, and the

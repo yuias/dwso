@@ -7,6 +7,7 @@
 //! changes and when a character first needs a font that is not installed.
 
 pub mod command;
+pub mod dialogs;
 pub mod drop_target;
 pub mod font_files;
 pub mod fonts;

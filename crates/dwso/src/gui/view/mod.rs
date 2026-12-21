@@ -5,6 +5,7 @@
 
 mod bars;
 pub mod details;
+pub mod dialog;
 pub mod layout;
 pub mod list;
 pub mod log;
@@ -13,6 +14,7 @@ mod toolbar;
 mod tree;
 
 use crate::gui::command::{self, Effect, UiCommand};
+use crate::gui::dialogs::{self, Dialog};
 use crate::gui::keys::{self, AltTap, MENU_KEY, Nav};
 use crate::gui::parts::{self, Axis};
 use crate::gui::selection::{Selection, Step};
@@ -94,6 +96,13 @@ pub struct ViewState {
     /// The folder that was selected last, for what goes to a folder while
     /// History is shown.
     pub last_folder: String,
+    /// The open dialog, if any. It keeps what was typed in it while
+    /// snapshots come in.
+    pub dialog: Option<Dialog>,
+    /// What an input method is composing, which Enter and Escape must not cut.
+    pub composition: dialog::Composition,
+    /// The number of the last request for a preview that was sent.
+    pub requests: u64,
 }
 
 impl Default for ViewState {
@@ -118,6 +127,9 @@ impl Default for ViewState {
             pointer_moved: false,
             bar_rects: [Rect::NOTHING; 5],
             last_folder: String::new(),
+            dialog: None,
+            composition: dialog::Composition::default(),
+            requests: 0,
         }
     }
 }
@@ -165,7 +177,7 @@ impl ViewState {
     ) {
         let rows = self.shown_rows(snapshot);
         let effect = command::effect(cmd, snapshot, &rows, &self.selection);
-        self.carry_out(effect, &rows, None, ctx, out);
+        self.carry_out(effect, snapshot, &rows, None, ctx, out);
     }
 
     /// Runs a command of the menu of `folder`, which acts on that folder and
@@ -180,7 +192,7 @@ impl ViewState {
     ) {
         let rows = self.shown_rows(snapshot);
         let effect = command::folder_effect(cmd, snapshot, folder);
-        self.carry_out(effect, &rows, Some(folder), ctx, out);
+        self.carry_out(effect, snapshot, &rows, Some(folder), ctx, out);
     }
 
     /// Does what a command decided. `rows` are those of the list that is
@@ -188,6 +200,7 @@ impl ViewState {
     fn carry_out(
         &mut self,
         effect: Effect,
+        snapshot: &Snapshot,
         rows: &[Row],
         folder: Option<&str>,
         ctx: &egui::Context,
@@ -201,10 +214,15 @@ impl ViewState {
             Effect::None => {}
             Effect::Intent(intent) => out.push(Output::Intent(intent)),
             Effect::Paste => out.push(Output::Paste),
-            Effect::Dialog(cmd) => out.push(match folder {
-                Some(folder) => Output::FolderDialog(cmd, folder.to_string()),
-                None => Output::Dialog(cmd),
-            }),
+            Effect::Dialog(cmd) => {
+                if folder.is_none() && cmd == UiCommand::AddDialog {
+                    self.open_add(snapshot);
+                }
+                out.push(match folder {
+                    Some(folder) => Output::FolderDialog(cmd, folder.to_string()),
+                    None => Output::Dialog(cmd),
+                });
+            }
             Effect::SelectAll => self.selection.select_all(rows),
             Effect::ClearSelection => self.selection.clear(),
             Effect::ToggleDetails => self.panes.details = !self.panes.details,
@@ -212,6 +230,22 @@ impl ViewState {
             Effect::Copy(text) => ctx.copy_text(text),
         }
         self.report_focus(out);
+    }
+
+    /// Opens the Add dialog for the folder that new downloads go to now.
+    fn open_add(&mut self, snapshot: &Snapshot) {
+        let folder = self.target_folder();
+        if let Some(entry) = snapshot.folders.iter().find(|entry| entry.id == folder) {
+            self.dialog = Some(Dialog::Add(dialogs::Add::open(
+                entry.id.clone(),
+                entry.name.clone(),
+            )));
+        }
+    }
+
+    /// Whether a drop may be taken: not while a dialog is open.
+    pub fn accepts_drops(&self) -> bool {
+        self.dialog.is_none()
     }
 
     /// Closes the open menu, if any.
@@ -246,13 +280,15 @@ impl ViewState {
         self.pointer_moved = pointer != self.pointer;
         self.pointer = pointer;
         let tapped = self.alt.feed(&events);
+        self.composition.feed(&events);
         if events
             .iter()
             .any(|event| matches!(event, Event::WindowFocused(false)))
         {
             self.menu = None;
         }
-        if self.text_focused {
+        // A dialog reads its own keys; they are not the window's.
+        if self.dialog.is_some() || self.text_focused {
             return;
         }
         let presses: Vec<_> = events
@@ -471,6 +507,11 @@ impl ViewState {
                 self.selection.reconcile(&self.shown_rows(&snapshot));
                 self.report_focus(out);
             }
+            UiEvent::Preview { request, result } => {
+                if let Some(Dialog::Add(add)) = &mut self.dialog {
+                    add.on_preview(request, &result);
+                }
+            }
             UiEvent::Notice(notice) => {
                 // A refused limit makes no new snapshot, so the box must not
                 // go on showing it.
@@ -555,7 +596,29 @@ pub fn window(ui: &mut Ui, frame: &mut Frame<'_>) {
     frame.state.paint_zone_ring(ui, &regions, look);
     frame.state.report_focus(frame.out);
     menu::overlay(ui.ctx(), frame);
+    show_dialog(ui.ctx(), frame);
     frame.state.text_focused = ui.ctx().text_edit_focused();
+}
+
+/// Draws the open dialog over everything else, and closes it when it is done.
+fn show_dialog(ctx: &egui::Context, frame: &mut Frame<'_>) {
+    let state = &mut *frame.state;
+    let Some(mut dialog) = state.dialog.take() else {
+        return;
+    };
+    let mut env = dialogs::Env {
+        ctx,
+        look: frame.look,
+        snapshot: frame.snapshot,
+        composition: &state.composition,
+        requests: &mut state.requests,
+        out: frame.out,
+    };
+    if dialog.show(&mut env) {
+        state.dialog = Some(dialog);
+    } else {
+        ctx.request_repaint();
+    }
 }
 
 /// The splitters come after the regions, so that their hit areas are above

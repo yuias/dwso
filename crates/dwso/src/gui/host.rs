@@ -202,6 +202,8 @@ fn set_window_icon(window: &Window, accent: egui::Color32) {
 struct Live {
     /// `None` when OLE refused it: the window works without drops.
     registration: Option<DropRegistration>,
+    /// False while a dialog is open: the drop target takes nothing then.
+    accepts: Rc<Cell<bool>>,
     /// Pixels per point, for the position of the pointer in a drag.
     scale: Rc<Cell<f32>>,
     surface: Surface,
@@ -328,9 +330,9 @@ impl Host {
         );
         let scale = Rc::new(Cell::new(window.scale_factor() as f32));
         let proxy = self.proxy.clone();
+        let accepts = Rc::new(Cell::new(true));
         let hooks = screen_to_points(&window, scale.clone()).map(|to_points| DropHooks {
-            // Nothing opens a dialog yet.
-            accepts: Rc::new(Cell::new(true)),
+            accepts: accepts.clone(),
             to_points,
             post: Box::new(move |event| {
                 // The loop has ended: nobody is left to tell.
@@ -344,6 +346,7 @@ impl Host {
             .ok();
         Ok(Live {
             registration,
+            accepts,
             scale,
             surface,
             input,
@@ -457,6 +460,7 @@ impl Host {
         // A key that no text field wants is a command of the window, so the
         // keys of the clipboard must reach the view as keys outside a field.
         live.input.set_clipboard_shortcuts(self.view.text_focused);
+        live.accepts.set(self.view.accepts_drops());
         self.pacer.drawn(Instant::now(), delay, presented);
         // The first frame was drawn while the window was hidden; the next one
         // is the one the user sees.

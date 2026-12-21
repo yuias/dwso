@@ -8,13 +8,15 @@ use crate::gui::icons::{self, Icon};
 use crate::gui::style::Look;
 use crate::gui::style::colour::Oklch;
 use crate::gui::style::tokens::{
-    FOCUS_RING, HAIRLINE, ICON_SIZE, RADIUS_MD, RADIUS_SM, SELECTION_BAR, SPACE_3, SPLITTER_SIZE,
+    FOCUS_RING, HAIRLINE, ICON_SIZE, RADIUS_MD, RADIUS_SM, SELECTION_BAR, SPACE_3, SPACE_5,
+    SPLITTER_SIZE,
 };
 use egui::emath::GuiRounding;
 use egui::text::{LayoutJob, TextWrapping};
 use egui::{
-    Align, Color32, CornerRadius, CursorIcon, FontFamily, FontId, Galley, Id, Painter, Pos2, Rect,
-    Response, Role, Sense, Stroke, StrokeKind, TextStyle, Ui, WidgetInfo, pos2, vec2,
+    Align, Align2, Color32, CornerRadius, CursorIcon, FontFamily, FontId, Galley, Id, Painter,
+    Pos2, Rect, Response, Role, Sense, Stroke, StrokeKind, TextEdit, TextStyle, Ui, WidgetInfo,
+    pos2, vec2,
 };
 use std::sync::Arc;
 
@@ -325,4 +327,230 @@ pub fn icon_button(
         tint.to_color32(),
     );
     response.on_hover_text(name)
+}
+
+/// A button of a dialog: the text between paddings, in the height of a dialog
+/// button. A primary one has the accent fill. It takes the keyboard focus, so
+/// Tab reaches it and Space or Enter on it clicks it.
+pub fn button(
+    ui: &mut Ui,
+    id: Id,
+    label: &str,
+    primary: bool,
+    enabled: bool,
+    look: &Look,
+) -> Response {
+    let p = look.palette;
+    let font = body_font(ui);
+    let (text, fill, border) = match (primary, enabled) {
+        (_, false) => (p.faint, None, p.line),
+        (true, true) => (p.on_accent, Some(p.accent), p.accent),
+        (false, true) => (p.text, Some(p.control), p.border),
+    };
+    let galley = ui
+        .painter()
+        .layout_no_wrap(label.to_owned(), font, text.to_color32());
+    // The padding and the border are both outside the text, as in the mock.
+    let size = vec2(
+        galley.size().x + 2.0 * (SPACE_5 + HAIRLINE),
+        look.sizes.dialog_button_height,
+    );
+    let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
+    let sense = if enabled {
+        Sense::click()
+    } else {
+        Sense::hover()
+    };
+    let response = ui.interact(rect, id, sense);
+    response.widget_info(|| WidgetInfo::labeled(Role::Button, enabled, label));
+
+    let painter = ui.painter();
+    let radius = CornerRadius::same(RADIUS_MD as u8);
+    let pressed = enabled && response.is_pointer_button_down_on();
+    let hovered = enabled && response.hovered();
+    if let Some(fill) = fill {
+        painter.rect_filled(rect, radius, fill.to_color32());
+    }
+    let mut border = border;
+    if hovered || pressed {
+        if primary {
+            // The accent fill is as light as its own layers, so an inner ring
+            // in the ink colour shows the state: one line, then two.
+            let width = if pressed { FOCUS_RING } else { HAIRLINE };
+            painter.rect_stroke(
+                rect,
+                radius,
+                Stroke::new(width, p.on_accent.to_color32()),
+                StrokeKind::Inside,
+            );
+        } else {
+            let layer = if pressed { p.press } else { p.hover };
+            painter.rect_filled(rect, radius, layer.to_color32());
+            border = if pressed { p.muted } else { p.input_border };
+        }
+    }
+    if !(primary && (hovered || pressed)) {
+        painter.rect_stroke(
+            rect,
+            radius,
+            Stroke::new(HAIRLINE, border.to_color32()),
+            StrokeKind::Inside,
+        );
+    }
+    if response.has_focus() {
+        // Inside a plain button; outside the accent fill, which would hide it.
+        let (ring, kind) = if primary {
+            (rect.expand(HAIRLINE), StrokeKind::Inside)
+        } else {
+            (rect, StrokeKind::Inside)
+        };
+        painter.rect_stroke(
+            ring,
+            radius,
+            Stroke::new(FOCUS_RING, p.accent.to_color32()),
+            kind,
+        );
+    }
+    let at = Rect::from_center_size(rect.center(), galley.size());
+    paint_text(painter, galley, at, Align::Min);
+    response
+}
+
+/// What a text field of a dialog is.
+#[derive(Clone, Copy)]
+pub struct Field<'a> {
+    pub id: Id,
+    pub width: f32,
+    pub placeholder: &'a str,
+    /// What the field is called.
+    pub name: &'a str,
+    pub invalid: bool,
+}
+
+/// A one-line text field of a dialog, `width` wide. While it has no focus it
+/// shows its text cut with an ellipsis, which a text edit cannot do; with the
+/// focus it is the text edit. `name` is what the field is called, and what
+/// the placeholder says. An invalid field has the error colour on its border.
+pub fn text_field(ui: &mut Ui, text: &mut String, field: &Field<'_>, look: &Look) -> Response {
+    let Field {
+        id,
+        width,
+        placeholder,
+        name,
+        invalid,
+    } = *field;
+    let p = look.palette;
+    let height = look.sizes.dialog_control_height;
+    let (rect, _) = ui.allocate_exact_size(vec2(width, height), Sense::hover());
+    let inner = rect.shrink2(vec2(SPACE_3 + HAIRLINE, 0.0));
+    let font = body_font(ui);
+    let focused = ui.memory(|memory| memory.has_focus(id));
+    let radius = CornerRadius::same(RADIUS_MD as u8);
+    let hovered = !focused && ui.rect_contains_pointer(rect);
+    ui.painter().rect_filled(rect, radius, p.field.to_color32());
+    if hovered {
+        ui.painter().rect_filled(rect, radius, p.hover.to_color32());
+    }
+
+    let response = if focused {
+        // The selection keeps the text colour: the accent on the selected
+        // fill does not have the contrast of the text.
+        let visuals = ui.visuals_mut();
+        visuals.selection.bg_fill = p.selected.to_color32();
+        visuals.selection.stroke = Stroke::new(HAIRLINE, p.text.to_color32());
+        let edit = TextEdit::singleline(text)
+            .id(id)
+            .font(font.clone())
+            .frame(egui::Frame::NONE)
+            .margin(egui::Margin::ZERO)
+            .text_color(p.text.to_color32())
+            .hint_text(egui::RichText::new(placeholder).color(p.muted.to_color32()))
+            .align(Align2::LEFT_CENTER)
+            .desired_width(inner.width());
+        ui.put(inner, edit).accessible_name(name)
+    } else {
+        let response = ui.interact(rect, id, Sense::click());
+        response.widget_info(|| WidgetInfo::labeled(Role::TextInput, true, name));
+        if response.clicked() {
+            response.request_focus();
+        }
+        let (shown, colour) = if text.is_empty() {
+            (placeholder, p.muted)
+        } else {
+            (text.as_str(), p.text)
+        };
+        let galley = elided(
+            ui.painter(),
+            shown,
+            font,
+            colour.to_color32(),
+            inner.width(),
+        );
+        paint_text(ui.painter(), galley, inner, Align::Min);
+        response
+    };
+
+    // The border, over the text: nothing of the text reaches it. A field that
+    // got the focus in this frame has the ring from the next one on.
+    let painter = ui.painter();
+    let border = if invalid {
+        p.error
+    } else if focused {
+        p.accent
+    } else if hovered {
+        p.muted
+    } else {
+        p.input_border
+    };
+    painter.rect_stroke(
+        rect,
+        radius,
+        Stroke::new(HAIRLINE, border.to_color32()),
+        StrokeKind::Inside,
+    );
+    if focused {
+        painter.rect_stroke(
+            rect,
+            radius,
+            Stroke::new(FOCUS_RING, p.accent.to_color32()),
+            StrokeKind::Inside,
+        );
+    }
+    response
+}
+
+/// A message that belongs to a dialog's task and does not stop it: the error
+/// icon and the text on the error fill, `width` wide.
+pub fn note(ui: &mut Ui, width: f32, text: &str, look: &Look) {
+    let p = look.palette;
+    let font = body_font(ui);
+    let text_width = width - 2.0 * SPACE_3 - ICON_SIZE - SPACE_3;
+    let galley = ui
+        .painter()
+        .layout(text.to_owned(), font, p.text.to_color32(), text_width);
+    let height = galley.size().y.max(ICON_SIZE) + 2.0 * SPACE_3;
+    let (rect, _) = ui.allocate_exact_size(vec2(width, height), Sense::hover());
+    let painter = ui.painter();
+    painter.rect_filled(
+        rect,
+        CornerRadius::same(RADIUS_MD as u8),
+        p.error_soft.to_color32(),
+    );
+    icons::paint(
+        painter,
+        Icon::Error,
+        icon_rect(pos2(
+            rect.left() + SPACE_3 + ICON_SIZE / 2.0,
+            rect.top() + SPACE_3 + galley.rows.first().map_or(ICON_SIZE, |row| row.height()) / 2.0,
+        )),
+        p.status_error.to_color32(),
+    );
+    painter.galley(
+        pos2(
+            rect.left() + 2.0 * SPACE_3 + ICON_SIZE,
+            rect.top() + SPACE_3,
+        ),
+        galley,
+        Color32::PLACEHOLDER,
+    );
 }

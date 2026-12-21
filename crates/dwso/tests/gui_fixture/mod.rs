@@ -368,6 +368,24 @@ pub fn task_of(row: &Row) -> DownloadTask {
     task
 }
 
+/// What the server says about the file in the mock's preview dialog.
+pub fn mock_download_info() -> dwso::download::http_client::DownloadInfo {
+    dwso::download::http_client::DownloadInfo {
+        size: Some(bytes(312.40, MIB)),
+        resume_supported: true,
+        etag: Some("\"5f3a-61c2b9d0e4f10\"".to_string()),
+        last_modified: Some("Tue, 04 Nov 2025 09:12:45 GMT".to_string()),
+        filename: Some("Blender-4.5.2-windows-x64.msi".to_string()),
+        status: 200,
+        headers: Default::default(),
+        content_type: None,
+        auth_required: false,
+        auth_realm: None,
+        final_url: None,
+        bytes_written: 0,
+    }
+}
+
 /// The same data without a single download.
 pub fn mock_empty() -> Snapshot {
     snapshot(
