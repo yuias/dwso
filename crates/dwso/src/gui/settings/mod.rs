@@ -5,7 +5,9 @@
 //! never replace what the user typed.
 
 pub mod draft;
+mod folders;
 mod form;
+mod scripts;
 
 use crate::app::config::{Config, Density, FONT_SIZES, OnClose, ThemeChoice};
 use crate::app::referrer::ReferrerPolicy;
@@ -15,7 +17,7 @@ use crate::gui::icons::{self, Icon};
 use crate::gui::parts;
 use crate::gui::style::Look;
 use crate::gui::style::tokens::{
-    CHECK_SIZE, HAIRLINE, ICON_SIZE, MENU_WIDTH, NUMBER_BOX_WIDTH, RADIUS_MD, SELECTION_BAR,
+    HAIRLINE, ICON_SIZE, MENU_WIDTH, NUMBER_BOX_WIDTH, RADIUS_MD, SELECTION_BAR,
     SETTING_LABEL_WIDTH, SETTINGS_HEIGHT, SETTINGS_WIDTH, SPACE_1, SPACE_2, SPACE_3, SPACE_4,
     SPACE_5, SPACE_6, TEXT_SM,
 };
@@ -34,7 +36,7 @@ use egui::{
 use form::{Form, Popup, PopupKey};
 
 /// The tabs that are shown, in order.
-const TABS: &[Tab] = &[Tab::General, Tab::Downloads, Tab::Appearance];
+const TABS: &[Tab] = &Tab::ALL;
 
 /// How long OK waits for the answer of the core before the dialog may be used
 /// again. A save can wait for a lock; it does not take this long.
@@ -62,6 +64,11 @@ enum Select {
     Font,
     LogFont,
     Referrer,
+    /// Whether the folder with this id runs scripts.
+    FolderScripts(String),
+    /// Whether it runs one script file.
+    FolderScript(String, String),
+    FolderReferrer(String),
 }
 
 /// The policies of a referrer, in the order the list shows them.
@@ -119,6 +126,20 @@ pub struct Settings {
     /// taken for those of the one before.
     serial: u64,
     focus: Option<(Id, u8)>,
+    /// The folder that the Folders tab shows.
+    folder: Option<String>,
+    /// The folder that a delete asks about.
+    confirm: Option<String>,
+    /// The name of the folder is to be selected as soon as it has the focus.
+    select_name: bool,
+    /// What the dialog asks of the core outside of OK: it goes out with the
+    /// frame.
+    outbox: Vec<Intent>,
+}
+
+/// The id of a check box of the dialog.
+fn check_id(salt: &str) -> Id {
+    Id::unique(("settingscheck", salt.to_string()))
 }
 
 fn number_id(number: &Number) -> Id {
@@ -144,6 +165,10 @@ impl Settings {
             popup: None,
             serial: 0,
             focus: None,
+            folder: None,
+            confirm: None,
+            select_name: false,
+            outbox: Vec::new(),
         }
     }
 
@@ -190,6 +215,10 @@ impl Settings {
                     && let Some(target) = &error.target
                 {
                     self.tab = Tab::of_target(target);
+                    // The editor shows one folder: the one that was refused.
+                    if let SettingsTarget::Folder(id, _) = target {
+                        self.folder = Some(id.clone());
+                    }
                 }
                 self.refused = Some(Refused {
                     problem: Problem::Refused(error),
@@ -197,6 +226,27 @@ impl Settings {
                 });
                 false
             }
+        }
+    }
+
+    /// A folder was created while the dialog is open: it is added to the
+    /// original and to the draft, and shown with its name selected. What the
+    /// user changed stays.
+    pub fn on_folder_created(&mut self, id: &str, config: &Config, script_files: Vec<String>) {
+        self.draft.folder_created(id, config);
+        self.script_files = script_files;
+        self.show_new_folder(id);
+    }
+
+    /// A folder was deleted: it is taken from both sides, and another is shown
+    /// if it was the one that was.
+    pub fn on_folder_deleted(&mut self, id: &str) {
+        self.draft.folder_deleted(id);
+        if self.confirm.as_deref() == Some(id) {
+            self.confirm = None;
+        }
+        if self.folder.as_deref() == Some(id) {
+            self.folder = None;
         }
     }
 
@@ -383,6 +433,9 @@ impl Settings {
                     .iter()
                     .position(|policy| *policy == config.download.referrer.policy),
             ),
+            Select::FolderScripts(_) | Select::FolderScript(..) | Select::FolderReferrer(_) => {
+                self.folder_options(which, t).unwrap_or_default()
+            }
         }
     }
 
@@ -441,6 +494,9 @@ impl Settings {
             Select::Referrer => {
                 config.download.referrer.policy = POLICIES[index.min(POLICIES.len() - 1)];
             }
+            Select::FolderScripts(_) | Select::FolderScript(..) | Select::FolderReferrer(_) => {
+                self.choose_in_folder(which, index);
+            }
         }
     }
 
@@ -484,9 +540,10 @@ impl Settings {
             size,
             button_count: 3,
             default: (!self.is_applying()).then_some(OK),
-            keys: self.popup.is_none(),
+            // The question of a delete, drawn after the card, is on top of it and
+            // reads the keys.
+            keys: self.popup.is_none() && self.confirm.is_none(),
         };
-        let out = &mut *env.out;
         let active = env.snapshot.active;
         let action = dialog::show_fixed(ctx, look, env.composition, &card, &fixed, |ui, room| {
             self.body(ui, room, look, t, active)
@@ -494,6 +551,9 @@ impl Settings {
 
         let key = self.popup.as_mut().map(|popup| popup.show(ctx, look));
         self.close_list(key);
+        self.confirm_delete(env);
+        let out = &mut *env.out;
+        out.extend(self.outbox.drain(..).map(Output::Intent));
 
         match action {
             Some(Action::Cancel | Action::Button(CANCEL)) => false,
@@ -562,6 +622,11 @@ impl Settings {
                     }
                     let scroll = ui.available_rect_before_wrap();
                     form::at(ui, scroll, |ui| {
+                        // The editor of a folder scrolls beside its list.
+                        if self.tab == Tab::Folders {
+                            self.folders_tab(ui, look, t);
+                            return;
+                        }
                         ScrollArea::vertical()
                             .id_salt(("settingspanel", self.tab as u8))
                             .auto_shrink(false)
@@ -574,7 +639,8 @@ impl Settings {
                                     Tab::General => self.general(ui, &form, t),
                                     Tab::Downloads => self.downloads(ui, &form, t),
                                     Tab::Appearance => self.appearance(ui, &form, t),
-                                    Tab::Scripts | Tab::Folders => {}
+                                    Tab::Scripts => self.scripts(ui, &form, t),
+                                    Tab::Folders => {}
                                 }
                             });
                     });
@@ -648,7 +714,11 @@ impl Settings {
             ]
             .map(|id| (t.t(id), false))
             .to_vec(),
-            Tab::Scripts | Tab::Folders => Vec::new(),
+            Tab::Scripts => vec![(
+                t.t(App::ScriptsEnabled.label_key()),
+                App::ScriptsEnabled.requires_restart(),
+            )],
+            Tab::Folders => Vec::new(),
         }
     }
 
@@ -799,6 +869,7 @@ impl Settings {
         which: Select,
         name: &str,
         width: f32,
+        muted: bool,
     ) {
         let rect = Rect::from_min_size(
             controls.min,
@@ -811,7 +882,7 @@ impl Settings {
         let value = self.value(&which, t);
         let id = Id::unique(("settingsselect", &which));
         let response =
-            parts::select_button(ui, id, rect, &value, name, open, true, false, form.look);
+            parts::select_button(ui, id, rect, &value, name, open, true, muted, form.look);
         if response.clicked() && !open {
             let (labels, selected) = self.options(&which, t);
             self.serial += 1;
@@ -928,7 +999,16 @@ impl Settings {
     ) {
         let controls = form.row(ui, label, None, false);
         let message = self.message(t, app, None);
-        self.select(ui, form, t, controls, which, label, MENU_WIDTH * 5.0 / 4.0);
+        self.select(
+            ui,
+            form,
+            t,
+            controls,
+            which,
+            label,
+            MENU_WIDTH * 5.0 / 4.0,
+            false,
+        );
         if let Some(message) = message {
             form.message(ui, controls, &message);
         }
@@ -942,21 +1022,10 @@ impl Settings {
         let label = t.t(App::SkipDownloadPreview.label_key());
         let controls = form.row(ui, &label, None, false);
         let checked = self.draft.config.general.skip_download_preview;
-        let rect = Rect::from_min_size(
-            controls.min,
-            vec2(CHECK_SIZE, form.look.sizes.control_height),
-        );
-        let response = form::at(ui, rect, |ui| {
-            parts::check_box(
-                ui,
-                Id::unique(("settingscheck", "skippreview")),
-                checked,
-                &label,
-                true,
-                form.look,
-            )
-        });
-        if response.clicked() {
+        if form
+            .check(ui, controls, check_id("skippreview"), checked, &label)
+            .clicked()
+        {
             self.draft.config_mut().general.skip_download_preview = !checked;
         }
         form.gap(ui);
@@ -993,7 +1062,16 @@ impl Settings {
         let label = t.t(App::ReferrerPolicy.label_key());
         let controls = form.row(ui, &label, None, false);
         let narrow = NUMBER_BOX_WIDTH * 5.0 / 2.0;
-        self.select(ui, form, t, controls, Select::Referrer, &label, narrow);
+        self.select(
+            ui,
+            form,
+            t,
+            controls,
+            Select::Referrer,
+            &label,
+            narrow,
+            false,
+        );
         if self.draft.config.download.referrer.policy == ReferrerPolicy::Custom {
             let rect = Rect::from_min_max(
                 pos2(controls.left() + narrow + SPACE_3, controls.top()),

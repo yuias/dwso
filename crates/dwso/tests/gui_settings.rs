@@ -76,6 +76,17 @@ fn controls<S>(harness: &Harness<'_, S>) -> Vec<String> {
         .collect()
 }
 
+/// Clicks the last button of this name: the window behind a dialog has buttons
+/// of its own, with names that the dialog uses too.
+fn click_last_button(harness: &mut Harness<'_, World>, name: &str) {
+    harness
+        .get_all_by_role_and_label(Role::Button, name)
+        .last()
+        .unwrap_or_else(|| panic!("no button `{name}`"))
+        .click();
+    harness.run();
+}
+
 fn type_into(harness: &mut Harness<'_, World>, name: &str, text: &str) {
     harness.get_by_role_and_label(Role::TextInput, name).click();
     harness.run();
@@ -327,6 +338,7 @@ fn a_refusal_that_no_row_shows_is_in_the_note_and_none_is_silent() {
             "`{text}` is not shown: nobody sent anything"
         );
         // Send again, so the next refusal has a request to answer.
+        click_tab(&mut harness, "Downloads");
         type_into(&mut harness, "Max Concurrent Downloads", "1");
         press_ok(&mut harness);
     }
@@ -758,6 +770,498 @@ fn a_font_list_is_searched_by_its_first_letters_and_escape_closes_only_the_list(
     assert_eq!(settings(&harness).draft().config.gui.log_font_family, "");
 }
 
+fn open_folders(language: &str) -> Harness<'static, World> {
+    let mut harness = harness(open_world(language), PAGE, None);
+    harness.run();
+    click_tab(
+        &mut harness,
+        if language == "ja" {
+            "フォルダ"
+        } else {
+            "Folders"
+        },
+    );
+    harness
+}
+
+fn choose_folder(harness: &mut Harness<'_, World>, name: &str) {
+    harness
+        .get_by_role_and_label(Role::ListBoxOption, name)
+        .click();
+    harness.run();
+}
+
+fn draft_folder<'a>(harness: &'a Harness<'_, World>, id: &str) -> &'a dwso::app::config::Folder {
+    &settings(harness).draft().config.folders[id]
+}
+
+/// The core's answer to a new folder: the config with one more folder.
+fn folder_created(id: &str) -> UiEvent {
+    let mut config = mock_config();
+    config.folders.insert(
+        id.to_string(),
+        dwso::app::config::Folder {
+            name: "New Folder".to_string(),
+            save_path: "downloads\\New Folder".into(),
+            auto_start_downloads: true,
+            prevent_duplicate_url: true,
+            ..Default::default()
+        },
+    );
+    UiEvent::FolderCreated {
+        id: id.to_string(),
+        config: Box::new(config),
+        script_files: mock_script_files(),
+    }
+}
+
+fn every_text<S>(harness: &Harness<'_, S>) -> Vec<String> {
+    let mut all: Vec<String> = painted_text(harness)
+        .into_iter()
+        .flat_map(|text| [text.text, text.shown])
+        .collect();
+    for node in harness.root().children_recursive() {
+        let node = node.accesskit_node();
+        all.extend(node.label());
+        all.extend(node.value());
+    }
+    all
+}
+
+#[test]
+fn the_editor_has_every_field_of_a_folder_and_a_value_is_inherited_until_it_is_changed() {
+    use dwso::ui::settings_fields::SettingsField;
+    let t = Translator::new("en", None);
+    let mut harness = open_folders("en");
+    choose_folder(&mut harness, "default");
+    let drawn = painted_text(&harness);
+    for field in SettingsField::all() {
+        let label = t.t(field.label_key());
+        assert!(
+            drawn.iter().any(|text| text.text == label),
+            "the editor has no `{label}`"
+        );
+    }
+    // A script file has a select of its own.
+    for file in mock_script_files() {
+        harness.get_by_role_and_label(Role::ComboBox, &file);
+    }
+    // The default folder's name and its Delete are locked.
+    assert!(
+        harness
+            .get_by_role_and_label(Role::TextInput, "Name")
+            .accesskit_node()
+            .is_disabled()
+    );
+
+    // Movies sets nothing of its own: it shows the application's limit, and
+    // typing a number makes it the folder's own; Inherit goes back.
+    choose_folder(&mut harness, "Movies");
+    assert_eq!(draft_folder(&harness, "k1").max_concurrent, None);
+    let limit = harness.get_by_role_and_label(Role::TextInput, "Max Concurrent");
+    assert_eq!(limit.value().as_deref(), Some("3"));
+    assert!(
+        harness
+            .query_by_role_and_label(Role::Button, "Inherit")
+            .is_none()
+    );
+    type_into(&mut harness, "Max Concurrent", "2");
+    assert_eq!(draft_folder(&harness, "k1").max_concurrent, Some(2));
+    harness
+        .get_by_role_and_label(Role::Button, "Inherit")
+        .click();
+    harness.run();
+    assert_eq!(draft_folder(&harness, "k1").max_concurrent, None);
+    assert!(
+        harness
+            .query_by_role_and_label(Role::Button, "Inherit")
+            .is_none()
+    );
+    assert!(!settings(&harness).draft().is_changed());
+
+    // The same for a select: the list sets the folder's own value.
+    harness
+        .get_by_role_and_label(Role::ComboBox, "Scripts")
+        .click();
+    harness.run();
+    harness
+        .get_by_role_and_label(Role::ListBoxOption, "Disabled")
+        .click();
+    harness.run();
+    assert_eq!(draft_folder(&harness, "k1").scripts_enabled, Some(false));
+    harness
+        .get_by_role_and_label(Role::Button, "Inherit")
+        .click();
+    harness.run();
+    assert_eq!(draft_folder(&harness, "k1").scripts_enabled, None);
+    // One script file: its own value is a difference, and Inherit removes it.
+    harness
+        .get_by_role_and_label(Role::ComboBox, "rename-by-date.js")
+        .click();
+    harness.run();
+    harness
+        .get_by_role_and_label(Role::ListBoxOption, "Enabled")
+        .click();
+    harness.run();
+    assert_eq!(
+        draft_folder(&harness, "k1")
+            .script_files
+            .as_ref()
+            .and_then(|files| files.get("rename-by-date.js")),
+        Some(&true)
+    );
+    harness
+        .get_by_role_and_label(Role::Button, "Inherit")
+        .click();
+    harness.run();
+    assert_eq!(draft_folder(&harness, "k1").script_files, None);
+    assert!(!settings(&harness).draft().is_changed());
+}
+
+#[test]
+fn new_keeps_a_changed_name_and_a_new_folder_is_selected_with_its_name_ready_to_type() {
+    let mut harness = open_folders("en");
+    choose_folder(&mut harness, "Movies");
+    type_into(&mut harness, "Name", "Films");
+    harness.get_by_role_and_label(Role::Button, "New").click();
+    harness.run();
+    assert!(
+        harness
+            .state()
+            .out
+            .iter()
+            .any(|output| matches!(output, Output::Intent(Intent::CreateFolder)))
+    );
+    harness
+        .state_mut()
+        .state
+        .on_event(folder_created("k4"), &mut Vec::new());
+    harness.run();
+    let draft = settings(&harness).draft();
+    // The name that was typed is kept; the new folder is on both sides.
+    assert_eq!(draft.config.folders["k1"].name, "Films");
+    assert_eq!(draft.original().folders["k1"].name, "Movies");
+    assert!(draft.config.folders.contains_key("k4") && draft.original().folders.contains_key("k4"));
+    // It is shown, with its name focused and selected, so typing replaces it.
+    let name = harness.get_by_role_and_label(Role::TextInput, "Name");
+    assert_eq!(name.value().as_deref(), Some("New Folder"));
+    assert!(name.is_focused());
+    harness.key_press(Key::A);
+    harness
+        .get_by_role_and_label(Role::TextInput, "Name")
+        .type_text("Music 2");
+    harness.run();
+    assert_eq!(draft_folder(&harness, "k4").name, "Music 2");
+    // Only the folder that was typed in is a difference, besides the rename.
+    let [(original, draft)] = [(
+        settings(&harness).draft().original().clone(),
+        settings(&harness).draft().config.clone(),
+    )];
+    let commands = dwso::ui::settings_diff::settings_commands(&original, &draft);
+    assert_eq!(commands.len(), 2, "{commands:?}");
+
+    // From the toolbar the dialog is closed: it opens on the new folder, and
+    // only when the window asked for it. Another dialog is not replaced.
+    let mut world = World::new(mock());
+    world.state.show(QueueView::Folder("k1".to_string()));
+    let mut harness = harness_of(world);
+    harness
+        .state_mut()
+        .state
+        .on_event(folder_created("k4"), &mut Vec::new());
+    assert!(harness.state().state.dialog.is_none());
+    harness
+        .get_by_role_and_label(Role::Button, "New folder")
+        .click();
+    harness.run();
+    assert!(
+        harness
+            .state()
+            .out
+            .iter()
+            .any(|output| matches!(output, Output::Intent(Intent::CreateFolder)))
+    );
+    harness
+        .get_by_role_and_label(Role::Button, "Add download")
+        .click();
+    harness.run();
+    harness
+        .state_mut()
+        .state
+        .on_event(folder_created("k4"), &mut Vec::new());
+    assert!(matches!(harness.state().state.dialog, Some(Dialog::Add(_))));
+    harness.key_press(Key::Escape);
+    harness.run();
+    harness
+        .get_by_role_and_label(Role::Button, "New folder")
+        .click();
+    harness.run();
+    harness
+        .state_mut()
+        .state
+        .on_event(folder_created("k4"), &mut Vec::new());
+    harness.run();
+    assert_eq!(settings(&harness).tab(), Tab::Folders);
+    let name = harness.get_by_role_and_label(Role::TextInput, "Name");
+    assert_eq!(name.value().as_deref(), Some("New Folder"));
+    assert!(name.is_focused());
+}
+
+fn harness_of(world: World) -> Harness<'static, World> {
+    let mut harness = harness(world, PAGE, None);
+    harness.run();
+    harness
+}
+
+#[test]
+fn a_delete_asks_first_cancel_is_the_default_and_a_deleted_folder_leaves_no_command() {
+    let mut harness = open_folders("en");
+    // The default folder cannot be deleted.
+    choose_folder(&mut harness, "default");
+    assert!(
+        harness
+            .get_all_by_role_and_label(Role::Button, "Delete")
+            .last()
+            .expect("Delete")
+            .accesskit_node()
+            .is_disabled()
+    );
+    choose_folder(&mut harness, "Music");
+    type_into(&mut harness, "Name", "Tunes");
+    let deletes = |harness: &Harness<'_, World>| {
+        harness
+            .state()
+            .out
+            .iter()
+            .filter(|output| matches!(output, Output::Intent(Intent::DeleteFolder(_))))
+            .count()
+    };
+
+    // Delete asks. Enter is Cancel's: nothing is sent and the dialog stays.
+    click_last_button(&mut harness, "Delete");
+    assert!(
+        painted_text(&harness)
+            .iter()
+            .any(|text| text.text == "Delete folder 'Music'?"),
+        "the question names the folder as it is in the config"
+    );
+    harness.key_press(Key::Enter);
+    harness.run();
+    assert_eq!(deletes(&harness), 0);
+    assert!(
+        harness
+            .query_by_role_and_label(Role::Button, "Delete folder")
+            .is_none()
+    );
+    // Escape on the question closes the question, not the settings.
+    click_last_button(&mut harness, "Delete");
+    harness.key_press(Key::Escape);
+    harness.run();
+    assert!(matches!(
+        harness.state().state.dialog,
+        Some(Dialog::Settings(_))
+    ));
+    assert_eq!(deletes(&harness), 0);
+
+    // The button of the question sends the request, and the folder stays until
+    // the core says it is gone.
+    click_last_button(&mut harness, "Delete");
+    click_last_button(&mut harness, "Delete folder");
+    assert_eq!(deletes(&harness), 1);
+    assert!(matches!(
+        harness.state().out.last(),
+        Some(Output::Intent(Intent::DeleteFolder(id))) if id == "k2"
+    ));
+    assert!(draft_folder(&harness, "k2").name == "Tunes");
+    harness
+        .state_mut()
+        .state
+        .on_event(UiEvent::FolderDeleted("k2".to_string()), &mut Vec::new());
+    harness.run();
+    assert!(!settings(&harness).draft().config.folders.contains_key("k2"));
+    assert!(
+        !settings(&harness)
+            .draft()
+            .original()
+            .folders
+            .contains_key("k2")
+    );
+    assert!(!settings(&harness).draft().is_changed());
+
+    // OK sends no command for the folder that is gone.
+    click_tab(&mut harness, "General");
+    harness
+        .get_by_role_and_label(Role::CheckBox, "Skip Download Preview")
+        .click();
+    harness.run();
+    press_ok(&mut harness);
+    let [(original, draft)] = applications(harness.state())[..] else {
+        panic!("one request is expected");
+    };
+    let commands = dwso::ui::settings_diff::settings_commands(original, draft);
+    assert_eq!(commands.len(), 1, "{commands:?}");
+    assert!(draft.folders.keys().all(|id| id != "k2"));
+}
+
+#[test]
+fn the_scripts_tab_switches_files_and_reloads_the_list_with_the_config() {
+    let mut harness = harness_of(open_world("en"));
+    click_tab(&mut harness, "Scripts");
+    // The switch is the one setting that needs a restart on this tab.
+    assert!(
+        painted_text(&harness)
+            .iter()
+            .any(|text| text.text == "Scripts (3 files)")
+    );
+    harness
+        .get_by_role_and_label(Role::CheckBox, "rename-by-date.js")
+        .click();
+    harness.run();
+    let draft = settings(&harness).draft();
+    assert!(draft.config.scripts.files["rename-by-date.js"]);
+    harness
+        .get_by_role_and_label(Role::CheckBox, "rename-by-date.js")
+        .click();
+    harness.run();
+    // Off again: the same as the config had.
+    assert!(!settings(&harness).draft().is_changed());
+    harness
+        .get_by_role_and_label(Role::CheckBox, "Scripts Enabled")
+        .click();
+    harness.run();
+    assert!(settings(&harness).draft().is_changed());
+    assert!(!settings(&harness).draft().config.scripts.enabled);
+
+    // Reload scripts asks the core for the files again, with the config, so that
+    // a file that was added shows up.
+    harness
+        .get_by_role_and_label(Role::Button, "Reload scripts")
+        .click();
+    harness.run();
+    let asked: Vec<_> = harness
+        .state()
+        .out
+        .iter()
+        .filter_map(|output| match output {
+            Output::Intent(intent @ (Intent::ReloadScripts | Intent::OpenSettings)) => Some(intent),
+            _ => None,
+        })
+        .collect();
+    assert!(matches!(
+        asked[..],
+        [Intent::ReloadScripts, Intent::OpenSettings]
+    ));
+    let mut files = mock_script_files();
+    files.push("new-script.js".to_string());
+    harness.state_mut().state.on_event(
+        UiEvent::Settings {
+            config: Box::new(mock_config()),
+            script_files: files,
+        },
+        &mut Vec::new(),
+    );
+    harness.run();
+    harness.get_by_role_and_label(Role::CheckBox, "new-script.js");
+    // The switch that was changed stays.
+    assert!(!settings(&harness).draft().config.scripts.enabled);
+}
+
+#[test]
+fn a_refusal_of_a_folder_shows_its_text_at_the_field_of_that_folder() {
+    use dwso::ui::settings_fields::SettingsField;
+    let mut harness = open_folders("en");
+    // The list shows Movies; the refusal is of the limit of the default folder.
+    let error = SettingsError {
+        error: CommandError::ValidationFailed {
+            error: "limit above the total".to_string(),
+        },
+        target: Some(SettingsTarget::Folder(
+            "k3".to_string(),
+            SettingsField::FolderMaxConcurrent,
+        )),
+    };
+    click_tab(&mut harness, "General");
+    type_into_skip_preview(&mut harness);
+    press_ok(&mut harness);
+    harness
+        .state_mut()
+        .state
+        .on_event(UiEvent::SettingsApplied(Err(error)), &mut Vec::new());
+    harness.run();
+    assert_eq!(settings(&harness).tab(), Tab::Folders);
+    let message = painted_text(&harness)
+        .into_iter()
+        .find(|text| text.text.contains("limit above the total"))
+        .expect("the text is drawn");
+    // It is under the limit of the default folder, which the editor now shows.
+    let limit = harness
+        .get_by_role_and_label(Role::TextInput, "Max Concurrent")
+        .rect();
+    assert_eq!(limit.height().round(), 24.0);
+    assert!(message.rect.top() >= limit.bottom());
+    assert_eq!(draft_folder(&harness, "k3").name, "default");
+}
+
+fn type_into_skip_preview(harness: &mut Harness<'_, World>) {
+    harness
+        .get_by_role_and_label(Role::CheckBox, "Skip Download Preview")
+        .click();
+    harness.run();
+}
+
+#[test]
+fn header_values_of_a_folder_are_masked_in_text_tooltip_and_name() {
+    let long_name = format!("X-Auth-Token-{}", "n".repeat(120));
+    let mut config = mock_config();
+    let headers = &mut config
+        .folders
+        .get_mut("k3")
+        .expect("default")
+        .default_headers;
+    headers.insert(
+        "Authorization".to_string(),
+        "Bearer 5c1e0d9a77b3".to_string(),
+    );
+    headers.insert(long_name.clone(), "kkkkkkkkkkkk".to_string());
+    let mut world = open_world("en");
+    world
+        .state
+        .open_settings(config, mock_script_files(), fonts());
+    let mut harness = harness_of(world);
+    click_tab(&mut harness, "Folders");
+    choose_folder(&mut harness, "default");
+
+    let lines: Vec<_> = painted_text(&harness)
+        .into_iter()
+        .filter(|text| text.text == "<redacted>")
+        .collect();
+    assert_eq!(lines.len(), 3, "Authorization, Cookie and the long name");
+    assert!(
+        painted_text(&harness)
+            .iter()
+            .any(|text| text.text == "en-US"),
+        "a header that is no secret is shown"
+    );
+    let secrets = [gui_fixture::COOKIE_SECRET, "5c1e0d9a77b3", "kkkkkkkkkkkk"];
+    // The pointer on each line gives its tooltip a chance.
+    let rows: Vec<egui::Rect> = painted_text(&harness)
+        .iter()
+        .filter(|text| text.text == "<redacted>" || text.text.starts_with("X-Auth-Token"))
+        .map(|text| text.rect)
+        .collect();
+    for rect in rows {
+        harness.hover_at(rect.center());
+        harness.run_steps(40);
+        let all = every_text(&harness);
+        for secret in secrets {
+            assert!(
+                all.iter().all(|text| !text.contains(secret)),
+                "{secret} is drawn"
+            );
+        }
+    }
+}
+
 /// Renders the states of `settings.html` to `target/gui-shots/<name of the
 /// mock's image>.png`, at the mock's size and at two pixels per point, for a
 /// person to put next to `target/mock-shots`. Run it with
@@ -787,6 +1291,21 @@ fn screens() {
         harness.run();
         if let Some(tab) = tab {
             click_tab(&mut harness, tab);
+        }
+        if state == "folders" || state == "delete-folder" {
+            // The mock shows the default folder; its confirmation is of Music.
+            let folder = if state == "folders" {
+                "default"
+            } else {
+                "Music"
+            };
+            harness
+                .get_by_role_and_label(Role::ListBoxOption, folder)
+                .click();
+            harness.run();
+            if state == "delete-folder" {
+                click_last_button(&mut harness, "Delete");
+            }
         }
         if state == "list" {
             // The list of a select that has more entries than it shows.
@@ -865,6 +1384,22 @@ fn screens() {
             Some("Downloads"),
             "error",
         );
+        shoot(
+            &format!("small-{theme}_tab-folders"),
+            small,
+            gui.clone(),
+            "en",
+            Some("Folders"),
+            "folders",
+        );
+        shoot(
+            &format!("ja-{theme}_tab-folders"),
+            page,
+            gui.clone(),
+            "ja",
+            Some("フォルダ"),
+            "folders",
+        );
         shoot(&format!("ja-{theme}"), page, gui.clone(), "ja", None, "");
         shoot(
             &format!("ja-{theme}_tab-downloads"),
@@ -883,6 +1418,13 @@ fn screens() {
             "list",
         );
         for (suffix, tab, state) in [
+            ("_tab-scripts", Some("Scripts"), ""),
+            ("_tab-folders", Some("Folders"), "folders"),
+            (
+                "_tab-folders_state-delete-folder",
+                Some("Folders"),
+                "delete-folder",
+            ),
             ("", None, ""),
             ("_tab-downloads", Some("Downloads"), ""),
             ("_tab-downloads_state-error", Some("Downloads"), "error"),

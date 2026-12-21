@@ -220,6 +220,20 @@ impl Draft {
         self.typed.insert(number, text);
     }
 
+    /// Whether the box was edited, so that its text is the user's, even where
+    /// it holds no number.
+    pub fn is_typed(&self, number: &Number) -> bool {
+        self.typed.contains_key(number)
+    }
+
+    /// Takes a number of a folder back to the application's value: the box
+    /// has no text of its own any more.
+    pub fn inherit_number(&mut self, number: &Number) {
+        self.revision += 1;
+        self.typed.remove(number);
+        number.write(&mut self.config, None);
+    }
+
     /// The first box, in the order of the tabs, whose text is no number.
     pub fn parse(&self) -> Result<(), FieldError> {
         let mut bad: Vec<_> = self

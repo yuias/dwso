@@ -7,7 +7,8 @@ use crate::gui::icons::{self, Icon};
 use crate::gui::parts::{self, Field, FieldShape};
 use crate::gui::style::Look;
 use crate::gui::style::tokens::{
-    HAIRLINE, ICON_SIZE, NUMBER_BOX_WIDTH, RADIUS_LG, RADIUS_MD, SPACE_1, SPACE_3, SPACE_5,
+    CHECK_SIZE, HAIRLINE, ICON_SIZE, NUMBER_BOX_WIDTH, RADIUS_LG, RADIUS_MD, SPACE_1, SPACE_3,
+    SPACE_5,
 };
 use egui::{
     Align, Area, Context, CornerRadius, Event, Id, Key, Modifiers, Order, Rect, Response, Role,
@@ -128,6 +129,24 @@ impl<'a> Form<'a> {
             galley,
             egui::Color32::PLACEHOLDER,
         );
+    }
+
+    /// A check box at the start of `controls`.
+    pub fn check(
+        &self,
+        ui: &mut Ui,
+        controls: Rect,
+        id: Id,
+        checked: bool,
+        name: &str,
+    ) -> Response {
+        let rect = Rect::from_min_size(
+            controls.min,
+            vec2(CHECK_SIZE, self.look.sizes.control_height),
+        );
+        at(ui, rect, |ui| {
+            parts::check_box(ui, id, checked, name, true, self.look)
+        })
     }
 
     /// The gap between two rows.

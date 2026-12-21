@@ -5,6 +5,8 @@
 //! `surface`, which waits for the graphics device, and `fonts` with
 //! `font_files`, which read font files at the start, when a font setting
 //! changes and when a character first needs a font that is not installed.
+//! `font_files` also lists the installed families once, when the settings
+//! open.
 
 pub mod clipboard;
 pub mod command;

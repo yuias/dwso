@@ -361,6 +361,31 @@ pub fn button(
     enabled: bool,
     look: &Look,
 ) -> Response {
+    button_shaped(
+        ui,
+        id,
+        label,
+        primary,
+        enabled,
+        look.sizes.dialog_button_height,
+        None,
+        look,
+    )
+}
+
+/// [`button`] with its own height, and with `width` where the button is not as
+/// wide as its text and paddings: a button of a form is as high as a control.
+#[allow(clippy::too_many_arguments)]
+pub fn button_shaped(
+    ui: &mut Ui,
+    id: Id,
+    label: &str,
+    primary: bool,
+    enabled: bool,
+    height: f32,
+    width: Option<f32>,
+    look: &Look,
+) -> Response {
     let p = look.palette;
     let font = body_font(ui);
     let (text, fill, border) = match (primary, enabled) {
@@ -373,8 +398,8 @@ pub fn button(
         .layout_no_wrap(label.to_owned(), font, text.to_color32());
     // The padding and the border are both outside the text, as in the mock.
     let size = vec2(
-        galley.size().x + 2.0 * (SPACE_5 + HAIRLINE),
-        look.sizes.dialog_button_height,
+        width.unwrap_or(galley.size().x + 2.0 * (SPACE_5 + HAIRLINE)),
+        height,
     );
     let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
     let sense = if enabled {
@@ -514,7 +539,7 @@ pub fn text_field_shaped(
 
     let response = if disabled {
         let response = ui.interact(rect, id, Sense::hover());
-        response.widget_info(|| WidgetInfo::labeled(Role::TextInput, false, name));
+        response.widget_info(|| text_input_info(false, name, text));
         let galley = elided(
             ui.painter(),
             text,
@@ -542,7 +567,7 @@ pub fn text_field_shaped(
         ui.put(inner, edit).accessible_name(name)
     } else {
         let response = ui.interact(rect, id, Sense::click());
-        response.widget_info(|| WidgetInfo::labeled(Role::TextInput, true, name));
+        response.widget_info(|| text_input_info(true, name, text));
         if response.clicked() {
             response.request_focus();
         }
@@ -591,6 +616,13 @@ pub fn text_field_shaped(
         );
     }
     response
+}
+
+/// What a field that is not being edited tells: its name and its text.
+fn text_input_info(enabled: bool, name: &str, text: &str) -> WidgetInfo {
+    let mut info = WidgetInfo::labeled(Role::TextInput, enabled, name);
+    info.current_text_value = Some(text.to_owned());
+    info
 }
 
 /// A message that belongs to a dialog's task and does not stop it: the error
@@ -797,4 +829,17 @@ pub fn select_button(
         );
     }
     response
+}
+
+/// Selects all the text of the field `id`, so that what is typed next replaces
+/// it. The selection is kept for the frame in which the field is a text edit.
+pub fn select_all(ctx: &egui::Context, id: Id, text: &str) {
+    let mut state = TextEdit::load_state(ctx, id).unwrap_or_default();
+    state
+        .cursor
+        .set_char_range(Some(egui::text::CCursorRange::two(
+            egui::text::CCursor::new(0),
+            egui::text::CCursor::new(text.chars().count()),
+        )));
+    state.store(ctx, id);
 }

@@ -128,6 +128,9 @@ pub struct ViewState {
     /// then does an answer open the dialog: the same answer also follows a
     /// reload, which must not bring back a dialog that was closed.
     pub settings_wanted: bool,
+    /// A new folder was asked for by the window, and the core has not answered
+    /// yet: the answer opens the settings on it.
+    pub folder_wanted: bool,
     /// What an input method is composing, which Enter and Escape must not cut.
     pub composition: dialog::Composition,
     /// The number of the last request for a preview that was sent.
@@ -164,6 +167,7 @@ impl Default for ViewState {
             last_folder: String::new(),
             dialog: None,
             settings_wanted: false,
+            folder_wanted: false,
             composition: dialog::Composition::default(),
             requests: 0,
             about: AboutInfo::default(),
@@ -251,7 +255,12 @@ impl ViewState {
         self.notice = None;
         match effect {
             Effect::None => {}
-            Effect::Intent(intent) => out.push(Output::Intent(intent)),
+            Effect::Intent(intent) => {
+                if matches!(intent, Intent::CreateFolder) {
+                    self.folder_wanted = true;
+                }
+                out.push(Output::Intent(intent));
+            }
             Effect::Paste => out.push(Output::Paste),
             Effect::Dialog(cmd) => {
                 self.open_dialog(cmd, snapshot, rows, folder);
@@ -681,6 +690,31 @@ impl ViewState {
                 // Another dialog is open, or nobody asked: nothing to open.
                 _ => self.settings_wanted = false,
             },
+            UiEvent::FolderCreated {
+                id,
+                config,
+                script_files,
+            } => match &mut self.dialog {
+                Some(Dialog::Settings(settings)) => {
+                    settings.on_folder_created(&id, &config, script_files);
+                }
+                // From the toolbar or the menu: the settings open on the new
+                // folder, whose name is the one thing to type.
+                None if self.folder_wanted => {
+                    self.folder_wanted = false;
+                    self.open_settings(*config, script_files, font_files::families());
+                    if let Some(Dialog::Settings(settings)) = &mut self.dialog {
+                        settings.show_new_folder(&id);
+                    }
+                }
+                // Another dialog is open, and is not replaced.
+                _ => self.folder_wanted = false,
+            },
+            UiEvent::FolderDeleted(id) => {
+                if let Some(Dialog::Settings(settings)) = &mut self.dialog {
+                    settings.on_folder_deleted(&id);
+                }
+            }
             UiEvent::SettingsApplied(result) => {
                 if let Some(Dialog::Settings(settings)) = &mut self.dialog
                     && settings.on_applied(result)
