@@ -4,6 +4,7 @@
 //! keys that every dialog shares.
 
 pub mod add;
+pub mod close;
 pub mod delete;
 pub mod edit;
 pub mod info;
@@ -20,6 +21,7 @@ use std::collections::HashSet;
 use uuid::Uuid;
 
 pub use add::Add;
+pub use close::Close;
 pub use delete::{Delete, DeleteAll};
 pub use edit::Edit;
 pub use info::{About, Shortcuts};

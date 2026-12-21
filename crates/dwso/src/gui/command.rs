@@ -144,6 +144,9 @@ pub enum Effect {
     None,
     Intent(Intent),
     Paste,
+    /// Asks the window to end. What that means depends on the settings, so the
+    /// window decides.
+    Close,
     /// Opens a dialog, for the part of the window that has them.
     Dialog(UiCommand),
     SelectAll,
@@ -294,7 +297,7 @@ pub fn effect(cmd: UiCommand, snapshot: &Snapshot, rows: &[Row], selection: &Sel
         | UiCommand::DeleteFolderTasks => Effect::Dialog(cmd),
         UiCommand::Paste => Effect::Paste,
         UiCommand::NewFolder => Effect::Intent(Intent::CreateFolder),
-        UiCommand::Quit => Effect::Intent(Intent::Quit),
+        UiCommand::Quit => Effect::Close,
         UiCommand::Undo => Effect::Intent(Intent::UndoDelete),
         UiCommand::CopyUrl => Effect::Copy(
             rows.iter()

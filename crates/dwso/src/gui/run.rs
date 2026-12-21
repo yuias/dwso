@@ -9,10 +9,12 @@ use crate::gui::view::AboutInfo;
 use crate::gui::view_state;
 use crate::paths::ConfigDir;
 use crate::ui::controller;
+use crate::ui::intent::UiEvent;
 use anyhow::{Context, Result};
 use std::cell::Cell;
 use std::rc::Rc;
 use std::sync::Arc;
+use std::time::Duration;
 use tokio::runtime::Runtime;
 use windows::Win32::System::Ole::{OleInitialize, OleUninitialize};
 use winit::event_loop::EventLoop;
@@ -22,6 +24,10 @@ const EXIT_AFTER_FRAMES: &str = "DWSO_GUI_EXIT_AFTER_FRAMES";
 
 /// Tests only: fail to start the graphics after the window exists.
 const REFUSE_START: &str = "DWSO_GUI_REFUSE_START";
+
+/// How long Windows' notice of a log-off waits for the save of the queue. Windows
+/// gives an application a few seconds, and it may end the process after that.
+const SESSION_END_WAIT: Duration = Duration::from_secs(4);
 
 /// OLE is initialised for the thread that owns the window, which also pumps
 /// its messages.
@@ -120,6 +126,32 @@ fn drive(
         core,
         Arc::new(ProxySink::new(proxy.clone())),
     );
+    // Called by the window when Windows ends the session. The queue is saved
+    // here, at once: the controller's stop, which the normal way out runs first,
+    // can take 3 s. The loop is told to end afterwards, so that the process
+    // leaves by itself if Windows does not end it.
+    let on_session_end = {
+        let save = core.final_save();
+        let handle = runtime.handle().clone();
+        let proxy = proxy.clone();
+        Box::new(move || {
+            let (done, answer) = std::sync::mpsc::channel();
+            let task = save.clone();
+            handle.spawn(async move {
+                let _ = done.send(task.run().await);
+            });
+            match answer.recv_timeout(SESSION_END_WAIT) {
+                Ok(Ok(())) => {}
+                Ok(Err(error)) => tracing::error!("the queue was not saved at log-off: {error:#}"),
+                Err(_) => {
+                    tracing::error!("the queue was not saved at log-off in {SESSION_END_WAIT:?}");
+                    // The save goes on; the save at the normal end waits for it.
+                    save.forget();
+                }
+            }
+            let _ = proxy.send_event(HostEvent::Ui(UiEvent::Quit));
+        })
+    };
     let on_window = {
         let sink = sink.clone();
         Box::new(move || sink.set(console::detach(sink.get())))
@@ -140,6 +172,7 @@ fn drive(
             saved: view_state::load(&state_file),
             state_file,
             on_window,
+            on_session_end,
         },
     );
     let result = event_loop.run_app(&mut host);

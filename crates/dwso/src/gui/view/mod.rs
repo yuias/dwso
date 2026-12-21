@@ -16,6 +16,7 @@ mod toolbar;
 pub mod tree;
 
 use crate::app::config::Config;
+use crate::gui::close::{self, CloseAction, CloseSource};
 use crate::gui::command::{self, Effect, UiCommand};
 use crate::gui::dialogs::{self, Dialog};
 use crate::gui::font_files;
@@ -47,6 +48,8 @@ pub enum Output {
     /// The same for a command of the menu of a folder, which carries the
     /// folder that was right-clicked.
     FolderDialog(UiCommand, String),
+    /// File > Quit or Ctrl+Q. The window decides what it means: see
+    /// [`ViewState::request_close`].
     CloseRequested,
 }
 
@@ -124,6 +127,10 @@ pub struct ViewState {
     /// The open dialog, if any. It keeps what was typed in it while
     /// snapshots come in.
     pub dialog: Option<Dialog>,
+    /// The question before the window ends. It comes before every other
+    /// dialog, which is not drawn and takes no key while it is open, and comes
+    /// back with what was typed in it when the question is answered with Cancel.
+    pub closing: Option<dialogs::Close>,
     /// The settings were asked for, and the core has not answered yet. Only
     /// then does an answer open the dialog: the same answer also follows a
     /// reload, which must not bring back a dialog that was closed.
@@ -166,6 +173,7 @@ impl Default for ViewState {
             bar_rects: [Rect::NOTHING; 5],
             last_folder: String::new(),
             dialog: None,
+            closing: None,
             settings_wanted: false,
             folder_wanted: false,
             composition: dialog::Composition::default(),
@@ -262,6 +270,7 @@ impl ViewState {
                 out.push(Output::Intent(intent));
             }
             Effect::Paste => out.push(Output::Paste),
+            Effect::Close => out.push(Output::CloseRequested),
             Effect::Dialog(cmd) => {
                 self.open_dialog(cmd, snapshot, rows, folder);
                 if cmd == UiCommand::OpenSettings {
@@ -362,7 +371,50 @@ impl ViewState {
 
     /// Whether a drop may be taken: not while a dialog is open.
     pub fn accepts_drops(&self) -> bool {
-        self.dialog.is_none()
+        self.dialog.is_none() && self.closing.is_none()
+    }
+
+    /// Something asks the window to end. Gives what the window has to do; for
+    /// `Ask` the question is open by now.
+    ///
+    /// While the question is open another request from the window's own
+    /// buttons does nothing more, so a second click on the close button is no
+    /// answer. A request from the pipe or the tray ends dwso at once, with the
+    /// question and any other dialog, and its unsaved changes, open.
+    pub fn request_close(
+        &mut self,
+        source: CloseSource,
+        snapshot: &Snapshot,
+        tray_ready: bool,
+    ) -> CloseAction {
+        let action = close::close_action(
+            snapshot.gui.on_close(),
+            close::in_flight(snapshot),
+            source,
+            tray_ready,
+        );
+        let from_window = matches!(source, CloseSource::WindowButton | CloseSource::QuitCommand);
+        if self.closing.is_some() && from_window {
+            return CloseAction::Ask;
+        }
+        match action {
+            CloseAction::Quit => {}
+            CloseAction::Ask => {
+                self.menu = None;
+                self.closing = Some(dialogs::Close);
+            }
+            // The window goes out of sight, so a dialog would be waiting for
+            // an answer that nobody sees. A settings draft is dropped, as it
+            // is when the window closes.
+            CloseAction::Hide => {
+                self.menu = None;
+                self.dialog = None;
+                self.settings_wanted = false;
+                self.folder_wanted = false;
+                self.drag = None;
+            }
+        }
+        action
     }
 
     /// Where a drop at `pos` goes. The History row and anything that is no
@@ -442,7 +494,7 @@ impl ViewState {
             self.menu = None;
         }
         // A dialog reads its own keys; they are not the window's.
-        if self.dialog.is_some() || self.text_focused {
+        if self.dialog.is_some() || self.closing.is_some() || self.text_focused {
             return;
         }
         let presses: Vec<_> = events
@@ -808,6 +860,24 @@ pub fn window(ui: &mut Ui, frame: &mut Frame<'_>) {
 /// Draws the open dialog over everything else, and closes it when it is done.
 fn show_dialog(ctx: &egui::Context, frame: &mut Frame<'_>) {
     let state = &mut *frame.state;
+    // The question comes first, and is the only dialog that is drawn: every
+    // dialog reads Enter and Escape for itself, so a second one would answer it.
+    if let Some(mut closing) = state.closing.take() {
+        let mut env = dialogs::Env {
+            ctx,
+            look: frame.look,
+            snapshot: frame.snapshot,
+            composition: &state.composition,
+            requests: &mut state.requests,
+            out: frame.out,
+        };
+        if closing.show(&mut env) {
+            state.closing = Some(closing);
+        } else {
+            ctx.request_repaint();
+        }
+        return;
+    }
     let Some(mut dialog) = state.dialog.take() else {
         return;
     };

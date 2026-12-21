@@ -14,7 +14,8 @@ use std::process::{Child, ExitStatus, Stdio};
 use std::time::{Duration, Instant, SystemTime};
 use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
 use windows::Win32::UI::WindowsAndMessaging::{
-    EnumWindows, GetWindowTextW, GetWindowThreadProcessId, PostMessageW, WM_CLOSE,
+    EnumWindows, GetWindowTextW, GetWindowThreadProcessId, PostMessageW, SMTO_ABORTIFHUNG,
+    SendMessageTimeoutW, WM_CLOSE, WM_ENDSESSION, WM_QUERYENDSESSION,
 };
 use windows::core::BOOL;
 
@@ -361,6 +362,7 @@ fn a_running_window_serves_the_pipe_sleeps_when_idle_and_ends_on_shutdown() {
         queue_modified(&env) > saved,
         "the queue was not saved at the end"
     );
+    assert_eq!(final_saves(&env), 1);
 
     let frames: Vec<_> = log(&env)
         .into_iter()
@@ -469,6 +471,26 @@ fn window_of(pid: u32) -> Option<HWND> {
     search.found
 }
 
+/// The window is created when the loop starts, a moment after the pipe is up.
+fn wait_for_window(window: &Window) -> HWND {
+    let deadline = Instant::now() + Duration::from_secs(15);
+    loop {
+        if let Some(hwnd) = window_of(window.child.id()) {
+            return hwnd;
+        }
+        assert!(Instant::now() < deadline, "the window never appeared");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+}
+
+/// How often the final save of the queue ran, by its line in the log.
+fn final_saves(env: &TestEnv) -> usize {
+    log(env)
+        .iter()
+        .filter(|(_, line)| line["msg"] == "saving the queue at the end")
+        .count()
+}
+
 #[test]
 fn closing_the_window_ends_the_loop_and_saves_the_queue() {
     let env = TestEnv::new();
@@ -477,15 +499,7 @@ fn closing_the_window_ends_the_loop_and_saves_the_queue() {
     window.wait_for_pipe(&env);
     let saved = add_through_the_pipe(&env);
 
-    // The window is created when the loop starts, a moment after the pipe is up.
-    let deadline = Instant::now() + Duration::from_secs(15);
-    let hwnd = loop {
-        if let Some(hwnd) = window_of(window.child.id()) {
-            break hwnd;
-        }
-        assert!(Instant::now() < deadline, "the window never appeared");
-        std::thread::sleep(Duration::from_millis(50));
-    };
+    let hwnd = wait_for_window(&window);
     // What the close button of a window sends; the window is hidden, so no
     // pointer or key is involved.
     // SAFETY: posts a message to a window of the process that this test started.
@@ -503,4 +517,54 @@ fn closing_the_window_ends_the_loop_and_saves_the_queue() {
         queue_modified(&env) > saved,
         "the queue was not saved at the end"
     );
+    assert_eq!(final_saves(&env), 1);
+}
+
+#[test]
+fn a_log_off_saves_the_queue_before_it_returns_and_the_end_that_follows_saves_nothing_more() {
+    let env = TestEnv::new();
+    write_config(&env);
+    let mut window = Window::spawn(&env);
+    window.wait_for_pipe(&env);
+    let saved = add_through_the_pipe(&env);
+    let hwnd = wait_for_window(&window);
+
+    // What Windows sends to every window of a session that is ending. They go
+    // to the window that this test started, and nowhere else.
+    let send = |message, wparam| {
+        let mut answer = 0usize;
+        // SAFETY: a message without pointers, to a window of the process that
+        // this test started; the call returns after 5 s at the latest.
+        let sent = unsafe {
+            SendMessageTimeoutW(
+                hwnd,
+                message,
+                WPARAM(wparam),
+                LPARAM(0),
+                SMTO_ABORTIFHUNG,
+                5000,
+                Some(&mut answer),
+            )
+        };
+        assert_ne!(sent.0, 0, "the window did not answer in 5 s");
+        answer
+    };
+    assert_eq!(send(WM_QUERYENDSESSION, 0), 1, "the log-off is held up");
+    // A cancelled log-off saves nothing.
+    send(WM_ENDSESSION, 0);
+    assert_eq!(queue_modified(&env), saved);
+    assert_eq!(final_saves(&env), 0);
+
+    send(WM_ENDSESSION, 1);
+    // The save is done when the message returns, before the loop has ended.
+    let at_log_off = queue_modified(&env);
+    assert!(at_log_off > saved, "the queue was not saved at the log-off");
+    assert_eq!(final_saves(&env), 1);
+
+    // The window ends by itself after that, and does not save again.
+    let (status, stderr) = window.finish(Duration::from_secs(10));
+    assert_eq!(status.code(), Some(0), "{stderr}");
+    assert_eq!(queue_modified(&env), at_log_off);
+    assert_eq!(final_saves(&env), 1);
+    assert!(queue_text(&env).contains(URL));
 }

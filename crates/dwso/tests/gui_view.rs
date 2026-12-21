@@ -7,6 +7,7 @@ mod offscreen;
 
 use dwso::app::config::Gui;
 use dwso::download::task::{DownloadStatus, DownloadTask, LogLevel};
+use dwso::gui::close::{CloseAction, CloseSource};
 use dwso::gui::command::{self, UiCommand};
 use dwso::gui::icons::Icon;
 use dwso::gui::parts;
@@ -3165,6 +3166,165 @@ fn ctrl_v_outside_a_text_field_asks_for_a_paste_and_in_the_search_field_it_does_
     assert_eq!(pastes(&harness), 0);
 }
 
+/// A window of the `ask` setting with `running` downloads in flight and one
+/// that is paused.
+fn ask_world(running: usize) -> World {
+    let mut rows: Vec<Row> = (0..running)
+        .map(|n| row(&format!("busy{n}.bin"), DownloadStatus::Downloading, 5, 100))
+        .collect();
+    rows.push(row("idle.bin", DownloadStatus::Paused, 5, 100));
+    let mut world =
+        World::new(snapshot(vec![folder("k1", "default", rows)], Vec::new())).with_gui(Gui {
+            on_close: "ask".to_string(),
+            ..Gui::default()
+        });
+    world.state.show(QueueView::Folder("k1".to_string()));
+    world.out.clear();
+    world
+}
+
+fn close_request(harness: &mut Harness<'_, World>, source: CloseSource) -> CloseAction {
+    let world = harness.state_mut();
+    let action = world.state.request_close(source, &world.snapshot, false);
+    harness.run();
+    action
+}
+
+#[test]
+fn closing_with_ask_asks_while_downloads_run_and_cancel_is_the_default() {
+    let mut harness = harness(ask_world(2), PAGE, None);
+    harness.run();
+
+    assert_eq!(
+        close_request(&mut harness, CloseSource::WindowButton),
+        CloseAction::Ask
+    );
+    assert!(is_text_painted(&harness, "Quit dwso?"));
+    assert!(is_text_painted(
+        &harness,
+        "2 download(s) are running. They stop, and are paused at the next start."
+    ));
+    assert!(!harness.state().state.accepts_drops());
+    // A second click on the close button, or File > Quit, answers nothing.
+    for source in [CloseSource::WindowButton, CloseSource::QuitCommand] {
+        assert_eq!(close_request(&mut harness, source), CloseAction::Ask);
+        assert!(harness.state().state.closing.is_some());
+    }
+    // Enter is Cancel: the window stays, and nothing is sent.
+    harness.key_press(Key::Enter);
+    harness.run();
+    let world = harness.state();
+    assert!(world.state.closing.is_none() && world.state.dialog.is_none());
+    assert!(world.out.is_empty(), "{:?}", world.out);
+    assert!(world.state.accepts_drops());
+
+    // Quit sends the request to the controller, which answers it like the
+    // pipe's.
+    close_request(&mut harness, CloseSource::WindowButton);
+    click_button(&mut harness, "Quit");
+    let world = harness.state();
+    assert!(
+        matches!(intents(world)[..], [Intent::Quit]),
+        "{:?}",
+        world.out
+    );
+    assert!(world.state.closing.is_none());
+
+    // Escape and the close button are Cancel too.
+    harness.state_mut().out.clear();
+    close_request(&mut harness, CloseSource::QuitCommand);
+    harness.key_press(Key::Escape);
+    harness.run();
+    assert!(harness.state().state.closing.is_none());
+    close_request(&mut harness, CloseSource::QuitCommand);
+    click_button(&mut harness, "Close");
+    assert!(harness.state().state.closing.is_none());
+    assert!(harness.state().out.is_empty());
+}
+
+#[test]
+fn closing_with_ask_quits_at_once_when_nothing_runs_and_exit_always_quits() {
+    let mut harness = harness(ask_world(0), PAGE, None);
+    harness.run();
+    assert_eq!(
+        close_request(&mut harness, CloseSource::WindowButton),
+        CloseAction::Quit
+    );
+    assert!(harness.state().state.closing.is_none());
+
+    let mut harness = self::harness(
+        World::new(snapshot(
+            vec![folder(
+                "k1",
+                "default",
+                vec![row("busy.bin", DownloadStatus::Downloading, 5, 100)],
+            )],
+            Vec::new(),
+        )),
+        PAGE,
+        None,
+    );
+    harness.run();
+    assert_eq!(
+        close_request(&mut harness, CloseSource::WindowButton),
+        CloseAction::Quit
+    );
+}
+
+#[test]
+fn the_question_is_the_only_dialog_that_reads_keys_and_a_quit_from_the_pipe_ends_everything() {
+    use dwso::gui::dialogs::{Dialog, Shortcuts};
+    let mut harness = harness(ask_world(1), PAGE, None);
+    harness.run();
+    harness.state_mut().state.dialog = Some(Dialog::Shortcuts(Shortcuts));
+    harness.run();
+    assert!(is_text_painted(&harness, "Keyboard shortcuts"));
+
+    // The question opens over the dialog. Enter answers the question, and the
+    // dialog that is still there does not take it.
+    assert_eq!(
+        close_request(&mut harness, CloseSource::WindowButton),
+        CloseAction::Ask
+    );
+    assert!(!is_text_painted(&harness, "Keyboard shortcuts"));
+    harness.key_press(Key::Enter);
+    harness.run();
+    let state = &harness.state().state;
+    assert!(state.closing.is_none() && state.dialog.is_some());
+    assert!(is_text_painted(&harness, "Keyboard shortcuts"));
+
+    // A quit from the pipe or the tray does not wait for an answer.
+    close_request(&mut harness, CloseSource::QuitCommand);
+    for source in [CloseSource::Pipe, CloseSource::Tray] {
+        assert_eq!(close_request(&mut harness, source), CloseAction::Quit);
+    }
+}
+
+#[test]
+fn file_quit_and_ctrl_q_ask_the_window_and_send_nothing_themselves() {
+    let mut harness = harness(ask_world(1), PAGE, None);
+    harness.run();
+    harness.key_press_modifiers(Modifiers::COMMAND, Key::Q);
+    harness.run();
+    let world = harness.state();
+    assert!(
+        matches!(world.out[..], [Output::CloseRequested]),
+        "{:?}",
+        world.out
+    );
+
+    harness.state_mut().out.clear();
+    open_menu(&mut harness, "File");
+    menu_item(&harness, "Quit").click();
+    harness.run();
+    let world = harness.state();
+    assert!(
+        matches!(world.out[..], [Output::CloseRequested]),
+        "{:?}",
+        world.out
+    );
+}
+
 /// Renders the states of `main.html` that the view draws to
 /// `target/gui-shots/<name of the mock's image>.png`, at the mock's size and
 /// at two pixels per point, for a person to put next to `target/mock-shots`.
@@ -3276,6 +3436,9 @@ fn screens() {
                 };
                 world.state.dialog = Some(dialog);
             }
+            // The question before the window ends; the mock has three downloads
+            // running.
+            "dialog-close-ask" => world.state.closing = Some(dwso::gui::dialogs::Close),
             // The Add dialog, with the text that the mock types into it.
             dialog if dialog.starts_with("dialog-") => {
                 use dwso::gui::dialogs::{Add, Dialog};
@@ -3552,6 +3715,13 @@ fn screens() {
                 "folder",
                 "shown",
                 "dialog-delete-folder-tasks",
+            ),
+            (
+                format!("theme-{theme}_dialog-close-ask"),
+                "compact",
+                "folder",
+                "shown",
+                "dialog-close-ask",
             ),
             (
                 format!("theme-{theme}_dialog-shortcuts"),

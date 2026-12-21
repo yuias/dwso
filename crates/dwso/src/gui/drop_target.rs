@@ -506,7 +506,7 @@ pub fn drop_target(hooks: DropHooks) -> IDropTarget {
     .into()
 }
 
-fn hwnd_of(window: &Window) -> Result<HWND> {
+pub(crate) fn hwnd_of(window: &Window) -> Result<HWND> {
     match window
         .window_handle()
         .context("the window has no handle")?

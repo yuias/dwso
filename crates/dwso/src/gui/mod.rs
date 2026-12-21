@@ -10,6 +10,7 @@
 //! it when the loop ends.
 
 pub mod clipboard;
+pub mod close;
 pub mod command;
 pub mod dialogs;
 pub mod drop_target;

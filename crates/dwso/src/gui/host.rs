@@ -3,7 +3,8 @@
 
 use crate::app::config::Gui;
 use crate::gui::clipboard;
-use crate::gui::drop_target::{DragEvent, DropHooks, DropRegistration, screen_to_points};
+use crate::gui::close::{CloseAction, CloseSource, SessionEnd};
+use crate::gui::drop_target::{DragEvent, DropHooks, DropRegistration, hwnd_of, screen_to_points};
 use crate::gui::fonts::FontState;
 use crate::gui::icons::{self, Icon};
 use crate::gui::style::LookState;
@@ -85,6 +86,8 @@ pub struct Setup {
     pub state_file: PathBuf,
     /// Runs once the window and its painter exist.
     pub on_window: Box<dyn FnOnce()>,
+    /// Saves the queue when Windows ends the session; see [`SessionEnd`].
+    pub on_session_end: Box<dyn Fn()>,
 }
 
 /// What `about_to_wait` has to do.
@@ -215,6 +218,10 @@ fn set_window_icon(window: &Window, accent: egui::Color32) {
 struct Live {
     /// `None` when OLE refused it: the window works without drops.
     registration: Option<DropRegistration>,
+    /// The answer to a log-off. `None` when it could not be installed, and
+    /// then a log-off ends the process without a last save.
+    /// Held for its drop, which removes the hook.
+    _session_end: Option<SessionEnd>,
     /// False while a dialog is open: the drop target takes nothing then.
     accepts: Rc<Cell<bool>>,
     /// Pixels per point, for the position of the pointer in a drag.
@@ -232,6 +239,8 @@ pub struct Host {
     options: Options,
     /// Runs once the window and its painter exist.
     on_window: Option<Box<dyn FnOnce()>>,
+    /// Moves into the window's subclass when the window exists.
+    on_session_end: Option<Box<dyn Fn()>>,
     state_file: PathBuf,
     /// The size of the window in points while it is neither maximised nor
     /// minimised: what the state file keeps.
@@ -272,6 +281,7 @@ impl Host {
             saved,
             state_file,
             on_window,
+            on_session_end,
         } = setup;
         let started = Instant::now();
         let gui = Gui::default();
@@ -288,6 +298,7 @@ impl Host {
             starter,
             options,
             on_window: Some(on_window),
+            on_session_end: Some(on_session_end),
             state_file,
             normal_size: (saved.width, saved.height),
             maximised: saved.maximised,
@@ -386,8 +397,17 @@ impl Host {
             .inspect(|_| tracing::info!("drop target registered"))
             .map_err(|error| tracing::warn!("drag and drop is not available: {error:#}"))
             .ok();
+        let session_end = self.on_session_end.take().and_then(|save| {
+            let hwnd = hwnd_of(&window).ok()?;
+            let installed = SessionEnd::install(hwnd, save);
+            if installed.is_none() {
+                tracing::warn!("a log-off will not save the queue: the window cannot be hooked");
+            }
+            installed
+        });
         Ok(Live {
             registration,
+            _session_end: session_end,
             accepts,
             scale,
             surface,
@@ -443,9 +463,34 @@ impl Host {
                 }
                 // The view has opened the dialog itself.
                 Output::Dialog(_) | Output::FolderDialog(..) => {}
-                Output::CloseRequested => event_loop.exit(),
+                Output::CloseRequested => {
+                    self.request_close(CloseSource::QuitCommand, event_loop);
+                }
             }
         }
+    }
+
+    /// Something asks the window to end; what that means is in `close_action`.
+    fn request_close(&mut self, source: CloseSource, event_loop: &ActiveEventLoop) {
+        // Nothing is known before the first snapshot, and the default setting
+        // quits.
+        let action = match self.snapshot.clone() {
+            Some(snapshot) => self
+                .view
+                .request_close(source, &snapshot, self.tray_ready()),
+            None => CloseAction::Quit,
+        };
+        match action {
+            CloseAction::Quit => event_loop.exit(),
+            CloseAction::Ask => self.ask_for_frame(),
+            // No icon exists yet, so the table never gives this.
+            CloseAction::Hide => {}
+        }
+    }
+
+    /// Whether the window can be hidden and still be reached.
+    fn tray_ready(&self) -> bool {
+        false
     }
 
     fn redraw(&mut self, event_loop: &ActiveEventLoop) {
@@ -545,7 +590,7 @@ impl ApplicationHandler<HostEvent> for Host {
 
     fn user_event(&mut self, event_loop: &ActiveEventLoop, event: HostEvent) {
         match event {
-            HostEvent::Ui(UiEvent::Quit) => event_loop.exit(),
+            HostEvent::Ui(UiEvent::Quit) => self.request_close(CloseSource::Pipe, event_loop),
             HostEvent::Ui(event) => {
                 if let UiEvent::Snapshot(snapshot) = &event {
                     self.snapshot = Some(snapshot.clone());
@@ -618,7 +663,9 @@ impl ApplicationHandler<HostEvent> for Host {
             self.pacer.requested_by_system();
         }
         match event {
-            WindowEvent::CloseRequested => event_loop.exit(),
+            WindowEvent::CloseRequested => {
+                self.request_close(CloseSource::WindowButton, event_loop)
+            }
             WindowEvent::Resized(size) => {
                 live.surface.resized(size);
                 // Neither a minimised window (no area) nor a maximised one
