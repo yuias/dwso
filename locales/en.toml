@@ -484,3 +484,5 @@ gui-delete-folder-note = "Its {{.count}} downloads are deleted and move to Histo
 gui-delete-folder-note-empty = "Files already saved stay on disk."
 gui-quit-title = "Quit dwso?"
 gui-quit-note = "{{.count}} download(s) are running. They stop, and are paused at the next start."
+gui-tray-open = "Open dwso"
+gui-tray-tip = "dwso: {{.count}} downloading"

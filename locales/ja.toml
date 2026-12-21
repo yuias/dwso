@@ -484,3 +484,5 @@ gui-delete-folder-note = "このフォルダのダウンロード {{.count}}件�
 gui-delete-folder-note-empty = "保存済みのファイルはディスクに残ります。"
 gui-quit-title = "dwso を終了しますか?"
 gui-quit-note = "{{.count}}件をダウンロード中です。終了すると停止し、次回の起動時は一時停止の状態になります。"
+gui-tray-open = "dwso を開く"
+gui-tray-tip = "dwso: {{.count}}件をダウンロード中"

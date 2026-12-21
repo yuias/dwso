@@ -5,7 +5,7 @@
 //! DirectWrite for the installed font families once, when the settings open;
 //! `open_settings` takes the list as an argument for a test.
 
-mod bars;
+pub mod bars;
 pub mod details;
 pub mod dialog;
 pub mod layout;

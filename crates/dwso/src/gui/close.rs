@@ -55,6 +55,29 @@ pub fn close_action(
     }
 }
 
+/// What the host does to the icon and the window after the setting or the
+/// state of the icon changed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct TrayChange {
+    pub add: bool,
+    pub remove: bool,
+    /// Show a window that is hidden. A window must not stay hidden without an
+    /// icon, because nothing would bring it back.
+    pub show_window: bool,
+}
+
+/// The icon is there as long as the setting is `tray`, also while the window
+/// is shown, so that the user sees where closing the window leads. `allowed`
+/// is false where no icon may appear, as in a test run.
+pub fn tray_change(on_close: OnClose, allowed: bool, has_icon: bool, hidden: bool) -> TrayChange {
+    let wanted = allowed && on_close == OnClose::Tray;
+    TrayChange {
+        add: wanted && !has_icon,
+        remove: !wanted && has_icon,
+        show_window: !wanted && hidden,
+    }
+}
+
 /// How many downloads are in flight in any folder: those that run, wait for a
 /// slot or wait for their next attempt. They are what a quit stops.
 pub fn in_flight(snapshot: &Snapshot) -> usize {
@@ -190,5 +213,40 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn the_icon_follows_the_setting_and_a_hidden_window_is_never_left_without_one() {
+        let change = tray_change;
+        let none = TrayChange::default();
+
+        // Tray to exit while hidden: show the window and take the icon away.
+        assert_eq!(
+            change(Exit, true, true, true),
+            TrayChange {
+                add: false,
+                remove: true,
+                show_window: true
+            }
+        );
+        // Ask does the same as exit; the window is shown, so only the icon goes.
+        assert_eq!(
+            change(AskSetting, true, true, false),
+            TrayChange {
+                remove: true,
+                ..none
+            }
+        );
+        // Exit to tray: the icon is added, also with the window shown.
+        assert_eq!(
+            change(TraySetting, true, false, false),
+            TrayChange { add: true, ..none }
+        );
+        // Nothing changed.
+        assert_eq!(change(TraySetting, true, true, true), none);
+        assert_eq!(change(Exit, true, false, false), none);
+        // Where no icon may appear, none is added, and a hidden window shows.
+        assert_eq!(change(TraySetting, false, false, false), none);
+        assert!(change(TraySetting, false, false, true).show_window);
     }
 }

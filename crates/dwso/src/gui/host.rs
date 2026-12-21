@@ -3,17 +3,19 @@
 
 use crate::app::config::Gui;
 use crate::gui::clipboard;
-use crate::gui::close::{CloseAction, CloseSource, SessionEnd};
+use crate::gui::close::{self, CloseAction, CloseSource, SessionEnd};
 use crate::gui::drop_target::{DragEvent, DropHooks, DropRegistration, hwnd_of, screen_to_points};
 use crate::gui::fonts::FontState;
 use crate::gui::icons::{self, Icon};
 use crate::gui::style::LookState;
 use crate::gui::style::tokens::{WINDOW_MIN_HEIGHT, WINDOW_MIN_WIDTH};
 use crate::gui::surface::{Starter, Surface, resize_target};
+use crate::gui::tray::{self, Tray, TrayCommand};
 use crate::gui::view::{self, AboutInfo, Frame, Output, ViewState};
 use crate::gui::view_state::{self, SavedState};
-use crate::ui::intent::{IntentSender, Notice, UiEvent, UiSink};
+use crate::ui::intent::{Intent, IntentSender, Notice, UiEvent, UiSink};
 use crate::ui::snapshot::Snapshot;
+use crate::util::i18n::Translator;
 use egui::ViewportId;
 use std::cell::Cell;
 use std::path::PathBuf;
@@ -51,6 +53,8 @@ pub enum HostEvent {
     Drag(DragEvent),
     /// The graphics device was lost. Nothing is drawn again.
     GraphicsLost(String),
+    /// What the icon in the notification area asks for.
+    Tray(TrayCommand),
 }
 
 /// Delivers the controller's events to the loop, which also wakes it.
@@ -212,6 +216,24 @@ fn set_window_icon(window: &Window, accent: egui::Color32) {
     window.set_taskbar_icon(icon(64));
 }
 
+/// The tooltip of the icon: dwso, and how many downloads run when any does.
+fn tray_tip(t: &Translator, running: usize) -> String {
+    if running == 0 {
+        "dwso".to_string()
+    } else {
+        t.t_args("gui-tray-tip", &[("count", &running)])
+    }
+}
+
+fn tray_labels(t: &Translator) -> tray::Labels {
+    [
+        t.t("gui-tray-open"),
+        t.t("gui-cmd-resume-all"),
+        t.t("gui-cmd-pause-all"),
+        t.t("gui-cmd-quit"),
+    ]
+}
+
 /// What exists once the window does. The drop target comes first, so that it
 /// is revoked before anything that it points to goes, and the painter before
 /// the window it draws in.
@@ -247,6 +269,16 @@ pub struct Host {
     normal_size: (f32, f32),
     maximised: bool,
     live: Option<Live>,
+    /// The icon in the notification area, while the setting is `tray`.
+    tray: Option<Tray>,
+    /// What the tooltip of the icon says now: the number of downloads that run,
+    /// and the translator that worded it.
+    tray_tip: Option<(usize, Arc<Translator>)>,
+    /// The window is hidden for the icon. No frame is drawn and no timer runs
+    /// meanwhile; the engine, the pipe and the browser extension go on.
+    hidden: bool,
+    /// The frame that shows the window again also brings it to the front.
+    to_front: bool,
     snapshot: Option<Arc<Snapshot>>,
     /// The `[gui]` settings that the look was last made from.
     gui: Gui,
@@ -303,6 +335,10 @@ impl Host {
             normal_size: (saved.width, saved.height),
             maximised: saved.maximised,
             live: None,
+            tray: None,
+            tray_tip: None,
+            hidden: false,
+            to_front: false,
             snapshot: None,
             gui,
             system_theme: None,
@@ -420,10 +456,14 @@ impl Host {
     /// the window the icon in its accent colour. Frames are asked for by the
     /// caller's event.
     fn apply_look(&mut self) {
-        if self.look.update(&self.ctx, &self.gui, self.system_theme)
-            && let Some(live) = &self.live
-        {
-            set_window_icon(&live.window, self.look.look().palette.accent.to_color32());
+        if self.look.update(&self.ctx, &self.gui, self.system_theme) {
+            let accent = self.look.look().palette.accent.to_color32();
+            if let Some(live) = &self.live {
+                set_window_icon(&live.window, accent);
+            }
+            if let Some(tray) = &self.tray {
+                tray.set_accent(accent);
+            }
         }
     }
 
@@ -441,11 +481,14 @@ impl Host {
         }
     }
 
-    /// Whether the window has an area to draw in. A minimised one has none.
+    /// Whether the window has an area to draw in. A minimised one has none,
+    /// and a hidden one is not drawn at all.
     fn drawable(&self) -> bool {
-        self.live
-            .as_ref()
-            .is_some_and(|live| resize_target(live.window.inner_size()).is_some())
+        !self.hidden
+            && self
+                .live
+                .as_ref()
+                .is_some_and(|live| resize_target(live.window.inner_size()).is_some())
     }
 
     fn apply(&mut self, outputs: Vec<Output>, event_loop: &ActiveEventLoop) {
@@ -482,15 +525,139 @@ impl Host {
         };
         match action {
             CloseAction::Quit => event_loop.exit(),
-            CloseAction::Ask => self.ask_for_frame(),
-            // No icon exists yet, so the table never gives this.
-            CloseAction::Hide => {}
+            CloseAction::Ask => {
+                // The question must be seen.
+                if self.hidden {
+                    self.show_window();
+                }
+                self.ask_for_frame();
+            }
+            CloseAction::Hide => self.hide_window(),
         }
     }
 
     /// Whether the window can be hidden and still be reached.
     fn tray_ready(&self) -> bool {
-        false
+        self.tray.as_ref().is_some_and(Tray::ready)
+    }
+
+    fn hide_window(&mut self) {
+        let Some(live) = &self.live else {
+            return;
+        };
+        live.window.set_visible(false);
+        self.hidden = true;
+        // A frame that was asked for would never be answered.
+        self.pacer.forget_request();
+    }
+
+    /// Shows the window, restores it if it was minimised, and brings it to the
+    /// front. A window that was hidden is drawn first, with the snapshot that is
+    /// current, and shown by that frame, so that the picture of the last time
+    /// is never seen.
+    fn show_window(&mut self) {
+        let Some(live) = &self.live else {
+            return;
+        };
+        if live.window.is_minimized() == Some(true) {
+            live.window.set_minimized(false);
+        }
+        if self.hidden {
+            self.hidden = false;
+            // An answer that never came, as a hidden window sends none, must not
+            // hold up the first frame.
+            self.pacer.forget_request();
+            if self.drawable() {
+                self.visible = false;
+                self.to_front = true;
+                self.pacer.want();
+            } else {
+                live.window.set_visible(true);
+                self.visible = true;
+                tray::bring_to_front(&live.window);
+            }
+        } else {
+            tray::bring_to_front(&live.window);
+        }
+    }
+
+    /// Adds or removes the icon as the setting says, and shows a hidden window
+    /// that is left without one.
+    fn sync_tray(&mut self) {
+        if self.live.is_none() {
+            return;
+        }
+        // A test run never shows a window, so it shows no icon either.
+        let allowed = self.options.exit_after_frames.is_none();
+        let change = close::tray_change(
+            self.gui.on_close(),
+            allowed,
+            self.tray.is_some(),
+            self.hidden,
+        );
+        if change.remove {
+            self.tray = None;
+            self.tray_tip = None;
+        }
+        if change.add {
+            self.add_tray();
+        }
+        if change.show_window {
+            self.show_window();
+        }
+    }
+
+    fn add_tray(&mut self) {
+        let Some(snapshot) = self.snapshot.clone() else {
+            return;
+        };
+        let proxy = self.proxy.clone();
+        let accent = self.look.look().palette.accent.to_color32();
+        let running = view::bars::running(&snapshot).0;
+        let post = Box::new(move |command| {
+            // The loop has ended: nobody is left to tell.
+            let _ = proxy.send_event(HostEvent::Tray(command));
+        });
+        match Tray::new(
+            accent,
+            &tray_tip(&snapshot.translator, running),
+            tray_labels(&snapshot.translator),
+            post,
+        ) {
+            Ok(tray) => {
+                self.tray = Some(tray);
+                self.tray_tip = Some((running, snapshot.translator.clone()));
+            }
+            // The window then closes as the setting `ask` says, so that dwso
+            // is never out of reach.
+            Err(error) => tracing::warn!("no icon in the notification area: {error:#}"),
+        }
+    }
+
+    /// The tooltip changes with the number of running downloads, and nothing
+    /// else is sent to the notification area for a snapshot.
+    fn update_tray(&mut self, snapshot: &Snapshot) {
+        let Some(tray) = &self.tray else {
+            return;
+        };
+        let running = view::bars::running(snapshot).0;
+        let same_words = self
+            .tray_tip
+            .as_ref()
+            .is_some_and(|(_, translator)| Arc::ptr_eq(translator, &snapshot.translator));
+        if same_words
+            && self
+                .tray_tip
+                .as_ref()
+                .is_some_and(|(count, _)| *count == running)
+        {
+            return;
+        }
+        if !same_words {
+            tray.set_labels(tray_labels(&snapshot.translator));
+        }
+        tray.set_tip(&tray_tip(&snapshot.translator, running));
+        self.tray_tip = Some((running, snapshot.translator.clone()));
     }
 
     fn redraw(&mut self, event_loop: &ActiveEventLoop) {
@@ -499,6 +666,11 @@ impl Host {
             self.pacer.skipped(now);
             return;
         };
+        // A frame that was asked for before the window was hidden.
+        if self.hidden {
+            self.pacer.skipped(now);
+            return;
+        }
         // A minimised window has no area, and nothing is drawn until it has.
         if resize_target(live.window.inner_size()).is_none() {
             self.pacer.skipped(now);
@@ -547,18 +719,22 @@ impl Host {
                 "first frame drawn"
             );
         }
-        if !self.visible && self.options.exit_after_frames.is_none() {
+        let shown_now = !self.visible && self.options.exit_after_frames.is_none();
+        if shown_now {
             live.window.set_visible(true);
             self.visible = true;
+            if std::mem::take(&mut self.to_front) {
+                tray::bring_to_front(&live.window);
+            }
         }
         // A key that no text field wants is a command of the window, so the
         // keys of the clipboard must reach the view as keys outside a field.
         live.input.set_clipboard_shortcuts(self.view.text_focused);
         live.accepts.set(self.view.accepts_drops());
         self.pacer.drawn(Instant::now(), delay, presented);
-        // The first frame was drawn while the window was hidden; the next one
-        // is the one the user sees.
-        if self.frames == 1 {
+        // The first frame, and the first after the window was hidden, was drawn
+        // while the window was hidden; the next one is the one the user sees.
+        if self.frames == 1 || shown_now {
             self.pacer.want();
         }
         self.apply(outputs, event_loop);
@@ -583,6 +759,7 @@ impl ApplicationHandler<HostEvent> for Host {
                 if let Some(on_window) = self.on_window.take() {
                     on_window();
                 }
+                self.sync_tray();
             }
             Err(message) => self.fail(event_loop, message),
         }
@@ -604,7 +781,9 @@ impl ApplicationHandler<HostEvent> for Host {
                             self.view.notice = Some(Notice::FontMissing(missing.join(", ")));
                         }
                         self.apply_look();
+                        self.sync_tray();
                     }
+                    self.update_tray(snapshot);
                 }
                 let mut outputs = Vec::new();
                 self.view.on_event(event, &mut outputs);
@@ -638,6 +817,18 @@ impl ApplicationHandler<HostEvent> for Host {
                     self.ask_for_frame();
                 }
             }
+            HostEvent::Tray(command) => match command {
+                TrayCommand::Open => self.show_window(),
+                TrayCommand::ResumeAll => self.intents.send(Intent::ResumeAll),
+                TrayCommand::PauseAll => self.intents.send(Intent::PauseAll),
+                TrayCommand::Quit => self.request_close(CloseSource::Tray, event_loop),
+                // A window that is hidden has no other way back.
+                TrayCommand::IconGone => {
+                    if self.hidden {
+                        self.show_window();
+                    }
+                }
+            },
             HostEvent::GraphicsLost(message) => {
                 self.fail(
                     event_loop,
@@ -658,7 +849,9 @@ impl ApplicationHandler<HostEvent> for Host {
         // Egui reports a repaint for `RedrawRequested` itself; acting on it
         // would draw frames back to back. Its own requests come through the
         // repaint delay of a frame.
-        if response.repaint && !matches!(event, WindowEvent::RedrawRequested) {
+        // A hidden window gets no `RedrawRequested`, so a request now would
+        // never be answered and would block the first frame after it is shown.
+        if response.repaint && !self.hidden && !matches!(event, WindowEvent::RedrawRequested) {
             live.window.request_redraw();
             self.pacer.requested_by_system();
         }
@@ -755,6 +948,9 @@ impl ApplicationHandler<HostEvent> for Host {
         if let Some(live) = &self.live {
             live.window.set_visible(false);
         }
+        // The icon goes before the window: it must not stay behind in the
+        // notification area when the process ends.
+        self.tray = None;
         // Only a window that was opened and did not fail leaves a state: a
         // refused start must not replace a good file with the defaults.
         if let Some(live) = &self.live
@@ -778,6 +974,20 @@ impl ApplicationHandler<HostEvent> for Host {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_tooltip_of_the_icon_counts_the_running_downloads_and_the_menu_has_four_items() {
+        let en = Translator::new("en", None);
+        assert_eq!(tray_tip(&en, 0), "dwso");
+        assert_eq!(tray_tip(&en, 2), "dwso: 2 downloading");
+        assert_eq!(
+            tray_labels(&en),
+            ["Open dwso", "Resume all", "Pause all", "Quit"]
+        );
+        let ja = Translator::new("ja", None);
+        assert_eq!(tray_tip(&ja, 2), "dwso: 2件をダウンロード中");
+        assert_eq!(tray_labels(&ja)[0], "dwso を開く");
+    }
 
     fn at(base: Instant, ms: u64) -> Instant {
         base + Duration::from_millis(ms)
@@ -856,6 +1066,21 @@ mod tests {
         pacer.want();
         assert_eq!(pacer.poll(at(base, 100), false), Poll::Wait(None));
         // It was wanted all along, and is drawn once there is an area again.
+        assert_eq!(pacer.poll(at(base, 200), true), Poll::Draw);
+    }
+
+    #[test]
+    fn a_request_that_a_hidden_window_never_answers_does_not_block_the_first_frame_after_it() {
+        let base = Instant::now();
+        let mut pacer = idle(base);
+        // The system was asked for a frame as the window lost the focus, and
+        // the window was hidden then, so no `RedrawRequested` follows.
+        pacer.requested_by_system();
+        pacer.want();
+        assert_eq!(pacer.poll(at(base, 100), true), Poll::Wait(None));
+        // Showing the window forgets the request and asks for a frame.
+        pacer.forget_request();
+        pacer.want();
         assert_eq!(pacer.poll(at(base, 200), true), Poll::Draw);
     }
 

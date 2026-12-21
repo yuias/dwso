@@ -26,5 +26,6 @@ pub mod selection;
 pub mod settings;
 pub mod style;
 pub mod surface;
+pub mod tray;
 pub mod view;
 pub mod view_state;

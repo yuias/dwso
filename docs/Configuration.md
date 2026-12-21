@@ -49,6 +49,18 @@ is not one of the choices gives the default, and a size outside the range gives
 the nearest size; both are logged as warnings and neither stops dwso from
 starting. `dwso config set` refuses such values.
 
+With `on_close = "ask"`, closing the window or choosing File > Quit asks first
+while a download is in flight, and quits at once when none is. With
+`on_close = "tray"`, dwso keeps an icon in the notification area for as long as
+it runs. Closing the window hides it; the downloads, the control pipe and the
+browser extension go on. A click on the icon opens the window again, and a
+right click shows Open dwso, Resume all, Pause all and Quit. File > Quit and
+Ctrl+Q quit even then. If Windows has no place for the icon, closing the window
+behaves as `ask` does, so that dwso is never left running out of reach. Starting
+dwso again while it sits in the notification area reports that it is already
+running and exits with code 4. A request to quit through the control pipe, and
+Windows ending the session, quit under every setting without asking.
+
 The window remembers its size (but not its position), whether it was maximised,
 the sizes of the panes and columns, and which of the details and the log are
 shown. It writes them to `gui-state.json` when it ends normally, and reads them

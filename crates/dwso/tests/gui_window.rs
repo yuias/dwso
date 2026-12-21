@@ -568,3 +568,39 @@ fn a_log_off_saves_the_queue_before_it_returns_and_the_end_that_follows_saves_no
     assert_eq!(final_saves(&env), 1);
     assert!(queue_text(&env).contains(URL));
 }
+
+#[test]
+fn a_test_run_with_the_tray_setting_shows_no_icon_and_closing_ends_the_loop() {
+    let env = TestEnv::new();
+    std::fs::write(
+        env.config.config_file(),
+        format!(
+            "[download]\ndefault_directory = '{}'\n[scripts]\nenabled = false\n[gui]\non_close = 'tray'\n",
+            env.downloads().display()
+        ),
+    )
+    .expect("write config");
+    let mut window = Window::spawn(&env);
+    window.wait_for_pipe(&env);
+    // A snapshot with the setting has to arrive before the close request is
+    // judged by it.
+    add_through_the_pipe(&env);
+    std::thread::sleep(Duration::from_millis(500));
+    let hwnd = wait_for_window(&window);
+
+    // With an icon the window would hide and run on. A test run has none, so
+    // the close button ends the loop, as the setting `ask` does with nothing
+    // running.
+    // SAFETY: posts a message to a window of the process that this test started.
+    unsafe { PostMessageW(Some(hwnd), WM_CLOSE, WPARAM(0), LPARAM(0)) }.expect("post WM_CLOSE");
+    let (status, stderr) = window.finish(Duration::from_secs(10));
+
+    assert_eq!(status.code(), Some(0), "{stderr}");
+    assert!(
+        !log(&env).iter().any(|(_, line)| line["msg"]
+            .as_str()
+            .is_some_and(|msg| msg.contains("notification area"))),
+        "the run tried to add an icon"
+    );
+    assert_eq!(final_saves(&env), 1);
+}
