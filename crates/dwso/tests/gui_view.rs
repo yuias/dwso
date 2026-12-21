@@ -105,19 +105,20 @@ fn the_regions_of_the_page_are_where_the_mock_puts_them() {
     assert_eq!(compact.log, Some(rect(661.0, 476.0, 1120.0, 676.0)));
     assert_eq!(compact.status_bar, rect(0.0, 676.0, 1120.0, 700.0));
 
-    // Comfortable: 32, 40 and 28 high bars, a summary of 28, a lower area of 236.
+    // Comfortable, the default: 36, 48 and 32 high bars, a summary of 36, a tree of
+    // 216 and a lower area of 264.
     let comfortable = regions(
         window(1120.0, 700.0),
         &Panes::default(),
         &sizes("comfortable"),
     );
-    assert_eq!(comfortable.menu_bar, rect(0.0, 0.0, 1120.0, 32.0));
-    assert_eq!(comfortable.toolbar, rect(0.0, 32.0, 1120.0, 72.0));
-    assert_eq!(comfortable.tree, rect(0.0, 72.0, 200.0, 672.0));
-    assert_eq!(comfortable.summary, rect(201.0, 72.0, 1120.0, 100.0));
-    assert_eq!(comfortable.list, rect(201.0, 100.0, 1120.0, 435.0));
-    assert_eq!(comfortable.lower, Some(rect(201.0, 436.0, 1120.0, 672.0)));
-    assert_eq!(comfortable.status_bar, rect(0.0, 672.0, 1120.0, 700.0));
+    assert_eq!(comfortable.menu_bar, rect(0.0, 0.0, 1120.0, 36.0));
+    assert_eq!(comfortable.toolbar, rect(0.0, 36.0, 1120.0, 84.0));
+    assert_eq!(comfortable.tree, rect(0.0, 84.0, 216.0, 668.0));
+    assert_eq!(comfortable.summary, rect(217.0, 84.0, 1120.0, 120.0));
+    assert_eq!(comfortable.list, rect(217.0, 120.0, 1120.0, 403.0));
+    assert_eq!(comfortable.lower, Some(rect(217.0, 404.0, 1120.0, 668.0)));
+    assert_eq!(comfortable.status_bar, rect(0.0, 668.0, 1120.0, 700.0));
 }
 
 #[test]
@@ -178,7 +179,7 @@ fn at_the_smallest_window_no_region_is_negative_and_the_list_keeps_five_rows() {
     }
     // A pane that was dragged far is held back the same way.
     let panes = Panes {
-        tree_width: 5000.0,
+        tree_width: Some(5000.0),
         lower_height: Some(5000.0),
         details_share: 0.99,
         ..Panes::default()
@@ -202,7 +203,7 @@ fn a_click_on_a_folder_selects_it_and_history_is_only_shown() {
 
     // The rows of the folder, with the height and the width of the mock.
     let movies = harness.get_by_role_and_label(Role::TreeItem, "Movies");
-    assert_eq!(movies.rect().size(), vec2(200.0, 22.0));
+    assert_eq!(movies.rect().size(), vec2(216.0, 30.0));
     movies.click();
     harness.run();
     let world = harness.state();
@@ -234,13 +235,13 @@ fn the_tree_shows_the_counts_and_the_ids_of_its_rows_follow_the_folders() {
     let world = World::new(mock());
     let mut harness = harness(world, PAGE, None);
     harness.run();
-    // The number of queued items at the right edge of each row, 6 points
+    // The number of queued items at the right edge of each row, 12 points
     // inside it (the text is placed on a whole pixel, so within half a point);
     // History counts its own list.
     let counts = |harness: &Harness<'_, World>| -> Vec<String> {
         painted_text(harness)
             .into_iter()
-            .filter(|text| (text.rect.right() - 194.0).abs() <= 0.5 && text.rect.left() < 194.0)
+            .filter(|text| (text.rect.right() - 204.0).abs() <= 0.5 && text.rect.left() < 204.0)
             .map(|text| text.text)
             .collect()
     };
@@ -294,7 +295,7 @@ fn a_splitter_that_is_dragged_moves_its_line_and_stops_at_the_limit() {
     harness.run();
     harness.drop_at(line + vec2(40.0, 0.0));
     harness.run();
-    assert_eq!(harness.state().state.panes.tree_width, 240.0);
+    assert_eq!(harness.state().state.panes.tree_width, Some(256.0));
 
     // Far past the window: the tree keeps the room that the list needs.
     harness.hover_at(line + vec2(40.0, 0.0));
@@ -306,7 +307,7 @@ fn a_splitter_that_is_dragged_moves_its_line_and_stops_at_the_limit() {
     harness.drop_at(pos2(1100.0, line.y));
     harness.run();
     let panes = harness.state().state.panes.clone();
-    let shown = regions(window(1120.0, 700.0), &panes, &sizes("compact"));
+    let shown = regions(window(1120.0, 700.0), &panes, &sizes("comfortable"));
     assert_eq!(shown.tree.width(), 1120.0 - 1.0 - 321.0);
 }
 
@@ -466,8 +467,8 @@ fn a_click_on_a_row_sends_focus_and_the_modifiers_extend_the_selection() {
             .get_by_role_and_label(Role::ListBoxOption, name)
             .rect()
     };
-    // The rows are 22 points high, under the header of 24.
-    assert_eq!(row(&harness, "documentary-s01e03-2160p.mkv").height(), 22.0);
+    // The rows are 30 points high, under the header of 32.
+    assert_eq!(row(&harness, "documentary-s01e03-2160p.mkv").height(), 30.0);
 
     harness
         .get_by_role_and_label(Role::ListBoxOption, "documentary-s01e03-2160p.mkv")
@@ -539,8 +540,8 @@ fn a_list_of_thousands_draws_only_what_is_visible() {
     let mut harness = harness(world, PAGE, None);
     harness.run();
     let drawn = harness.query_all_by_role(Role::ListBoxOption).count();
-    // The list is 387 points high: 24 for the header, and 22 for each row.
-    assert!((15..100).contains(&drawn), "{drawn} rows are drawn");
+    // The list is 283 points high: 32 for the header, and 30 for each row.
+    assert!((8..100).contains(&drawn), "{drawn} rows are drawn");
     // Text is laid out only for them as well: 8 cells and 2 tree rows each.
     assert!(painted_text(&harness).len() < 100 * 9 + 50);
     harness.get_by_label("file0000.bin");
@@ -600,7 +601,7 @@ fn the_cells_of_a_waiting_a_running_and_a_completed_row_read_as_the_mock_writes_
             .y;
         painted_icons(&harness)
             .into_iter()
-            .find(|(rect, _)| (rect.center().y - y).abs() < 1.0 && rect.center().x < 230.0)
+            .find(|(rect, _)| (rect.center().y - y).abs() < 1.0 && rect.center().x < 250.0)
             .map(|(_, colour)| colour)
             .unwrap_or_else(|| panic!("no icon at {name}"))
     };
@@ -701,9 +702,11 @@ fn numbers_end_at_the_edge_of_their_column_and_the_columns_do_not_move_with_them
             .unwrap_or_else(|| panic!("{text} is not painted"))
             .rect
     };
-    // Sizes of different length end at the same place: 6 points inside the
-    // column, which ends 560 - 80 points left of the right edge.
-    let size_right = 1120.0 - (80.0 + 80.0 + 120.0 + 72.0 + 72.0 + 80.0 + 56.0) + 80.0 - 6.0;
+    // Sizes of different length end at the same place: the padding of a cell
+    // inside the column, which ends 664 - 88 points left of the right edge.
+    let look = sizes("comfortable");
+    let columns = look.columns();
+    let size_right = 1120.0 - columns.iter().sum::<f32>() + look.col_size - look.cell_padding;
     for text in ["1.84 GB", "412.70 MB"] {
         let rect = find(&harness, text);
         assert!(
@@ -737,27 +740,33 @@ fn numbers_end_at_the_edge_of_their_column_and_the_columns_do_not_move_with_them
     assert_eq!(before, after);
     for text in ["9.99 GB", "1.50 GB", "10:00:01", "0:00:59", "10.1 MB/s"] {
         let rect = find(&harness, text);
-        assert!(rect.right() <= 1120.0 - 6.0 + 0.5, "{text}");
+        assert!(rect.right() <= 1120.0 - look.cell_padding + 0.5, "{text}");
     }
 }
 
 #[test]
 fn the_edge_of_a_column_is_dragged_and_the_name_keeps_its_minimum() {
     // The name takes what the others leave, and not less than 160.
+    let comfortable = sizes("comfortable");
     let columns = Columns::default();
-    let wide = columns.layout(919.0);
-    assert_eq!(wide, [359.0, 80.0, 80.0, 120.0, 72.0, 72.0, 80.0, 56.0]);
-    assert_eq!(columns.layout(300.0)[0], 160.0);
+    let wide = columns.layout(903.0, &comfortable);
+    assert_eq!(wide, [239.0, 88.0, 120.0, 136.0, 80.0, 84.0, 88.0, 68.0]);
+    // A column that was not dragged follows the density.
+    assert_eq!(
+        columns.layout(919.0, &sizes("compact"))[1..],
+        [80.0, 80.0, 120.0, 72.0, 72.0, 80.0, 56.0]
+    );
+    assert_eq!(columns.layout(300.0, &comfortable)[0], 160.0);
     let fixed = Columns {
         name: Some(10.0),
         ..Columns::default()
     };
-    assert_eq!(fixed.layout(919.0)[0], 160.0);
+    assert_eq!(fixed.layout(903.0, &comfortable)[0], 160.0);
     let narrow = Columns {
-        widths: [10.0; 7],
+        widths: [Some(10.0); 7],
         ..Columns::default()
     };
-    assert_eq!(narrow.layout(919.0)[1..], [56.0; 7]);
+    assert_eq!(narrow.layout(903.0, &comfortable)[1..], [56.0; 7]);
 
     let mut world = World::new(mock());
     world.state.show(QueueView::Folder("k1".to_string()));
@@ -779,15 +788,15 @@ fn the_edge_of_a_column_is_dragged_and_the_name_keeps_its_minimum() {
         harness.run();
     };
     drag(&mut harness, "Size", 20.0);
-    assert_eq!(harness.state().state.columns.widths[0], 100.0);
+    assert_eq!(harness.state().state.columns.widths[0], Some(108.0));
     drag(&mut harness, "Name", -30.0);
     assert_eq!(
         harness.state().state.columns.name,
-        Some(359.0 - 20.0 - 30.0)
+        Some(239.0 - 20.0 - 30.0)
     );
     // The other columns did not move.
-    let sizes = harness.state().state.columns.layout(919.0);
-    assert_eq!(sizes[2..], columns.layout(919.0)[2..]);
+    let moved = harness.state().state.columns.layout(903.0, &comfortable);
+    assert_eq!(moved[2..], columns.layout(903.0, &comfortable)[2..]);
     // No click on a header sorts: the order of the rows is the queue's.
     harness.get_by_label("Size");
     assert_eq!(harness.state().out.len(), 0);
@@ -832,7 +841,7 @@ fn at_the_smallest_window_the_list_scrolls_sideways_and_the_header_goes_with_the
         moved_cell - cell
     );
     // The edge of the tree and the rows stay where they are.
-    assert_eq!(left(&harness, "Folders"), 6.0);
+    assert_eq!(left(&harness, "Folders"), 12.0);
 }
 
 #[test]
@@ -1101,7 +1110,7 @@ fn the_close_buttons_hide_a_pane_and_the_other_takes_the_width() {
             .right()
     };
     // Each button is 6 points from the end of its pane.
-    assert_eq!(close(&harness, "Hide details"), 660.0 - 6.0);
+    assert_eq!(close(&harness, "Hide details"), 668.0 - 6.0);
     assert_eq!(close(&harness, "Hide log"), 1120.0 - 6.0);
 
     harness
@@ -1615,10 +1624,10 @@ fn the_limit_box_applies_on_enter_and_goes_back_for_a_refused_or_a_wrong_value()
 fn summary_texts<S>(harness: &Harness<'_, S>) -> Vec<String> {
     let mut texts: Vec<_> = painted_text(harness)
         .into_iter()
-        // Inside the summary line of the default window, which is 24 high
+        // Inside the summary line of the default window, which is 36 high
         // under the toolbar, right of the tree.
-        .filter(|text| text.rect.center().y > 64.0 && text.rect.center().y < 88.0)
-        .filter(|text| text.rect.left() >= 201.0)
+        .filter(|text| text.rect.center().y > 84.0 && text.rect.center().y < 120.0)
+        .filter(|text| text.rect.left() >= 217.0)
         .collect();
     texts.sort_by(|a, b| a.rect.left().total_cmp(&b.rect.left()));
     texts.into_iter().map(|text| text.text).collect()
@@ -1770,7 +1779,7 @@ fn the_bars_fit_the_smallest_window_and_the_search_field_shrinks_to_the_room() {
         world.snapshot.translator = Arc::new(Translator::new(lang, None));
         world.state.show(QueueView::History);
         // The tree as wide as it can be: the main column is 321 points wide.
-        world.state.panes.tree_width = 5000.0;
+        world.state.panes.tree_width = Some(5000.0);
         world.state.notice = Some(Notice::Failed(CommandError::FolderNotFound {
             folder: "a folder with a name that is much too long to fit in the bar ".repeat(8),
         }));
@@ -2830,7 +2839,12 @@ fn the_delete_dialog_lists_eight_names_and_sends_the_rows_that_are_left() {
     let mut world = World::new(snapshot(vec![folder("k1", "default", rows)], Vec::new()));
     world.state.show(QueueView::Folder("k1".to_string()));
     world.out.clear();
-    let mut harness = gui_fixture::harness(world, PAGE, None);
+    // A window high enough for the twelve rows of 30 points under the header.
+    let tall = Screen {
+        height: 820.0,
+        ..PAGE
+    };
+    let mut harness = gui_fixture::harness(world, tall, None);
     harness.run();
     harness.key_press_modifiers(Modifiers::COMMAND, Key::A);
     harness.run();
@@ -3113,7 +3127,7 @@ fn a_row_that_is_scrolled_out_of_the_tree_is_no_target() {
     harness.hover_at(pos2(60.0, 200.0));
     harness.event(egui::Event::MouseWheel {
         unit: egui::MouseWheelUnit::Point,
-        delta: vec2(0.0, -110.0),
+        delta: vec2(0.0, -150.0),
         phase: egui::TouchPhase::Move,
         source: egui::MouseWheelSource::Wheel,
         modifiers: Modifiers::NONE,
@@ -3393,15 +3407,24 @@ fn screens() {
             // the pointer of its page.
             menu if menu.starts_with("menu-") => {
                 use dwso::gui::view::menu::{Bar, Menu};
+                // The positions that `main.html` writes, in the sizes of the density.
+                let look = sizes(density);
+                let above_list = look.menu_bar_height + look.toolbar_height + look.header_height;
+                let row_menu = pos2(
+                    look.tree_width + 6.0 * 16.0,
+                    above_list + look.summary_height + look.row_height * 6.5,
+                );
                 world.state.menu = Some(match menu {
                     "menu-file" => Menu::bar(Bar::File),
                     "menu-edit" => Menu::bar(Bar::Edit),
                     "menu-view" => Menu::bar(Bar::View),
                     "menu-run" => Menu::bar(Bar::Run),
                     "menu-help" => Menu::bar(Bar::Help),
-                    "menu-row" => Menu::row(pos2(296.0, 255.0), id_of(106)).with_submenu(),
-                    "menu-folder" => Menu::folder(pos2(64.0, 99.0), "k1"),
-                    _ => Menu::history(pos2(64.0, 187.0)),
+                    "menu-row" => Menu::row(row_menu, id_of(106)).with_submenu(),
+                    "menu-folder" => {
+                        Menu::folder(pos2(4.0 * 16.0, above_list + look.row_height * 0.5), "k1")
+                    }
+                    _ => Menu::history(pos2(4.0 * 16.0, above_list + look.row_height * 4.5)),
                 });
             }
             // The dialogs of an edit, a delete, the shortcuts and the version.
@@ -3462,7 +3485,7 @@ fn screens() {
                 };
                 world.state.dialog = Some(Dialog::Add(add));
             }
-            "small-ja" => {
+            "small-ja" | "page-ja" => {
                 world.snapshot.translator = Arc::new(Translator::new("ja", None));
                 world.state.notice = Some(Notice::Failed(CommandError::FolderNotFound {
                     folder: "とても長い名前のフォルダ ".repeat(8),
@@ -3526,227 +3549,233 @@ fn screens() {
     };
     for theme in ["dark", "light"] {
         let states = [
-            (format!("theme-{theme}"), "compact", "folder", "shown", ""),
             (
-                format!("theme-{theme}_density-comfortable"),
+                format!("theme-{theme}"),
                 "comfortable",
                 "folder",
                 "shown",
                 "",
             ),
             (
-                format!("theme-{theme}_view-history"),
+                format!("theme-{theme}_density-compact"),
                 "compact",
+                "folder",
+                "shown",
+                "",
+            ),
+            (
+                format!("theme-{theme}_view-history"),
+                "comfortable",
                 "history",
                 "shown",
                 "",
             ),
             (
                 format!("theme-{theme}_view-empty"),
-                "compact",
+                "comfortable",
                 "empty",
                 "shown",
                 "",
             ),
             (
                 format!("theme-{theme}_lower-details"),
-                "compact",
+                "comfortable",
                 "folder",
                 "details",
                 "",
             ),
             (
                 format!("theme-{theme}_lower-log"),
-                "compact",
+                "comfortable",
                 "folder",
                 "log",
                 "",
             ),
             (
                 format!("theme-{theme}_lower-hidden"),
-                "compact",
+                "comfortable",
                 "folder",
                 "hidden",
                 "",
             ),
             (
                 format!("theme-{theme}_notice-info"),
-                "compact",
+                "comfortable",
                 "folder",
                 "shown",
                 "notice-info",
             ),
             (
                 format!("theme-{theme}_notice-error"),
-                "compact",
+                "comfortable",
                 "folder",
                 "shown",
                 "notice-error",
             ),
             (
                 format!("theme-{theme}_menu-file"),
-                "compact",
+                "comfortable",
                 "folder",
                 "shown",
                 "menu-file",
             ),
             (
                 format!("theme-{theme}_menu-edit"),
-                "compact",
+                "comfortable",
                 "folder",
                 "shown",
                 "menu-edit",
             ),
             (
                 format!("theme-{theme}_menu-view"),
-                "compact",
+                "comfortable",
                 "folder",
                 "shown",
                 "menu-view",
             ),
             (
                 format!("theme-{theme}_menu-run"),
-                "compact",
+                "comfortable",
                 "folder",
                 "shown",
                 "menu-run",
             ),
             (
                 format!("theme-{theme}_menu-help"),
-                "compact",
+                "comfortable",
                 "folder",
                 "shown",
                 "menu-help",
             ),
             (
                 format!("theme-{theme}_menu-row"),
-                "compact",
+                "comfortable",
                 "folder",
                 "shown",
                 "menu-row",
             ),
             (
                 format!("theme-{theme}_menu-folder"),
-                "compact",
+                "comfortable",
                 "folder",
                 "shown",
                 "menu-folder",
             ),
             (
                 format!("theme-{theme}_menu-history"),
-                "compact",
+                "comfortable",
                 "folder",
                 "shown",
                 "menu-history",
             ),
             (
                 format!("theme-{theme}_dialog-add"),
-                "compact",
+                "comfortable",
                 "folder",
                 "shown",
                 "dialog-add",
             ),
             (
                 format!("theme-{theme}_dialog-add-range"),
-                "compact",
+                "comfortable",
                 "folder",
                 "shown",
                 "dialog-add-range",
             ),
             (
                 format!("theme-{theme}_dialog-preview"),
-                "compact",
+                "comfortable",
                 "folder",
                 "shown",
                 "dialog-preview",
             ),
             (
                 format!("theme-{theme}_dialog-preview-loading"),
-                "compact",
+                "comfortable",
                 "folder",
                 "shown",
                 "dialog-preview-loading",
             ),
             (
                 format!("theme-{theme}_dialog-preview-failed"),
-                "compact",
+                "comfortable",
                 "folder",
                 "shown",
                 "dialog-preview-failed",
             ),
             (
                 format!("theme-{theme}_dialog-add-focus"),
-                "compact",
+                "comfortable",
                 "folder",
                 "shown",
                 "dialog-add-focus",
             ),
             (
                 format!("theme-{theme}_dialog-add-error"),
-                "compact",
+                "comfortable",
                 "folder",
                 "shown",
                 "dialog-add-error",
             ),
             (
                 format!("theme-{theme}_dialog-edit"),
-                "compact",
+                "comfortable",
                 "folder",
                 "shown",
                 "dialog-edit",
             ),
             (
                 format!("theme-{theme}_dialog-edit-many"),
-                "compact",
+                "comfortable",
                 "folder",
                 "shown",
                 "dialog-edit-many",
             ),
             (
                 format!("theme-{theme}_dialog-delete"),
-                "compact",
+                "comfortable",
                 "folder",
                 "shown",
                 "dialog-delete",
             ),
             (
                 format!("theme-{theme}_dialog-delete-folder-tasks"),
-                "compact",
+                "comfortable",
                 "folder",
                 "shown",
                 "dialog-delete-folder-tasks",
             ),
             (
                 format!("theme-{theme}_dialog-close-ask"),
-                "compact",
+                "comfortable",
                 "folder",
                 "shown",
                 "dialog-close-ask",
             ),
             (
                 format!("theme-{theme}_dialog-shortcuts"),
-                "compact",
+                "comfortable",
                 "folder",
                 "shown",
                 "dialog-shortcuts",
             ),
             (
                 format!("theme-{theme}_dialog-about"),
-                "compact",
+                "comfortable",
                 "folder",
                 "shown",
                 "dialog-about",
             ),
             (
                 format!("theme-{theme}_drag-row"),
-                "compact",
+                "comfortable",
                 "folder",
                 "shown",
                 "drag-row",
             ),
             (
                 format!("theme-{theme}_drag-list"),
-                "compact",
+                "comfortable",
                 "folder",
                 "shown",
                 "drag-list",
@@ -3755,34 +3784,84 @@ fn screens() {
             // and pressed, and the smallest window.
             (
                 format!("theme-{theme}_selection-many"),
-                "compact",
+                "comfortable",
                 "folder",
                 "shown",
                 "many",
             ),
             (
                 format!("theme-{theme}_row-hover"),
-                "compact",
+                "comfortable",
                 "folder",
                 "shown",
                 "hover",
             ),
             (
                 format!("theme-{theme}_row-press"),
-                "compact",
+                "comfortable",
                 "folder",
                 "shown",
                 "press",
             ),
             (
                 format!("theme-{theme}_size-720x480"),
-                "compact",
+                "comfortable",
                 "folder",
                 "shown",
                 "small",
             ),
             (
                 format!("theme-{theme}_size-720x480-ja"),
+                "comfortable",
+                "folder",
+                "shown",
+                "small-ja",
+            ),
+            (
+                format!("theme-{theme}_ja"),
+                "comfortable",
+                "folder",
+                "shown",
+                "page-ja",
+            ),
+            (
+                format!("theme-{theme}_ja_density-compact"),
+                "compact",
+                "folder",
+                "shown",
+                "page-ja",
+            ),
+            // The denser density, in the states that its paddings change most.
+            (
+                format!("theme-{theme}_menu-row_density-compact"),
+                "compact",
+                "folder",
+                "shown",
+                "menu-row",
+            ),
+            (
+                format!("theme-{theme}_menu-edit_density-compact"),
+                "compact",
+                "folder",
+                "shown",
+                "menu-edit",
+            ),
+            (
+                format!("theme-{theme}_dialog-add_density-compact"),
+                "compact",
+                "folder",
+                "shown",
+                "dialog-add",
+            ),
+            (
+                format!("theme-{theme}_size-720x480_density-compact"),
+                "compact",
+                "folder",
+                "shown",
+                "small",
+            ),
+            (
+                format!("theme-{theme}_size-720x480-ja_density-compact"),
                 "compact",
                 "folder",
                 "shown",

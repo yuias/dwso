@@ -146,7 +146,7 @@ pub fn pane_title(painter: &Painter, rect: Rect, look: &Look, font: FontId, text
         painter,
         galley,
         Rect::from_min_max(
-            pos2(rect.left() + SPACE_3, rect.top()),
+            pos2(rect.left() + look.sizes.pane_padding, rect.top()),
             pos2(rect.right() - SPACE_3, rect.bottom()),
         ),
         Align::Min,

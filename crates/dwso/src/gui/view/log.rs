@@ -5,7 +5,7 @@
 use super::Frame;
 use crate::download::task::{DownloadTask, LogEntry, LogLevel};
 use crate::gui::parts;
-use crate::gui::style::tokens::{SPACE_3, SPACE_4};
+use crate::gui::style::tokens::{LOG_PADDING, SPACE_4};
 use egui::{
     Align, Color32, FontFamily, FontId, Id, Painter, Rect, ScrollArea, Ui, UiBuilder, pos2, vec2,
 };
@@ -39,6 +39,10 @@ pub fn show(ui: &mut Ui, rect: Rect, frame: &mut Frame<'_>) {
     let font = FontId::new(frame.snapshot.gui.log_font_size(), FontFamily::Monospace);
     let row = look.sizes.log_row_height;
     let lift = digit_lift(ui.painter(), &font);
+    // The padding is measured from the edge of the pane, as in the mock, whose
+    // bar floats over the lines; here the bar has a lane of its own, which is
+    // part of that padding.
+    let pane_end = rect.right() - look.sizes.pane_padding;
     let lines = task.logs.as_slice();
     ui.scope_builder(UiBuilder::new().max_rect(body), |ui| {
         // The state of the bar is kept for each task, and a bar that has not
@@ -54,15 +58,22 @@ pub fn show(ui: &mut Ui, rect: Rect, frame: &mut Frame<'_>) {
                 painted_from = viewport.min.y;
                 let origin = ui.max_rect().min;
                 let width = ui.max_rect().width();
+                // The padding is part of the content, so the last line stays clear
+                // of the edge when the bar is at the end.
                 ui.expand_to_include_rect(Rect::from_min_size(
                     origin,
-                    vec2(width, lines.len() as f32 * row),
+                    vec2(width, lines.len() as f32 * row + 2.0 * LOG_PADDING),
                 ));
-                let first = ((viewport.min.y / row).floor().max(0.0) as usize).min(lines.len());
-                let last = ((viewport.max.y / row).ceil().max(0.0) as usize).min(lines.len());
+                let first = (((viewport.min.y - LOG_PADDING) / row).floor().max(0.0) as usize)
+                    .min(lines.len());
+                let last = (((viewport.max.y - LOG_PADDING) / row).ceil().max(0.0) as usize)
+                    .min(lines.len());
                 for (offset, line) in lines[first..last.max(first)].iter().enumerate() {
                     let at = Rect::from_min_size(
-                        pos2(origin.x, origin.y + (first + offset) as f32 * row),
+                        pos2(
+                            origin.x,
+                            origin.y + LOG_PADDING + (first + offset) as f32 * row,
+                        ),
                         vec2(width, row),
                     );
                     paint_line(
@@ -71,6 +82,7 @@ pub fn show(ui: &mut Ui, rect: Rect, frame: &mut Frame<'_>) {
                         &font,
                         line,
                         at.translate(vec2(0.0, lift)),
+                        pane_end,
                         first + offset,
                     );
                 }
@@ -104,6 +116,7 @@ fn paint_line(
     font: &FontId,
     line: &LogEntry,
     at: Rect,
+    pane_end: f32,
     index: usize,
 ) {
     let p = look.palette;
@@ -122,7 +135,7 @@ fn paint_line(
         .to_string();
     let galley = painter.layout_no_wrap(time, font.clone(), p.muted.to_color32());
     let time_width = galley.size().x;
-    let mut x = at.left() + SPACE_3;
+    let mut x = at.left() + look.sizes.pane_padding;
     parts::paint_text(
         painter,
         galley,
@@ -147,7 +160,10 @@ fn paint_line(
 
     // A message of several lines is one line here.
     let message = line.message.replace(['\r', '\n'], " ");
-    let area = Rect::from_min_max(pos2(x, at.top()), pos2(at.right() - SPACE_3, at.bottom()));
+    let area = Rect::from_min_max(
+        pos2(x, at.top()),
+        pos2(pane_end.min(at.right()), at.bottom()),
+    );
     parts::tipped_text(
         ui,
         Id::unique(("logline", index)),

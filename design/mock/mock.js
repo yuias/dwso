@@ -18,7 +18,7 @@
 const STATES = {
   "*": {
     "theme": ["dark", "light"],
-    "density": ["compact", "comfortable"]
+    "density": ["comfortable", "compact"]
   },
   "gallery.html": {},
   "index.html": {},

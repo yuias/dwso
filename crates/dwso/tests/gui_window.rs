@@ -221,7 +221,12 @@ fn the_window_state_is_read_at_the_start_and_written_at_the_exit() {
     let output = run(gui(&env, "3"));
     assert_eq!(output.status.code(), Some(0), "{}", text(&output.stderr));
     assert_eq!(state(&env)["width"], 1120.0);
-    assert_eq!(state(&env)["tree_width"], 200.0);
+    // What was not dragged is saved as `null`, so it follows the density.
+    assert!(state(&env)["tree_width"].is_null());
+    assert_eq!(
+        state(&env)["columns"],
+        serde_json::json!([null, null, null, null, null, null, null])
+    );
 
     // The next run opens as the file says and writes it again. The size comes
     // from the window itself, so the window was created with it; a pane that

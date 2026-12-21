@@ -8,10 +8,12 @@ handles it alone (see "Annotations").
 
 The window is a classic download manager layout in a current style: menu bar and
 toolbar, a folder tree on the left, the download list on the right, details and
-log below, a status bar. It is dense (12 px text, 22 px rows) and is meant for
-daily use: calm neutral surfaces, one accent, and a status colour for each
-download state. A second density, "comfortable", makes rows, bars and controls a
-little roomier (26 px rows) with the same text size and colours.
+log below, a status bar. It is meant for daily use: calm neutral surfaces, one
+accent, and a status colour for each download state. The default density,
+"comfortable", is roomy like the Windows 11 interface (12 px text, 30 px rows, menu
+rows of 32 px). A second density, "compact", is dense (22 px rows, 24 px bars) with the
+same text size and colours; the log is read like a terminal and has 18 px lines in
+both.
 
 | File | Holds |
 | --- | --- |
@@ -65,13 +67,16 @@ system font on a machine without Segoe UI.
 
 `tokens.css` has four blocks and only `--name: value;` lines.
 
-- `:root` holds sizes, type and numbers, with no colour.
+- `:root` holds sizes, type and numbers, with no colour. A size that follows the
+  density has its value of the default density "comfortable" here.
 - `:root[data-theme='dark']` and `:root[data-theme='light']` hold the colours.
   Both blocks have the same names.
-- `:root[data-density='comfortable']` writes again the sizes that set the height of
-  rows, bars and controls (the list in `COMFORTABLE_TOKENS` in the test). Every value
-  is whole px and at least the compact one, and a control still fits in the bar or
-  pane that holds it, in both densities. Text sizes, spacing and colours are not
+- `:root[data-density='compact']` writes again the sizes that differ in the density
+  "compact": the heights, paddings and gaps of rows, bars, menus and dialogs, and the
+  columns of the list (the list in `DENSITY_TOKENS` in the test). Every value is
+  whole px and at most the one of `:root`, except an inset (`INSET_TOKENS`), where a
+  smaller value is a longer line; and a control still fits in the bar or pane that
+  holds it, in both densities. Text sizes, the lines of the log and colours are not
   in it.
 
 Colours are `oklch(L C H)`, or `oklch(L C H / A)` for the translucent tokens
@@ -148,7 +153,7 @@ example `:root[data-drag='row'] .folder-row`.
 | Page | Key | Values (the first is the default) |
 | --- | --- | --- |
 | every page | `theme` | `dark`, `light` |
-| every page | `density` | `compact`, `comfortable` |
+| every page | `density` | `comfortable`, `compact` |
 | `main.html` | `view` | `folder`, `history`, `empty` |
 | | `lower` | `shown`, `details`, `log`, `hidden` |
 | | `drag` | `none`, `row`, `list` |
@@ -160,9 +165,9 @@ example `:root[data-drag='row'] .folder-row`.
 
 `index.html` links every page in both themes, every non-default value of every
 key of the page, for example `href="main.html#theme=dark&dialog=add"`, and the
-default state of every page with `density=comfortable`. The test requires one such
+default state of every page with `density=compact`. The test requires one such
 link for each, requires that a link points to a page that exists, and refuses a
-link that combines `density=comfortable` with another non-default state.
+link that combines `density=compact` with another non-default state.
 
 ## The main window
 

@@ -914,7 +914,7 @@ fn splitters(ui: &mut Ui, frame: &mut Frame<'_>, regions: &layout::Regions) {
         &name,
         look,
     ) {
-        panes.tree_width = edge - window.left();
+        panes.tree_width = Some(edge - window.left());
     }
     if let (Some(line), Some(lower)) = (regions.lower_splitter, regions.lower) {
         let name = t.t(if panes.details {

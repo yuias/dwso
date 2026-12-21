@@ -6,7 +6,7 @@ use crate::gui::command::{self, UiCommand};
 use crate::gui::icons::Icon;
 use crate::gui::parts;
 use crate::gui::selection::Selection;
-use crate::gui::style::tokens::{HAIRLINE, ICON_SIZE, NUMBER_BOX_WIDTH, SPACE_1, SPACE_2};
+use crate::gui::style::tokens::{HAIRLINE, ICON_SIZE, NUMBER_BOX_WIDTH, SPACE_2};
 use crate::ui::intent::Intent;
 use crate::ui::snapshot::Row;
 use egui::text::{CCursor, CCursorRange};
@@ -70,7 +70,7 @@ pub fn show(ui: &mut Ui, rect: Rect, frame: &mut Frame<'_>) {
     let shown = frame.state.shown_rows(snapshot);
     let side = sizes.icon_btn_size;
     let top = rect.center().y - side / 2.0;
-    let mut x = rect.left() + SPACE_2;
+    let mut x = rect.left() + sizes.bar_padding;
 
     let mut clicked = None;
     let mut button = |ui: &mut Ui, cmd: UiCommand, at: Rect, frame: &Frame<'_>| {
@@ -92,16 +92,16 @@ pub fn show(ui: &mut Ui, rect: Rect, frame: &mut Frame<'_>) {
                     Rect::from_min_size(pos2(x, top), vec2(side, side)),
                     frame,
                 );
-                x += side + SPACE_1;
+                x += side + sizes.bar_gap;
             }
             Item::Separator => {
-                x += SPACE_2;
+                x += sizes.tool_sep_margin;
                 let line = Rect::from_center_size(
                     pos2(x + HAIRLINE / 2.0, rect.center().y),
                     vec2(HAIRLINE, ICON_SIZE),
                 );
                 ui.painter().rect_filled(line, 0.0, p.border.to_color32());
-                x += HAIRLINE + SPACE_2 + SPACE_1;
+                x += HAIRLINE + sizes.tool_sep_margin + sizes.bar_gap;
             }
         }
     }
@@ -114,14 +114,17 @@ pub fn show(ui: &mut Ui, rect: Rect, frame: &mut Frame<'_>) {
     x += SPACE_2;
     let label_area = Rect::from_min_size(pos2(x, rect.top()), vec2(label.size().x, rect.height()));
     parts::paint_text(ui.painter(), label, label_area, Align::Min);
-    x += label_area.width() + SPACE_1 + SPACE_1;
+    x += label_area.width() + sizes.tool_label_margin + sizes.bar_gap;
     let field = Rect::from_min_size(
         pos2(x, rect.center().y - sizes.control_height / 2.0),
         vec2(NUMBER_BOX_WIDTH, sizes.control_height),
     );
     limit_box(ui, field, frame);
 
-    let settings = Rect::from_min_size(pos2(rect.right() - SPACE_2 - side, top), vec2(side, side));
+    let settings = Rect::from_min_size(
+        pos2(rect.right() - sizes.bar_padding - side, top),
+        vec2(side, side),
+    );
     button(ui, UiCommand::OpenSettings, settings, frame);
 
     if let Some(cmd) = clicked {

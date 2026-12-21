@@ -17,9 +17,9 @@ use crate::gui::icons::{self, Icon};
 use crate::gui::parts;
 use crate::gui::style::Look;
 use crate::gui::style::tokens::{
-    HAIRLINE, ICON_SIZE, MENU_WIDTH, NUMBER_BOX_WIDTH, RADIUS_MD, SELECTION_BAR,
-    SETTING_LABEL_WIDTH, SETTINGS_HEIGHT, SETTINGS_WIDTH, SPACE_1, SPACE_2, SPACE_3, SPACE_4,
-    SPACE_5, SPACE_6, TEXT_SM,
+    FIELD_WIDTH, HAIRLINE, ICON_SIZE, NUMBER_BOX_WIDTH, RADIUS_MD, SELECTION_BAR,
+    SETTING_LABEL_WIDTH, SETTINGS_WIDTH, SPACE_1, SPACE_2, SPACE_3, SPACE_4, SPACE_5, SPACE_6,
+    TEXT_SM,
 };
 use crate::gui::view::Output;
 use crate::gui::view::dialog::{self, Action, Card, FIXED_GAP, Fixed, Room};
@@ -527,7 +527,9 @@ impl Settings {
         let window = ctx.content_rect();
         let size = vec2(
             SETTINGS_WIDTH.min((window.width() - 2.0 * WINDOW_MARGIN).max(0.0)),
-            SETTINGS_HEIGHT.min((window.height() - 2.0 * WINDOW_MARGIN).max(0.0)),
+            look.sizes
+                .settings_height
+                .min((window.height() - 2.0 * WINDOW_MARGIN).max(0.0)),
         );
         let (title, close) = (t.t("gui-cmd-settings"), t.t("gui-close"));
         let card = Card {
@@ -1006,7 +1008,7 @@ impl Settings {
             controls,
             which,
             label,
-            MENU_WIDTH * 5.0 / 4.0,
+            FIELD_WIDTH * 5.0 / 4.0,
             false,
         );
         if let Some(message) = message {

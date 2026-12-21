@@ -292,7 +292,7 @@ mod tests {
         // publisher would drop it as equal.
         assert_eq!(snapshot.gui.theme, "dark");
         let mut changed = snapshot.clone();
-        changed.gui.density = "comfortable".into();
+        changed.gui.density = "compact".into();
         assert!(changed != snapshot);
     }
 

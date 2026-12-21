@@ -5,7 +5,7 @@
 use super::colour::Oklch;
 use crate::app::config::{Density, Gui};
 
-/// A token of the `:root` block that does not change with the density.
+/// A token of the `:root` block that is the same in every density.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Shared {
     Px(f32),
@@ -53,17 +53,16 @@ shared! {
     Px WINDOW_MIN_HEIGHT "window-min-height" 480.0;
     Px ICON_SIZE "icon-size" 16.0;
     Px NUMBER_BOX_WIDTH "number-box-width" 56.0;
-    Px TREE_WIDTH "tree-width" 200.0;
     Px SPLITTER_SIZE "splitter-size" 5.0;
     Px PROGRESS_HEIGHT "progress-height" 10.0;
     Px SCROLLBAR_WIDTH "scrollbar-width" 10.0;
     Px CHECK_SIZE "check-size" 14.0;
-    Px MENU_WIDTH "menu-width" 240.0;
+    Px FIELD_WIDTH "field-width" 240.0;
+    Px LOG_ROW_HEIGHT "log-row-height" 18.0;
+    Px LOG_PADDING "log-padding" 6.0;
     Px DIALOG_WIDTH "dialog-width" 480.0;
     Px DIALOG_WIDE_WIDTH "dialog-wide-width" 640.0;
-    Px DIALOG_PADDING "dialog-padding" 16.0;
     Px SETTINGS_WIDTH "settings-width" 800.0;
-    Px SETTINGS_HEIGHT "settings-height" 620.0;
 }
 
 /// The width of one `ch` of the CSS, in points for the default font. The mock
@@ -90,133 +89,112 @@ pub const SETTINGS_FOLDERS_WIDTH: f32 = 24.0 * CH;
 /// `.row-notes[data-size='list']`
 pub const ROW_NOTES_WIDTH: f32 = 22.0 * CH;
 
-// The columns of the download list, after Name, as `--x-cols` of main.html.
-pub const COLUMN_SIZE: f32 = 80.0;
-pub const COLUMN_DOWNLOADED: f32 = 80.0;
-pub const COLUMN_PROGRESS: f32 = 120.0;
-pub const COLUMN_ELAPSED: f32 = 72.0;
-pub const COLUMN_REMAINING: f32 = 72.0;
-pub const COLUMN_SPEED: f32 = 80.0;
-pub const COLUMN_RETRIES: f32 = 56.0;
+/// The sizes that the density sets, for one density and font size. Each is a
+/// token of the density block of `tokens.css`; the heights that hold a line of
+/// text grow with the interface font and the others keep the token's value.
+macro_rules! sizes {
+    (@grown line $by:expr) => { $by };
+    (@grown fixed $by:expr) => { 0.0 };
+    ($($grows:ident $field:ident $css:literal comfortable $comfortable:expr, compact $compact:expr;)*) => {
+        #[derive(Debug, Clone, Copy, PartialEq)]
+        pub struct Sizes {
+            $(pub $field: f32,)*
+            /// The row height of the log: the line of the terminal-like log
+            /// (`log-row-height`) grown by the log font alone.
+            pub log_row_height: f32,
+        }
 
-/// The sizes that the density sets, for one density and font size. The heights
-/// that hold a line of text grow with the interface font; the rest is the
-/// token's own.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct Sizes {
-    pub menu_bar_height: f32,
-    pub toolbar_height: f32,
-    pub icon_btn_size: f32,
-    pub control_height: f32,
-    pub row_height: f32,
-    pub header_height: f32,
-    pub summary_height: f32,
-    pub status_bar_height: f32,
-    pub tab_height: f32,
-    pub lower_height: f32,
-    pub menu_item_height: f32,
-    pub dialog_control_height: f32,
-    pub dialog_button_height: f32,
-    /// The row height of the log: `row_height` with the log font in place of
-    /// the interface font. Not a token.
-    pub log_row_height: f32,
+        const COMFORTABLE: Sizes = Sizes {
+            $($field: $comfortable,)*
+            log_row_height: LOG_ROW_HEIGHT,
+        };
+
+        const COMPACT: Sizes = Sizes {
+            $($field: $compact,)*
+            log_row_height: LOG_ROW_HEIGHT,
+        };
+
+        impl Sizes {
+            /// The tokens tell the sizes for text of `TEXT_MD`. A larger font
+            /// adds the difference to every height that holds a line, so text is
+            /// never cut; the lower pane keeps its height and scrolls, and
+            /// paddings, gaps and widths keep their values.
+            pub fn new(gui: &Gui) -> Self {
+                let base = match gui.density() {
+                    Density::Compact => COMPACT,
+                    Density::Comfortable => COMFORTABLE,
+                };
+                let grown = gui.font_size() - TEXT_MD;
+                Self {
+                    $($field: base.$field + sizes!(@grown $grows grown),)*
+                    log_row_height: LOG_ROW_HEIGHT + (gui.log_font_size() - TEXT_MD),
+                }
+            }
+
+            /// Every token of the density block with its name in `tokens.css`.
+            pub fn tokens(&self) -> Vec<(&'static str, f32)> {
+                vec![$(($css, self.$field)),*]
+            }
+        }
+    };
 }
 
-const COMPACT: Sizes = Sizes {
-    menu_bar_height: 28.0,
-    toolbar_height: 36.0,
-    icon_btn_size: 28.0,
-    control_height: 24.0,
-    row_height: 22.0,
-    header_height: 24.0,
-    summary_height: 24.0,
-    status_bar_height: 24.0,
-    tab_height: 28.0,
-    lower_height: 200.0,
-    menu_item_height: 24.0,
-    dialog_control_height: 28.0,
-    dialog_button_height: 28.0,
-    log_row_height: 22.0,
-};
-
-const COMFORTABLE: Sizes = Sizes {
-    menu_bar_height: 32.0,
-    toolbar_height: 40.0,
-    icon_btn_size: 32.0,
-    control_height: 28.0,
-    row_height: 26.0,
-    header_height: 28.0,
-    summary_height: 28.0,
-    status_bar_height: 28.0,
-    tab_height: 32.0,
-    lower_height: 236.0,
-    menu_item_height: 28.0,
-    dialog_control_height: 32.0,
-    dialog_button_height: 32.0,
-    log_row_height: 26.0,
-};
+sizes! {
+    line menu_bar_height "menu-bar-height" comfortable 36.0, compact 28.0;
+    line toolbar_height "toolbar-height" comfortable 48.0, compact 36.0;
+    line icon_btn_size "icon-btn-size" comfortable 36.0, compact 28.0;
+    line control_height "control-height" comfortable 28.0, compact 24.0;
+    line row_height "row-height" comfortable 30.0, compact 22.0;
+    line header_height "header-height" comfortable 32.0, compact 24.0;
+    line summary_height "summary-height" comfortable 36.0, compact 24.0;
+    line status_bar_height "status-bar-height" comfortable 32.0, compact 24.0;
+    line tab_height "tab-height" comfortable 36.0, compact 28.0;
+    fixed tree_width "tree-width" comfortable 216.0, compact 200.0;
+    fixed lower_height "lower-height" comfortable 264.0, compact 200.0;
+    line menu_item_height "menu-item-height" comfortable 32.0, compact 24.0;
+    fixed menu_width "menu-width" comfortable 288.0, compact 240.0;
+    fixed menu_padding "menu-padding" comfortable 6.0, compact 2.0;
+    fixed menu_item_padding "menu-item-padding" comfortable 16.0, compact 6.0;
+    fixed menu_item_gap "menu-item-gap" comfortable 12.0, compact 6.0;
+    fixed menu_sep_inset "menu-sep-inset" comfortable 0.0, compact 6.0;
+    fixed menu_drop "menu-drop" comfortable 4.0, compact 2.0;
+    fixed submenu_offset "submenu-offset" comfortable 8.0, compact 2.0;
+    fixed bar_padding "bar-padding" comfortable 8.0, compact 4.0;
+    fixed bar_gap "bar-gap" comfortable 4.0, compact 2.0;
+    fixed menu_bar_item_padding "menu-bar-item-padding" comfortable 12.0, compact 8.0;
+    fixed tool_sep_margin "tool-sep-margin" comfortable 8.0, compact 4.0;
+    fixed tool_label_margin "tool-label-margin" comfortable 6.0, compact 2.0;
+    fixed pane_padding "pane-padding" comfortable 12.0, compact 6.0;
+    fixed cell_padding "cell-padding" comfortable 10.0, compact 6.0;
+    fixed cell_gap "cell-gap" comfortable 10.0, compact 6.0;
+    fixed detail_padding_y "detail-padding-y" comfortable 8.0, compact 4.0;
+    fixed detail_column_gap "detail-column-gap" comfortable 16.0, compact 8.0;
+    fixed status_gap "status-gap" comfortable 12.0, compact 8.0;
+    fixed dialog_padding "dialog-padding" comfortable 24.0, compact 16.0;
+    line dialog_control_height "dialog-control-height" comfortable 32.0, compact 28.0;
+    line dialog_button_height "dialog-button-height" comfortable 32.0, compact 28.0;
+    fixed col_size "col-size" comfortable 88.0, compact 80.0;
+    fixed col_downloaded "col-downloaded" comfortable 120.0, compact 80.0;
+    fixed col_progress "col-progress" comfortable 136.0, compact 120.0;
+    fixed col_elapsed "col-elapsed" comfortable 80.0, compact 72.0;
+    fixed col_remaining "col-remaining" comfortable 84.0, compact 72.0;
+    fixed col_speed "col-speed" comfortable 88.0, compact 80.0;
+    fixed col_retries "col-retries" comfortable 68.0, compact 56.0;
+    fixed settings_height "settings-height" comfortable 652.0, compact 620.0;
+}
 
 impl Sizes {
-    /// The tokens tell the heights for text of `TEXT_MD`. A larger font adds
-    /// the difference to every height that holds a line, so text is never cut;
-    /// the lower pane keeps its height and scrolls.
-    pub fn new(gui: &Gui) -> Self {
-        let base = match gui.density() {
-            Density::Compact => COMPACT,
-            Density::Comfortable => COMFORTABLE,
-        };
-        let grown = gui.font_size() - TEXT_MD;
-        let log_grown = gui.log_font_size() - TEXT_MD;
-        Self {
-            menu_bar_height: base.menu_bar_height + grown,
-            toolbar_height: base.toolbar_height + grown,
-            icon_btn_size: base.icon_btn_size + grown,
-            control_height: base.control_height + grown,
-            row_height: base.row_height + grown,
-            header_height: base.header_height + grown,
-            summary_height: base.summary_height + grown,
-            status_bar_height: base.status_bar_height + grown,
-            tab_height: base.tab_height + grown,
-            lower_height: base.lower_height,
-            menu_item_height: base.menu_item_height + grown,
-            dialog_control_height: base.dialog_control_height + grown,
-            dialog_button_height: base.dialog_button_height + grown,
-            log_row_height: base.row_height + log_grown,
-        }
-    }
-
-    /// The thirteen tokens of the density block with their names in `tokens.css`.
-    pub fn tokens(&self) -> [(&'static str, f32); 13] {
-        let Self {
-            menu_bar_height,
-            toolbar_height,
-            icon_btn_size,
-            control_height,
-            row_height,
-            header_height,
-            summary_height,
-            status_bar_height,
-            tab_height,
-            lower_height,
-            menu_item_height,
-            dialog_control_height,
-            dialog_button_height,
-            log_row_height: _,
-        } = *self;
+    /// The widths of the columns of the list after Name: Size, Downloaded,
+    /// Progress, Elapsed, Remaining, Speed and Retries.
+    pub fn columns(&self) -> [f32; 7] {
         [
-            ("menu-bar-height", menu_bar_height),
-            ("toolbar-height", toolbar_height),
-            ("icon-btn-size", icon_btn_size),
-            ("control-height", control_height),
-            ("row-height", row_height),
-            ("header-height", header_height),
-            ("summary-height", summary_height),
-            ("status-bar-height", status_bar_height),
-            ("tab-height", tab_height),
-            ("lower-height", lower_height),
-            ("menu-item-height", menu_item_height),
-            ("dialog-control-height", dialog_control_height),
-            ("dialog-button-height", dialog_button_height),
+            self.col_size,
+            self.col_downloaded,
+            self.col_progress,
+            self.col_elapsed,
+            self.col_remaining,
+            self.col_speed,
+            self.col_retries,
         ]
     }
 }

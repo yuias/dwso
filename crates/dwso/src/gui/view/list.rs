@@ -10,9 +10,8 @@ use crate::gui::icons;
 use crate::gui::parts;
 use crate::gui::style::Look;
 use crate::gui::style::tokens::{
-    COLUMN_DOWNLOADED, COLUMN_ELAPSED, COLUMN_PROGRESS, COLUMN_REMAINING, COLUMN_RETRIES,
-    COLUMN_SIZE, COLUMN_SPEED, FOCUS_RING, HAIRLINE, ICON_SIZE, PERCENT_WIDTH, PROGRESS_HEIGHT,
-    SPACE_2, SPACE_3, SPACE_6, SPLITTER_SIZE,
+    FOCUS_RING, HAIRLINE, ICON_SIZE, PERCENT_WIDTH, PROGRESS_HEIGHT, SPACE_2, SPACE_3, SPACE_6,
+    SPLITTER_SIZE, Sizes,
 };
 use crate::ui::queue_view::QueueView;
 use crate::ui::snapshot::Row;
@@ -27,8 +26,9 @@ use uuid::Uuid;
 /// others do not leave it more.
 pub const NAME_MIN_WIDTH: f32 = 160.0;
 
-/// No other column is dragged narrower than the narrowest one of the mock.
-pub const COLUMN_MIN_WIDTH: f32 = COLUMN_RETRIES;
+/// No other column is dragged narrower than this, the narrowest column of the
+/// compact density, so a width that an earlier version saved is still in range.
+pub const COLUMN_MIN_WIDTH: f32 = 56.0;
 
 /// A cell without a value.
 pub(super) const DASH: &str = "\u{2013}";
@@ -58,39 +58,28 @@ const ALIGNS: [Align; 8] = [
 ];
 
 /// The widths of the columns. The name takes what the others leave, until
-/// the user drags its edge; the others have the widths of the mock until they
-/// are dragged.
-#[derive(Debug, Clone, PartialEq)]
+/// the user drags its edge; a column that was not dragged has the width that the
+/// density gives, so a change of density changes it too.
+#[derive(Debug, Clone, Default, PartialEq)]
 pub struct Columns {
     pub name: Option<f32>,
-    /// Size, Downloaded, Progress, Elapsed, Remaining, Speed and Retries.
-    pub widths: [f32; 7],
-}
-
-impl Default for Columns {
-    fn default() -> Self {
-        Self {
-            name: None,
-            widths: [
-                COLUMN_SIZE,
-                COLUMN_DOWNLOADED,
-                COLUMN_PROGRESS,
-                COLUMN_ELAPSED,
-                COLUMN_REMAINING,
-                COLUMN_SPEED,
-                COLUMN_RETRIES,
-            ],
-        }
-    }
+    /// Size, Downloaded, Progress, Elapsed, Remaining, Speed and Retries; `None`
+    /// is the width of the density.
+    pub widths: [Option<f32>; 7],
 }
 
 impl Columns {
     /// The width of each column, the name first, for a list that is
     /// `available` wide. Their sum is more than `available` only where the
     /// list scrolls sideways.
-    pub fn layout(&self, available: f32) -> [f32; 8] {
+    pub fn layout(&self, available: f32, sizes: &Sizes) -> [f32; 8] {
         let mut all = [0.0; 8];
-        all[1..].copy_from_slice(&self.widths.map(|width| width.max(COLUMN_MIN_WIDTH)));
+        for (slot, (dragged, default)) in all[1..]
+            .iter_mut()
+            .zip(self.widths.iter().zip(sizes.columns()))
+        {
+            *slot = dragged.unwrap_or(default).max(COLUMN_MIN_WIDTH);
+        }
         let others: f32 = all[1..].iter().sum();
         all[0] = self.name.unwrap_or(available - others).max(NAME_MIN_WIDTH);
         all
@@ -101,7 +90,7 @@ impl Columns {
         if column == 0 {
             self.name = Some((current + by).max(NAME_MIN_WIDTH));
         } else {
-            self.widths[column - 1] = (current + by).max(COLUMN_MIN_WIDTH);
+            self.widths[column - 1] = Some((current + by).max(COLUMN_MIN_WIDTH));
         }
     }
 }
@@ -180,7 +169,7 @@ pub fn show(ui: &mut Ui, rect: Rect, frame: &mut Frame<'_>) {
                 );
 
                 // The edges first: a drag changes the widths that the rows use.
-                let mut widths = frame.state.columns.layout(viewport.width());
+                let mut widths = frame.state.columns.layout(viewport.width(), sizes);
                 let mut states = [EdgeState::Idle; 7];
                 let mut x = origin.x;
                 for column in 0..7 {
@@ -207,7 +196,7 @@ pub fn show(ui: &mut Ui, rect: Rect, frame: &mut Frame<'_>) {
                             .state
                             .columns
                             .drag(column, widths[column], response.drag_delta().x);
-                        widths = frame.state.columns.layout(viewport.width());
+                        widths = frame.state.columns.layout(viewport.width(), sizes);
                         x = origin.x + widths[..=column].iter().sum::<f32>();
                     }
                 }
@@ -337,12 +326,18 @@ fn paint_row(
     edges: &[f32; 9],
     selected: bool,
 ) -> NameCell {
-    let p = look.palette;
+    let (p, sizes) = (look.palette, &look.sizes);
     let status = row.shown_status();
+    // The name has the padding of the pane on both sides, the others that of a cell.
     let cell = |column: usize| {
+        let padding = if column == 0 {
+            sizes.pane_padding
+        } else {
+            sizes.cell_padding
+        };
         Rect::from_min_max(
-            pos2(edges[column] + SPACE_3, rect.top()),
-            pos2(edges[column + 1] - SPACE_3, rect.bottom()),
+            pos2(edges[column] + padding, rect.top()),
+            pos2(edges[column + 1] - padding, rect.bottom()),
         )
     };
 
@@ -355,7 +350,7 @@ fn paint_row(
         parts::status_colour(look, status).to_color32(),
     );
     let text_area = Rect::from_min_max(
-        pos2(name_area.left() + ICON_SIZE + SPACE_3, rect.top()),
+        pos2(name_area.left() + ICON_SIZE + sizes.cell_gap, rect.top()),
         pos2(name_area.right(), rect.bottom()),
     );
     let name = parts::elided(
@@ -432,12 +427,18 @@ fn paint_header(
     edges: &[f32; 9],
     states: [EdgeState; 7],
 ) {
-    let p = look.palette;
+    let (p, sizes) = (look.palette, &look.sizes);
     painter.rect_filled(header, 0.0, p.surface.to_color32());
     for column in 0..8 {
+        // The first header starts at the left edge of the pane.
+        let left = if column == 0 {
+            sizes.pane_padding
+        } else {
+            sizes.cell_padding
+        };
         let area = Rect::from_min_max(
-            pos2(edges[column] + SPACE_3, header.top()),
-            pos2(edges[column + 1] - SPACE_3, header.bottom()),
+            pos2(edges[column] + left, header.top()),
+            pos2(edges[column + 1] - sizes.cell_padding, header.bottom()),
         );
         let galley = parts::elided(
             painter,

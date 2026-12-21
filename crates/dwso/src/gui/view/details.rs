@@ -9,9 +9,7 @@ use crate::download::task::{DownloadStatus, DownloadTask};
 use crate::gui::icons::{self, Icon};
 use crate::gui::parts;
 use crate::gui::style::Look;
-use crate::gui::style::tokens::{
-    ICON_SIZE, PROGRESS_HEIGHT, RADIUS_MD, SPACE_1, SPACE_2, SPACE_3, SPACE_4,
-};
+use crate::gui::style::tokens::{ICON_SIZE, PROGRESS_HEIGHT, RADIUS_MD, SPACE_1, SPACE_3};
 use crate::ui::item_edit::{find_header, masked_headers};
 use crate::util::format::format_size;
 use crate::util::i18n::Translator;
@@ -19,6 +17,9 @@ use egui::{Align, CornerRadius, Id, Rect, ScrollArea, Ui, UiBuilder, pos2, vec2}
 
 /// The width of the bar of the Progress row.
 const BAR_WIDTH: f32 = 160.0;
+
+/// The least width of the bar, where the text takes the room.
+const BAR_MIN_WIDTH: f32 = 2.0 * ICON_SIZE;
 
 /// The error of a download as the pane shows it.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -102,7 +103,9 @@ pub fn show(ui: &mut Ui, rect: Rect, frame: &mut Frame<'_>) {
 
 fn paint(ui: &mut Ui, task: &DownloadTask, look: &Look, t: &Translator) {
     let p = look.palette;
-    let row = look.sizes.row_height;
+    let sizes = &look.sizes;
+    let row = sizes.row_height;
+    let (pane_padding, column_gap) = (sizes.pane_padding, sizes.detail_column_gap);
     let font = parts::body_font(ui);
     let origin = ui.max_rect().min;
     let width = ui.max_rect().width();
@@ -110,7 +113,7 @@ fn paint(ui: &mut Ui, task: &DownloadTask, look: &Look, t: &Translator) {
     let headers = header_lines(task);
 
     let lines = 5 + headers.len();
-    let height = 2.0 * SPACE_2
+    let height = 2.0 * sizes.detail_padding_y
         + row * lines as f32
         + if error.is_some() {
             row + 2.0 * SPACE_1
@@ -142,12 +145,12 @@ fn paint(ui: &mut Ui, task: &DownloadTask, look: &Look, t: &Translator) {
         .map(|label| measure(label))
         .fold(0.0, f32::max);
     let second = measure(&size_label);
-    let left = origin.x + SPACE_3;
-    let inner = (width - 2.0 * SPACE_3).max(0.0);
-    let value_1 = left + first + SPACE_4;
-    let share = ((inner - first - second - 3.0 * SPACE_4) / 2.0).max(0.0);
-    let label_2 = value_1 + share + SPACE_4;
-    let value_2 = label_2 + second + SPACE_4;
+    let left = origin.x + pane_padding;
+    let inner = (width - 2.0 * pane_padding).max(0.0);
+    let value_1 = left + first + column_gap;
+    let share = ((inner - first - second - 3.0 * column_gap) / 2.0).max(0.0);
+    let label_2 = value_1 + share + column_gap;
+    let value_2 = label_2 + second + column_gap;
     let wide = (left + inner - value_1).max(0.0);
 
     let cell = |x: f32, y: f32, w: f32| Rect::from_min_size(pos2(x, y), vec2(w.max(0.0), row));
@@ -171,7 +174,7 @@ fn paint(ui: &mut Ui, task: &DownloadTask, look: &Look, t: &Translator) {
         parts::tipped_text(ui, id, text, font.clone(), colour, at, Align::Min)
     };
 
-    let mut y = origin.y + SPACE_2;
+    let mut y = origin.y + sizes.detail_padding_y;
 
     // Status and size.
     let waiting = task.status == DownloadStatus::Downloading && task.started_at.is_none();
@@ -233,11 +236,14 @@ fn paint(ui: &mut Ui, task: &DownloadTask, look: &Look, t: &Translator) {
         icons::paint(
             &painter,
             Icon::Error,
-            parts::icon_rect(pos2(at.left() + SPACE_3 + ICON_SIZE / 2.0, at.center().y)),
+            parts::icon_rect(pos2(
+                at.left() + pane_padding + ICON_SIZE / 2.0,
+                at.center().y,
+            )),
             p.status_error.to_color32(),
         );
-        let mut x = at.left() + SPACE_3 + ICON_SIZE + SPACE_3;
-        let end = at.right() - SPACE_3;
+        let mut x = at.left() + pane_padding + ICON_SIZE + SPACE_3;
+        let end = at.right() - pane_padding;
         let strong = parts::strong_font(ui);
         if let Some(title) = &error.title {
             let galley = parts::elided(&painter, title, strong, p.text.to_color32(), end - x);
@@ -266,20 +272,26 @@ fn paint(ui: &mut Ui, task: &DownloadTask, look: &Look, t: &Translator) {
 
     // Progress: the bar, then the share and what is downloaded.
     label(ui, tip_id(), &labels[1], cell(left, y, first));
-    let bar = Rect::from_center_size(
-        pos2(value_1 + BAR_WIDTH.min(wide) / 2.0, y + row / 2.0),
-        vec2(BAR_WIDTH.min(wide), PROGRESS_HEIGHT),
-    );
     let done = list::percent_of(task.downloaded, task.size);
+    let progress = match done {
+        Some(done) => format!("{done}% ({})", format_size(task.downloaded)),
+        None => format_size(task.downloaded),
+    };
+    // The bar gives way to the text, down to a short one, so that a narrow
+    // pane still shows how much is done.
+    let bar_width = BAR_WIDTH
+        .min(wide - measure(&progress) - SPACE_3)
+        .max(BAR_MIN_WIDTH)
+        .min(wide);
+    let bar = Rect::from_center_size(
+        pos2(value_1 + bar_width / 2.0, y + row / 2.0),
+        vec2(bar_width, PROGRESS_HEIGHT),
+    );
     let fraction = task
         .size
         .filter(|size| *size > 0)
         .map(|size| (task.downloaded.min(size) as f64 / size as f64) as f32);
     parts::progress_bar(&painter, bar, look, fraction, false);
-    let progress = match done {
-        Some(done) => format!("{done}% ({})", format_size(task.downloaded)),
-        None => format_size(task.downloaded),
-    };
     let at = bar.right() + SPACE_3;
     value(
         ui,

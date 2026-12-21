@@ -261,12 +261,13 @@ impl Settings {
                             &painter,
                             Icon::Folder,
                             parts::icon_rect(pos2(
-                                row.left() + SPACE_3 + ICON_SIZE / 2.0,
+                                row.left() + look.sizes.pane_padding + ICON_SIZE / 2.0,
                                 row.center().y,
                             )),
                             tint.to_color32(),
                         );
-                        let start = row.left() + SPACE_3 + ICON_SIZE + SPACE_3;
+                        let start =
+                            row.left() + look.sizes.pane_padding + ICON_SIZE + look.sizes.cell_gap;
                         parts::tipped_text(
                             ui,
                             Id::unique(("settingsfoldertip", id.clone())),
@@ -275,7 +276,7 @@ impl Settings {
                             p.text.to_color32(),
                             Rect::from_min_max(
                                 pos2(start, row.top()),
-                                pos2(row.right() - SPACE_3, row.bottom()),
+                                pos2(row.right() - look.sizes.pane_padding, row.bottom()),
                             ),
                             Align::Min,
                         );

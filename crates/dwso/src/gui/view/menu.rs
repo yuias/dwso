@@ -12,10 +12,7 @@ use crate::gui::icons::{self, Icon};
 use crate::gui::keys::{self, Shortcut};
 use crate::gui::parts;
 use crate::gui::style::Look;
-use crate::gui::style::tokens::{
-    HAIRLINE, ICON_SIZE, MENU_WIDTH, RADIUS_LG, RADIUS_MD, SPACE_1, SPACE_2, SPACE_3, SPACE_4,
-    TEXT_SM,
-};
+use crate::gui::style::tokens::{HAIRLINE, ICON_SIZE, RADIUS_LG, RADIUS_MD, Sizes, TEXT_SM};
 use crate::ui::queue_view::QueueView;
 use crate::ui::snapshot::{Row, Snapshot};
 use egui::{
@@ -339,18 +336,24 @@ fn folder_lines(snapshot: &Snapshot, current: &QueueView, enabled: bool) -> Vec<
         .collect()
 }
 
-fn panel_height(lines: &[Line], item_height: f32) -> f32 {
-    let inner: f32 = lines
+/// The height of a panel that shows `lines`: the rows, the separators with their
+/// space, the padding and the border.
+fn panel_height(lines: &[Line], sizes: &Sizes) -> f32 {
+    lines_height(lines, sizes) + 2.0 * (HAIRLINE + sizes.menu_padding)
+}
+
+/// The height of `lines` inside the padding of a panel.
+fn lines_height(lines: &[Line], sizes: &Sizes) -> f32 {
+    lines
         .iter()
         .map(|line| {
             if line.separator {
-                HAIRLINE + 2.0 * SPACE_1
+                HAIRLINE + 2.0 * sizes.menu_padding
             } else {
-                item_height
+                sizes.menu_item_height
             }
         })
-        .sum();
-    inner + 2.0 * (HAIRLINE + SPACE_1)
+        .sum()
 }
 
 /// Where a context menu goes: at the pointer, on the side of it that has the
@@ -417,17 +420,21 @@ fn draw_panel(ui: &mut Ui, panel: &Panel<'_>, look: &Look) -> Reply {
     let font = parts::body_font(ui);
     let small = FontId::new(TEXT_SM, FontFamily::Proportional);
     let marks = lines.iter().any(|line| line.mark.is_some());
-    let left = rect.left() + HAIRLINE + SPACE_1;
-    let right = rect.right() - HAIRLINE - SPACE_1;
-    let mut y = rect.top() + HAIRLINE + SPACE_1;
+    let left = rect.left() + HAIRLINE + sizes.menu_padding;
+    let right = rect.right() - HAIRLINE - sizes.menu_padding;
+    let mut y = rect.top() + HAIRLINE + sizes.menu_padding;
     let mut reply = Reply::default();
     for (index, line) in lines.iter().enumerate() {
         if line.separator {
-            y += SPACE_1;
-            let rule =
-                Rect::from_min_max(pos2(left + SPACE_2, y), pos2(right - SPACE_2, y + HAIRLINE));
+            y += sizes.menu_padding;
+            // The inset is measured from inside the border, so a separator of a
+            // roomy menu is wider than the rows and their hover fill.
+            let rule = Rect::from_min_max(
+                pos2(rect.left() + HAIRLINE + sizes.menu_sep_inset, y),
+                pos2(rect.right() - HAIRLINE - sizes.menu_sep_inset, y + HAIRLINE),
+            );
             painter.rect_filled(rule, 0.0, p.border.to_color32());
-            y += HAIRLINE + SPACE_1;
+            y += HAIRLINE + sizes.menu_padding;
             continue;
         }
         let item = Rect::from_min_max(pos2(left, y), pos2(right, y + sizes.menu_item_height));
@@ -465,7 +472,7 @@ fn draw_panel(ui: &mut Ui, panel: &Panel<'_>, look: &Look) -> Reply {
         } else {
             (p.faint, p.faint, p.faint)
         };
-        let mut start = item.left() + SPACE_3;
+        let mut start = item.left() + sizes.menu_item_padding;
         if marks {
             if line.mark == Some(true) {
                 icons::paint(
@@ -475,9 +482,9 @@ fn draw_panel(ui: &mut Ui, panel: &Panel<'_>, look: &Look) -> Reply {
                     mark.to_color32(),
                 );
             }
-            start += ICON_SIZE + SPACE_3;
+            start += ICON_SIZE + sizes.menu_item_gap;
         }
-        let mut end = item.right() - SPACE_3;
+        let mut end = item.right() - sizes.menu_item_padding;
         if line.submenu {
             icons::paint(
                 &painter,
@@ -485,7 +492,7 @@ fn draw_panel(ui: &mut Ui, panel: &Panel<'_>, look: &Look) -> Reply {
                 parts::icon_rect(pos2(end - ICON_SIZE / 2.0, item.center().y)),
                 p.muted.to_color32(),
             );
-            end -= ICON_SIZE + SPACE_3;
+            end -= ICON_SIZE + sizes.menu_item_gap;
         }
         if !line.key.is_empty() {
             let galley = painter.layout_no_wrap(line.key.clone(), small.clone(), key.to_color32());
@@ -496,7 +503,7 @@ fn draw_panel(ui: &mut Ui, panel: &Panel<'_>, look: &Look) -> Reply {
                 Rect::from_min_max(pos2(end - width, item.top()), pos2(end, item.bottom())),
                 Align::Min,
             );
-            end -= width + SPACE_3;
+            end -= width + sizes.menu_item_gap;
         }
         let galley = parts::elided(
             &painter,
@@ -532,7 +539,7 @@ pub fn bar(ui: &mut Ui, rect: Rect, frame: &mut Frame<'_>) {
             input.pointer.any_pressed() || input.pointer.any_released(),
         )
     });
-    let mut x = rect.left() + SPACE_2;
+    let mut x = rect.left() + sizes.bar_padding;
     for bar in Bar::ALL {
         let label = t.t(bar.label_id());
         let galley = ui
@@ -540,9 +547,12 @@ pub fn bar(ui: &mut Ui, rect: Rect, frame: &mut Frame<'_>) {
             .layout_no_wrap(label.clone(), font.clone(), p.text.to_color32());
         let item = Rect::from_min_size(
             pos2(x, top),
-            vec2(galley.size().x + 2.0 * SPACE_4, sizes.control_height),
+            vec2(
+                galley.size().x + 2.0 * sizes.menu_bar_item_padding,
+                sizes.control_height,
+            ),
         );
-        x += item.width() + SPACE_1;
+        x += item.width() + sizes.bar_gap;
         frame.state.bar_rects[bar.index()] = item;
 
         let response = ui.interact(item, Id::unique(("menubar", bar.index())), Sense::CLICK);
@@ -562,7 +572,7 @@ pub fn bar(ui: &mut Ui, rect: Rect, frame: &mut Frame<'_>) {
         parts::paint_text(
             ui.painter(),
             galley,
-            item.shrink2(vec2(SPACE_4, 0.0)),
+            item.shrink2(vec2(sizes.menu_bar_item_padding, 0.0)),
             Align::Min,
         );
 
@@ -643,7 +653,7 @@ pub fn overlay(ctx: &Context, frame: &mut Frame<'_>) {
         return;
     };
     let (snapshot, look) = (frame.snapshot, frame.look);
-    let sizes = look.sizes;
+    let sizes = &look.sizes;
     let window = ctx.content_rect();
     let shown = frame.state.shown_rows(snapshot);
     let items = items(&menu, frame.state, snapshot, &shown);
@@ -683,11 +693,11 @@ pub fn overlay(ctx: &Context, frame: &mut Frame<'_>) {
         return;
     }
 
-    let size = vec2(MENU_WIDTH, panel_height(&lines, sizes.menu_item_height));
+    let size = vec2(sizes.menu_width, panel_height(&lines, sizes));
     let at = match &menu.kind {
         Kind::Bar(bar) => {
             let item = frame.state.bar_rects[bar.index()];
-            pos2(item.left(), item.bottom() + SPACE_1)
+            pos2(item.left(), item.bottom() + sizes.menu_drop)
         }
         _ => menu.at,
     };
@@ -753,29 +763,22 @@ pub fn overlay(ctx: &Context, frame: &mut Frame<'_>) {
         let enabled = items[parent].enabled;
         let current = frame.state.selection.view().clone();
         let folders = folder_lines(snapshot, &current, enabled);
-        let height = panel_height(&folders, sizes.menu_item_height).min(window.height());
-        let sub_size = vec2(MENU_WIDTH, height);
+        let height = panel_height(&folders, sizes).min(window.height());
+        let sub_size = vec2(sizes.menu_width, height);
         let row_top = panel_rect.top()
             + HAIRLINE
-            + SPACE_1
-            + lines[..parent]
-                .iter()
-                .map(|line| {
-                    if line.separator {
-                        HAIRLINE + 2.0 * SPACE_1
-                    } else {
-                        sizes.menu_item_height
-                    }
-                })
-                .sum::<f32>();
-        // Two points from the item's right edge, which is inside the border.
-        let beside = panel_rect.right() - HAIRLINE;
+            + sizes.menu_padding
+            + lines_height(&lines[..parent], sizes);
+        // The offset from the item's right edge, which is inside the border and
+        // the padding.
+        let beside = panel_rect.right() - HAIRLINE - sizes.menu_padding + sizes.submenu_offset;
         let x = if beside + sub_size.x <= window.right() {
             beside
         } else {
-            (panel_rect.left() - SPACE_1 - sub_size.x).max(window.left())
+            (panel_rect.left() + HAIRLINE + sizes.menu_padding - sizes.submenu_offset - sub_size.x)
+                .max(window.left())
         };
-        let y = (row_top - (SPACE_1 + HAIRLINE))
+        let y = (row_top - (sizes.menu_padding + HAIRLINE))
             .min(window.bottom() - sub_size.y)
             .max(window.top());
         let sub = Area::new(Id::unique(("menu", "sub")))

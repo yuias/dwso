@@ -37,14 +37,17 @@ pub struct SavedState {
     pub width: f32,
     pub height: f32,
     pub maximised: bool,
-    pub tree_width: f32,
+    /// `None` is the width that the density gives, as for the others below.
+    pub tree_width: Option<f32>,
     pub lower_height: Option<f32>,
     pub details_share: f32,
     pub details: bool,
     pub log: bool,
     pub name_column: Option<f32>,
-    /// Size, Downloaded, Progress, Elapsed, Remaining, Speed and Retries.
-    pub columns: [f32; 7],
+    /// Size, Downloaded, Progress, Elapsed, Remaining, Speed and Retries. A
+    /// number is a width that was dragged, which is also what an earlier version
+    /// wrote for every column; `null` is the width of the density.
+    pub columns: [Option<f32>; 7],
 }
 
 impl Default for SavedState {
@@ -104,8 +107,8 @@ impl SavedState {
         self.name_column = self
             .name_column
             .map(|width| within(width, NAME_MIN_WIDTH, MAX_EXTENT, NAME_MIN_WIDTH));
-        for (width, default) in self.columns.iter_mut().zip(defaults.columns) {
-            *width = within(*width, COLUMN_MIN_WIDTH, MAX_EXTENT, default);
+        for width in self.columns.iter_mut().flatten() {
+            *width = within(*width, COLUMN_MIN_WIDTH, MAX_EXTENT, COLUMN_MIN_WIDTH);
         }
         self
     }
@@ -184,13 +187,21 @@ mod tests {
             width: 900.0,
             height: 610.5,
             maximised: true,
-            tree_width: 240.0,
+            tree_width: Some(240.0),
             lower_height: Some(180.0),
             details_share: 0.25,
             details: false,
             log: true,
             name_column: Some(300.0),
-            columns: [80.0, 90.0, 100.0, 70.0, 75.0, 85.0, 60.0],
+            columns: [
+                Some(80.0),
+                Some(90.0),
+                None,
+                Some(70.0),
+                Some(75.0),
+                Some(85.0),
+                Some(60.0),
+            ],
         };
 
         save(&file(&dir), &state).unwrap();
@@ -222,6 +233,32 @@ mod tests {
     }
 
     #[test]
+    fn the_numbers_of_an_earlier_file_stay_and_the_defaults_follow_the_density() {
+        let dir = tempfile::tempdir().unwrap();
+        // An earlier version wrote a number for the tree and every column.
+        std::fs::write(
+            file(&dir),
+            r#"{"tree_width": 200, "columns": [80, 80, 120, 72, 72, 80, 56]}"#,
+        )
+        .unwrap();
+
+        let state = load(&file(&dir));
+
+        assert_eq!(state.tree_width, Some(200.0));
+        assert_eq!(
+            state.columns,
+            [80.0, 80.0, 120.0, 72.0, 72.0, 80.0, 56.0].map(Some)
+        );
+
+        // What was never dragged is written as `null`, so it follows the density.
+        let defaults = SavedState::default();
+        assert_eq!(defaults.tree_width, None);
+        assert_eq!(defaults.columns, [None; 7]);
+        let text = serde_json::to_string(&defaults).unwrap();
+        assert!(text.contains(r#""columns":[null,null,null,null,null,null,null]"#));
+    }
+
+    #[test]
     fn sizes_outside_what_the_window_can_show_are_clamped() {
         let dir = tempfile::tempdir().unwrap();
         std::fs::write(
@@ -235,12 +272,12 @@ mod tests {
 
         assert_eq!(state.width, MAX_EXTENT);
         assert_eq!(state.height, WINDOW_MIN_HEIGHT);
-        assert_eq!(state.tree_width, MAX_EXTENT);
+        assert_eq!(state.tree_width, Some(MAX_EXTENT));
         assert_eq!(state.lower_height, Some(0.0));
         assert_eq!(state.details_share, 1.0);
         assert_eq!(state.name_column, Some(NAME_MIN_WIDTH));
-        assert_eq!(state.columns[0], MAX_EXTENT);
-        assert_eq!(state.columns[1], COLUMN_MIN_WIDTH);
+        assert_eq!(state.columns[0], Some(MAX_EXTENT));
+        assert_eq!(state.columns[1], Some(COLUMN_MIN_WIDTH));
     }
 
     #[test]

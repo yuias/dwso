@@ -134,12 +134,18 @@ const REQUIRED_SHARED: &str = "font-ui font-log text-sm text-md text-lg leading-
     window-min-width window-min-height menu-bar-height toolbar-height icon-btn-size icon-size \
     control-height number-box-width row-height header-height summary-height \
     status-bar-height tab-height tree-width lower-height splitter-size progress-height \
-    scrollbar-width check-size menu-item-height menu-width dialog-width dialog-wide-width \
-    dialog-padding dialog-control-height dialog-button-height settings-width settings-height";
+    scrollbar-width check-size menu-item-height menu-width menu-padding menu-item-padding \
+    menu-item-gap menu-sep-inset menu-drop submenu-offset bar-padding bar-gap \
+    menu-bar-item-padding tool-sep-margin tool-label-margin pane-padding cell-padding cell-gap \
+    detail-padding-y detail-column-gap status-gap field-width log-row-height log-padding \
+    dialog-width dialog-wide-width dialog-padding dialog-control-height dialog-button-height \
+    col-size col-downloaded col-progress col-elapsed col-remaining col-speed col-retries \
+    settings-width settings-height";
 
-/// The size tokens that the density "comfortable" may write again: the heights of
-/// rows, bars and controls. Text sizes, spacing and colours stay as they are.
-const COMFORTABLE_TOKENS: &[&str] = &[
+/// The size tokens that the density "compact" writes again: the heights, the
+/// paddings and the gaps of rows, bars, menus and dialogs, and the columns of the
+/// list. Text sizes, the log and colours stay as they are.
+const DENSITY_TOKENS: &[&str] = &[
     "menu-bar-height",
     "toolbar-height",
     "icon-btn-size",
@@ -149,11 +155,43 @@ const COMFORTABLE_TOKENS: &[&str] = &[
     "summary-height",
     "status-bar-height",
     "tab-height",
+    "tree-width",
     "lower-height",
     "menu-item-height",
+    "menu-width",
+    "menu-padding",
+    "menu-item-padding",
+    "menu-item-gap",
+    "menu-sep-inset",
+    "menu-drop",
+    "submenu-offset",
+    "bar-padding",
+    "bar-gap",
+    "menu-bar-item-padding",
+    "tool-sep-margin",
+    "tool-label-margin",
+    "pane-padding",
+    "cell-padding",
+    "cell-gap",
+    "detail-padding-y",
+    "detail-column-gap",
+    "status-gap",
+    "dialog-padding",
     "dialog-control-height",
     "dialog-button-height",
+    "col-size",
+    "col-downloaded",
+    "col-progress",
+    "col-elapsed",
+    "col-remaining",
+    "col-speed",
+    "col-retries",
+    "settings-height",
 ];
+
+/// Tokens that measure a gap at the edge of a part: the compact density has the
+/// larger one, because a line that is inset less is longer.
+const INSET_TOKENS: &[&str] = &["menu-sep-inset"];
 
 const REQUIRED_COLOURS: &str = "frame chrome surface field well popup control selected \
     drop-target line border input-border scrollbar progress-track text muted faint accent \
@@ -344,8 +382,8 @@ fn token_problems(css: &str) -> Vec<String> {
         }
     }
 
-    if tokens.comfortable.is_empty() {
-        problems.push("the comfortable block holds no token".to_string());
+    if tokens.compact.is_empty() {
+        problems.push("the compact block holds no token".to_string());
     }
     let whole_px = re(r"^(\d+)px$");
     let px_value = |value: &str| -> Option<u32> {
@@ -353,32 +391,37 @@ fn token_problems(css: &str) -> Vec<String> {
             .captures(value)
             .and_then(|caps| caps[1].parse().ok())
     };
-    for (name, value) in &tokens.comfortable {
-        if !COMFORTABLE_TOKENS.contains(&name.as_str()) {
+    for (name, value) in &tokens.compact {
+        if !DENSITY_TOKENS.contains(&name.as_str()) {
             problems.push(format!(
-                "comfortable: --{name} is not a size that the density may change"
+                "compact: --{name} is not a size that the density may change"
             ));
             continue;
         }
-        let Some(compact) = tokens.shared.get(name) else {
-            problems.push(format!("comfortable: --{name} is not in :root"));
+        let Some(roomy) = tokens.shared.get(name) else {
+            problems.push(format!("compact: --{name} is not in :root"));
             continue;
         };
-        match (px_value(value), px_value(compact)) {
-            (Some(comfortable), Some(compact_px)) if comfortable < compact_px => {
+        // A part of the compact density never gets larger than the default's. An
+        // inset is the other way round: a smaller one is a longer line.
+        let inset = INSET_TOKENS.contains(&name.as_str());
+        match (px_value(value), px_value(roomy)) {
+            (Some(compact_px), Some(roomy_px)) if !inset && compact_px > roomy_px => {
                 problems.push(format!(
-                    "comfortable: --{name} is {value}, less than the compact {compact}"
+                    "compact: --{name} is {value}, more than the default {roomy}"
+                ));
+            }
+            (Some(compact_px), Some(roomy_px)) if inset && compact_px < roomy_px => {
+                problems.push(format!(
+                    "compact: --{name} is {value}, less than the default {roomy}"
                 ));
             }
             (Some(_), _) => {}
-            (None, _) => problems.push(format!("comfortable: --{name}: `{value}` is not whole px")),
+            (None, _) => problems.push(format!("compact: --{name}: `{value}` is not whole px")),
         }
     }
     // A part must fit in the bar or pane that holds it, in either density.
-    for (density, changed) in [
-        ("compact", None),
-        ("comfortable", Some(&tokens.comfortable)),
-    ] {
+    for (density, changed) in [("comfortable", None), ("compact", Some(&tokens.compact))] {
         let size = |name: &str| {
             changed
                 .and_then(|map| map.get(name))
@@ -906,9 +949,9 @@ fn parse_states(js: &str) -> Result<StateTable, String> {
         return Err("\"*\" must hold theme: [\"dark\", \"light\"]".to_string());
     }
     let densities = table.get("*").and_then(|keys| keys.get("density"));
-    if densities.map(Vec::as_slice) != Some(&["compact".to_string(), "comfortable".to_string()][..])
+    if densities.map(Vec::as_slice) != Some(&["comfortable".to_string(), "compact".to_string()][..])
     {
-        return Err("\"*\" must hold density: [\"compact\", \"comfortable\"]".to_string());
+        return Err("\"*\" must hold density: [\"comfortable\", \"compact\"]".to_string());
     }
     for (page, keys) in &table {
         if page != "*" && !page.ends_with(".html") {
@@ -963,7 +1006,7 @@ fn broken_link_problems(
 
 /// Every page except the index has its default state in both themes, every
 /// non-default value of every key in both themes, and its default state in the
-/// density "comfortable" in both themes. An item is `<page>`, `<page>#<key>` or
+/// density "compact" in both themes. An item is `<page>`, `<page>#<key>` or
 /// `<page>#density`; the numbers are the links found and wanted.
 fn state_items(
     table: &StateTable,
@@ -1027,17 +1070,17 @@ fn state_items(
     items
 }
 
-/// A link in the density "comfortable" shows the default state of a page: the
-/// other states are checked in the first density only.
+/// A link in the density "compact" shows the default state of a page: the
+/// other states are checked in the default density only.
 fn density_link_problems(
     table: &StateTable,
     links: &[(String, BTreeMap<String, String>)],
 ) -> Vec<String> {
-    let comfortable = &table["*"]["density"][1];
+    let other = &table["*"]["density"][1];
     links
         .iter()
         .filter(|(page, params)| {
-            params.get("density") == Some(comfortable)
+            params.get("density") == Some(other)
                 && table.get(page).is_some_and(|keys| {
                     params.iter().any(|(k, v)| {
                         k != "theme"
@@ -1047,7 +1090,7 @@ fn density_link_problems(
                 })
         })
         .map(|(page, params)| {
-            format!("index.html links {page} in the density {comfortable} with {params:?}, not its default state")
+            format!("index.html links {page} in the density {other} with {params:?}, not its default state")
         })
         .collect()
 }
@@ -1985,7 +2028,7 @@ fn self_test_token_rules_fail_on_a_bad_file() {
         "not whole px",
     );
     assert_caught(
-        &token_problems(&changed(&css, "--tab-height: 28px;", "")),
+        &token_problems(&changed(&css, "--tab-height: 36px;", "")),
         "--tab-height is missing",
     );
     assert_caught(
@@ -2000,24 +2043,33 @@ fn self_test_token_rules_fail_on_a_bad_file() {
         )),
         "--hover must be translucent",
     );
-    // The density block: a smaller value, a size it may not change, a fraction, a
+    // The density block: a larger value, a size it may not change, a fraction, a
     // part that no longer fits in its bar, and an unknown block name
     assert_caught(
-        &token_problems(&changed(&css, "--row-height: 26px", "--row-height: 20px")),
-        "less than the compact",
+        &token_problems(&changed(&css, "--row-height: 22px", "--row-height: 40px")),
+        "more than the default",
     );
     assert_caught(
-        &token_problems(&changed(&css, "--row-height: 26px", "--text-md: 26px")),
+        &token_problems(&changed(&css, "--row-height: 22px", "--text-md: 22px")),
         "not a size that the density may change",
     );
+    // An inset is the one size that the compact density has larger
     assert_caught(
-        &token_problems(&changed(&css, "--row-height: 26px", "--row-height: 26.5px")),
+        &token_problems(&changed(
+            &css,
+            "--menu-sep-inset: 0px",
+            "--menu-sep-inset: 8px",
+        )),
+        "less than the default",
+    );
+    assert_caught(
+        &token_problems(&changed(&css, "--row-height: 22px", "--row-height: 22.5px")),
         "not whole px",
     );
     assert_caught(
         &token_problems(&changed(
             &css,
-            "--header-height: 28px",
+            "--header-height: 32px",
             "--header-height: 24px",
         )),
         "does not fit in --header-height",
@@ -2025,7 +2077,7 @@ fn self_test_token_rules_fail_on_a_bad_file() {
     assert_caught(
         &token_problems(&changed(
             &css,
-            ":root[data-density='comfortable'] {",
+            ":root[data-density='compact'] {",
             ":root[data-density='cosy'] {",
         )),
         "unexpected block",
@@ -2204,7 +2256,7 @@ fn self_test_an_intent_without_a_control_is_found() {
 fn self_test_a_state_without_a_link_is_found() {
     let js = r#"
 const STATES = {
-  "*": { "theme": ["dark", "light"], "density": ["compact", "comfortable"] },
+  "*": { "theme": ["dark", "light"], "density": ["comfortable", "compact"] },
   "index.html": {},
   "main.html": {
     "dialog": ["none", "add"]
@@ -2218,8 +2270,8 @@ const STATES = {
         link("light", ""),
         link("dark", "&dialog=add"),
         link("light", "&dialog=add"),
-        link("dark", "&density=comfortable"),
-        link("light", "&density=comfortable"),
+        link("dark", "&density=compact"),
+        link("light", "&density=compact"),
     ]
     .concat();
     assert_clean(unmet_problems(
@@ -2231,8 +2283,8 @@ const STATES = {
         link("dark", ""),
         link("light", ""),
         link("dark", "&dialog=add"),
-        link("dark", "&density=comfortable"),
-        link("light", "&density=comfortable"),
+        link("dark", "&density=compact"),
+        link("light", "&density=compact"),
     ]
     .concat();
     let items = state_items(&table, &index_links(&without_light));
@@ -2241,7 +2293,7 @@ const STATES = {
         "state main.html#dialog is missing (1 of 2)",
     );
 
-    // The roomier density needs its own link for the default state
+    // The denser density needs its own link for the default state
     let without_density = [
         link("dark", ""),
         link("light", ""),
@@ -2256,14 +2308,14 @@ const STATES = {
         ),
         "state main.html#density is missing (0 of 2)",
     );
-    // A dialog in the roomier density is not wanted, and does not count either
-    let dialog_in_comfort = [
-        link("dark", "&dialog=add&density=comfortable"),
-        link("light", "&dialog=add&density=comfortable"),
+    // A dialog in the denser density is not wanted, and does not count either
+    let dialog_in_compact = [
+        link("dark", "&dialog=add&density=compact"),
+        link("light", "&dialog=add&density=compact"),
     ]
     .concat();
     assert_caught(
-        &density_link_problems(&table, &index_links(&dialog_in_comfort)),
+        &density_link_problems(&table, &index_links(&dialog_in_compact)),
         "not its default state",
     );
     assert_clean(density_link_problems(&table, &index_links(&complete)));
@@ -2282,7 +2334,7 @@ const STATES = {
     // The table itself must be well formed
     assert!(parse_states(&js.replace("\"dark\", \"light\"", "\"light\", \"dark\"")).is_err());
     assert!(
-        parse_states(&js.replace(", \"density\": [\"compact\", \"comfortable\"]", "")).is_err()
+        parse_states(&js.replace(", \"density\": [\"comfortable\", \"compact\"]", "")).is_err()
     );
     assert!(parse_states(&js.replace("[\"none\", \"add\"]", "[\"none\", \"none\"]")).is_err());
     assert!(parse_states(&js.replace("\"dialog\"", "\"theme\"")).is_err());

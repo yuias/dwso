@@ -34,7 +34,7 @@ timeout_secs = 0
 
 [gui]
 theme = "dark"
-density = "comfortable"
+density = "compact"
 on_close = "tray"
 font_family = "Segoe UI"
 font_size = 14

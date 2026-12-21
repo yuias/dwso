@@ -7,7 +7,7 @@ use crate::gui::icons::{self, Icon};
 use crate::gui::notice;
 use crate::gui::parts;
 use crate::gui::style::tokens::{
-    HAIRLINE, ICON_SIZE, MENU_WIDTH, RADIUS_MD, SPACE_2, SPACE_3, SPACE_4, SPACE_6,
+    FIELD_WIDTH, HAIRLINE, ICON_SIZE, RADIUS_MD, SPACE_2, SPACE_3, SPACE_6,
 };
 use crate::ui::queue_view::QueueView;
 use crate::ui::snapshot::{Row, Snapshot};
@@ -59,13 +59,14 @@ pub fn running(snapshot: &Snapshot) -> (usize, f64) {
 pub fn summary(ui: &mut Ui, rect: Rect, frame: &mut Frame<'_>) {
     let (snapshot, look) = (frame.snapshot, frame.look);
     let p = look.palette;
+    let pane_padding = look.sizes.pane_padding;
     let t = &*snapshot.translator;
     let history = frame.state.view == QueueView::History;
     let font = parts::body_font(ui);
     let painter = ui.painter().clone();
     let shown = frame.state.shown_rows(snapshot);
 
-    let mut x = rect.left() + SPACE_3;
+    let mut x = rect.left() + pane_padding;
     for (label, count) in counts(&shown, history) {
         for (text, colour, gap) in [
             (t.t(label), p.muted, SPACE_2),
@@ -84,8 +85,8 @@ pub fn summary(ui: &mut Ui, rect: Rect, frame: &mut Frame<'_>) {
 
     // The search field is at the end of the line, a little lower than the line
     // so that it keeps a gap to the one above and below.
-    let right = rect.right() - SPACE_3;
-    let width = MENU_WIDTH
+    let right = rect.right() - pane_padding;
+    let width = FIELD_WIDTH
         .min(right - x)
         .max(SEARCH_MIN_WIDTH)
         .min(right - rect.left());
@@ -137,6 +138,7 @@ pub fn summary(ui: &mut Ui, rect: Rect, frame: &mut Frame<'_>) {
 pub fn status(ui: &mut Ui, rect: Rect, frame: &mut Frame<'_>) {
     let (snapshot, look) = (frame.snapshot, frame.look);
     let p = look.palette;
+    let (pane_padding, gap) = (look.sizes.pane_padding, look.sizes.status_gap);
     let t = &*snapshot.translator;
     let font = parts::body_font(ui);
     let painter = ui.painter().clone();
@@ -180,8 +182,8 @@ pub fn status(ui: &mut Ui, rect: Rect, frame: &mut Frame<'_>) {
     };
     let separators = laid.len() - 1;
     let total: f32 =
-        (0..laid.len()).map(width_of).sum::<f32>() + separators as f32 * (HAIRLINE + 2.0 * SPACE_4);
-    let mut x = (rect.right() - SPACE_3 - total).max(rect.left());
+        (0..laid.len()).map(width_of).sum::<f32>() + separators as f32 * (HAIRLINE + 2.0 * gap);
+    let mut x = (rect.right() - pane_padding - total).max(rect.left());
     let group_left = x;
 
     let mut clicked_undo = false;
@@ -218,13 +220,13 @@ pub fn status(ui: &mut Ui, rect: Rect, frame: &mut Frame<'_>) {
         parts::paint_text(&painter, value, value_at, Align::Min);
         x += width;
         if index < separators {
-            x += SPACE_4;
+            x += gap;
             let line = Rect::from_center_size(
                 pos2(x + HAIRLINE / 2.0, rect.center().y),
                 vec2(HAIRLINE, ICON_SIZE),
             );
             painter.rect_filled(line, 0.0, p.border.to_color32());
-            x += HAIRLINE + SPACE_4;
+            x += HAIRLINE + gap;
         }
     }
 
@@ -237,8 +239,8 @@ pub fn status(ui: &mut Ui, rect: Rect, frame: &mut Frame<'_>) {
             .find(|folder| folder.id == drag.folder)
     });
     if let Some(folder) = drop_target {
-        let end = group_left - SPACE_4;
-        let start = rect.left() + SPACE_3;
+        let end = group_left - gap;
+        let start = rect.left() + pane_padding;
         if end > start + ICON_SIZE + SPACE_3 {
             let colour = p.accent_text.to_color32();
             icons::paint(
@@ -256,17 +258,17 @@ pub fn status(ui: &mut Ui, rect: Rect, frame: &mut Frame<'_>) {
                 colour,
                 Rect::from_min_max(
                     pos2(text_start, rect.top()),
-                    pos2((end - SPACE_3).max(text_start), rect.bottom()),
+                    pos2((end - pane_padding).max(text_start), rect.bottom()),
                 ),
                 Align::Min,
             );
         }
     } else if let Some(notice) = &frame.state.notice {
         let message = notice::text(t, notice);
-        let end = group_left - SPACE_4;
+        let end = group_left - gap;
         if !message.is_empty() && end > rect.left() {
             let error = notice.is_error();
-            let mut start = rect.left() + SPACE_3;
+            let mut start = rect.left() + pane_padding;
             let colour = if error { p.error } else { p.text }.to_color32();
             if error {
                 // The fill reaches to the edge of the window.
@@ -282,7 +284,7 @@ pub fn status(ui: &mut Ui, rect: Rect, frame: &mut Frame<'_>) {
             }
             let area = Rect::from_min_max(
                 pos2(start, rect.top()),
-                pos2((end - SPACE_3).max(start), rect.bottom()),
+                pos2((end - pane_padding).max(start), rect.bottom()),
             );
             parts::tipped_text(
                 ui,

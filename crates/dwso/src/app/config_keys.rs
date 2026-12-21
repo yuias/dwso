@@ -260,7 +260,7 @@ mod tests {
             ("scripts.directory", "my_scripts", "my_scripts"),
             ("scripts.timeout_secs", "12", "12"),
             ("gui.theme", "dark", "dark"),
-            ("gui.density", "comfortable", "comfortable"),
+            ("gui.density", "compact", "compact"),
             ("gui.on_close", "tray", "tray"),
             ("gui.font_family", "Segoe UI", "Segoe UI"),
             ("gui.font_size", "14", "14"),

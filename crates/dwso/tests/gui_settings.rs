@@ -1197,7 +1197,7 @@ fn a_refusal_of_a_folder_shows_its_text_at_the_field_of_that_folder() {
     let limit = harness
         .get_by_role_and_label(Role::TextInput, "Max Concurrent")
         .rect();
-    assert_eq!(limit.height().round(), 24.0);
+    assert_eq!(limit.height().round(), 28.0);
     assert!(message.rect.top() >= limit.bottom());
     assert_eq!(draft_folder(&harness, "k3").name, "default");
 }
@@ -1364,17 +1364,33 @@ fn screens() {
             theme: theme.to_string(),
             ..Gui::default()
         };
-        let comfortable = Gui {
-            density: "comfortable".to_string(),
+        let compact = Gui {
+            density: "compact".to_string(),
             ..gui.clone()
         };
         shoot(
-            &format!("theme-{theme}_density-comfortable"),
+            &format!("theme-{theme}_density-compact"),
             page,
-            comfortable,
+            compact.clone(),
             "en",
             None,
             "",
+        );
+        shoot(
+            &format!("theme-{theme}_tab-folders_density-compact"),
+            page,
+            compact.clone(),
+            "en",
+            Some("Folders"),
+            "folders",
+        );
+        shoot(
+            &format!("small-{theme}_tab-folders_density-compact"),
+            small,
+            compact,
+            "en",
+            Some("Folders"),
+            "folders",
         );
         shoot(
             &format!("small-{theme}"),

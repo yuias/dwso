@@ -350,7 +350,7 @@
 
 .menu {
   width: var(--menu-width);
-  padding: var(--space-1);
+  padding: var(--menu-padding);
   background: var(--popup);
   border: var(--hairline) solid var(--border);
   border-radius: var(--radius-lg);
@@ -360,9 +360,9 @@
   position: relative;
   display: flex;
   align-items: center;
-  gap: var(--space-3);
+  gap: var(--menu-item-gap);
   height: var(--menu-item-height);
-  padding: 0 var(--space-3);
+  padding: 0 var(--menu-item-padding);
   border-radius: var(--radius-md);
   color: var(--text);
   white-space: nowrap;
@@ -410,7 +410,7 @@
 }
 .menu-sep {
   height: var(--hairline);
-  margin: var(--space-1) var(--space-2);
+  margin: var(--menu-padding) calc(var(--menu-sep-inset) - var(--menu-padding));
   background: var(--border);
 }
 /* A menu of a window page floats over the panes, so it is placed by its
@@ -427,7 +427,7 @@
   display: flex;
 }
 .menu-anchor > .menu {
-  top: calc(100% + var(--space-1));
+  top: calc(100% + var(--menu-drop));
   left: 0;
 }
 .menu-anchor:has(> .menu:not([hidden])) > .menu-bar-item {
@@ -435,8 +435,8 @@
   box-shadow: inset 0 0 0 var(--hairline) var(--muted);
 }
 .menu-item > .menu {
-  top: calc((var(--space-1) + var(--hairline)) * -1);
-  left: calc(100% + var(--space-1));
+  top: calc((var(--menu-padding) + var(--hairline)) * -1);
+  left: calc(100% + var(--submenu-offset));
 }
 
 /* ------------------------------------------------- menu bar, toolbar */
@@ -444,14 +444,14 @@
 .menu-bar {
   display: flex;
   align-items: center;
-  gap: var(--space-1);
+  gap: var(--bar-gap);
   height: var(--menu-bar-height);
-  padding: 0 var(--space-2);
+  padding: 0 var(--bar-padding);
   background: var(--chrome);
 }
 .menu-bar-item {
   height: var(--control-height);
-  padding: 0 var(--space-4);
+  padding: 0 var(--menu-bar-item-padding);
   border-radius: var(--radius-md);
   color: var(--text);
 }
@@ -467,9 +467,9 @@
 .toolbar {
   display: flex;
   align-items: center;
-  gap: var(--space-1);
+  gap: var(--bar-gap);
   height: var(--toolbar-height);
-  padding: 0 var(--space-2);
+  padding: 0 var(--bar-padding);
   background: var(--chrome);
   box-shadow: inset 0 var(--hairline) 0 var(--line);
 }
@@ -477,14 +477,14 @@
   flex: none;
   width: var(--hairline);
   height: var(--icon-size);
-  margin: 0 var(--space-2);
+  margin: 0 var(--tool-sep-margin);
   background: var(--border);
 }
 .tool-spacer {
   flex: 1;
 }
 .tool-label {
-  margin: 0 var(--space-1) 0 var(--space-2);
+  margin: 0 var(--tool-label-margin) 0 var(--space-2);
   color: var(--muted);
 }
 
@@ -566,7 +566,7 @@
   align-items: center;
   gap: var(--space-3);
   height: var(--header-height);
-  padding: 0 var(--space-3);
+  padding: 0 var(--space-3) 0 var(--pane-padding);
   color: var(--muted);
   font-weight: var(--weight-strong);
   box-shadow: inset 0 calc(var(--hairline) * -1) 0 var(--line);
@@ -587,10 +587,10 @@
 .folder-row {
   display: flex;
   align-items: center;
-  gap: var(--space-3);
+  gap: var(--cell-gap);
   flex: none;
   height: var(--row-height);
-  padding: 0 var(--space-3);
+  padding: 0 var(--pane-padding);
   color: var(--text);
   text-align: left;
 }
@@ -634,7 +634,7 @@
   align-items: center;
   gap: var(--space-6);
   height: var(--summary-height);
-  padding: 0 var(--space-3);
+  padding: 0 var(--pane-padding);
   background: var(--chrome);
   box-shadow: inset 0 calc(var(--hairline) * -1) 0 var(--line);
 }
@@ -648,7 +648,7 @@
 /* The search field of the History view sits at the end of the line; it is
    shorter than a workspace field so it keeps a gap to the line above and below */
 .summary .field {
-  width: var(--menu-width);
+  width: var(--field-width);
   height: calc(var(--summary-height) - var(--space-2));
   margin-left: auto;
 }
@@ -689,7 +689,7 @@
 .col {
   position: relative;
   min-width: 0;
-  padding: 0 var(--space-3);
+  padding: 0 var(--cell-padding);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -699,8 +699,11 @@
   height: 100%;
   display: flex;
   align-items: center;
-  padding: 0 var(--space-3);
+  padding: 0 var(--cell-padding);
   white-space: nowrap;
+}
+.header-cell:first-child {
+  padding-left: var(--pane-padding);
 }
 .header-cell[data-align='end'] {
   justify-content: flex-end;
@@ -754,9 +757,9 @@
 .name-cell {
   display: flex;
   align-items: center;
-  gap: var(--space-3);
+  gap: var(--cell-gap);
   min-width: 0;
-  padding: 0 var(--space-3);
+  padding: 0 var(--pane-padding);
 }
 .name-text {
   min-width: 0;
@@ -773,7 +776,7 @@
   align-items: center;
   gap: var(--space-3);
   min-width: 0;
-  padding: 0 var(--space-3);
+  padding: 0 var(--cell-padding);
 }
 .progress-cell .percent {
   min-width: 5ch;
@@ -851,9 +854,9 @@
 .detail-grid {
   display: grid;
   grid-template-columns: auto minmax(0, 1fr) auto minmax(0, 1fr);
-  column-gap: var(--space-4);
+  column-gap: var(--detail-column-gap);
   align-items: center;
-  padding: var(--space-2) var(--space-3);
+  padding: var(--detail-padding-y) var(--pane-padding);
 }
 .detail-label {
   color: var(--muted);
@@ -889,7 +892,7 @@
   gap: var(--space-3);
   height: var(--row-height);
   margin: var(--space-1) 0;
-  padding: 0 var(--space-3);
+  padding: 0 var(--pane-padding);
   background: var(--error-soft);
   border-radius: var(--radius-md);
   color: var(--muted);
@@ -906,14 +909,17 @@
 .log {
   position: relative;
   flex: 1;
+  min-height: 0;
+  padding: var(--log-padding) 0;
+  overflow: hidden;
   font-family: var(--font-log);
 }
 .log-line {
   display: flex;
   align-items: center;
   gap: var(--space-4);
-  height: var(--row-height);
-  padding: 0 var(--space-3);
+  height: var(--log-row-height);
+  padding: 0 var(--pane-padding);
   white-space: nowrap;
 }
 .log-time {
@@ -949,9 +955,9 @@
 .status-bar {
   display: flex;
   align-items: center;
-  gap: var(--space-4);
+  gap: var(--status-gap);
   height: var(--status-bar-height);
-  padding: 0 var(--space-3);
+  padding: 0 var(--pane-padding);
   background: var(--chrome);
   box-shadow: inset 0 var(--hairline) 0 var(--line);
   white-space: nowrap;
@@ -967,8 +973,8 @@
   text-overflow: ellipsis;
 }
 .status-notice[data-kind='error'] {
-  margin-left: calc(var(--space-3) * -1);
-  padding: 0 var(--space-3);
+  margin-left: calc(var(--pane-padding) * -1);
+  padding: 0 var(--pane-padding);
   background: var(--error-soft);
   color: var(--error);
 }
@@ -1212,7 +1218,7 @@ button.status-item:is(:active, [data-force='press']) {
 }
 .setting-control > .select {
   flex: none;
-  width: calc(var(--menu-width) * 5 / 4);
+  width: calc(var(--field-width) * 5 / 4);
 }
 .setting-control > .select-narrow {
   width: calc(var(--number-box-width) * 5 / 2);

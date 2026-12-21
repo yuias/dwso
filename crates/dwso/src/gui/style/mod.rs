@@ -17,8 +17,8 @@ use egui::{
     Theme, ThemePreference, Visuals, emath, vec2,
 };
 use tokens::{
-    DARK, DIALOG_PADDING, FOCUS_RING, HAIRLINE, LIGHT, Palette, RADIUS_LG, RADIUS_MD,
-    SCROLLBAR_WIDTH, SPACE_2, SPACE_3, Sizes, TEXT_LG, TEXT_MD, TEXT_SM,
+    DARK, FOCUS_RING, HAIRLINE, LIGHT, Palette, RADIUS_LG, RADIUS_MD, SCROLLBAR_WIDTH, SPACE_2,
+    SPACE_3, Sizes, TEXT_LG, TEXT_MD, TEXT_SM,
 };
 
 /// What every part reads: the colours of the theme in use and the sizes of the
@@ -243,7 +243,7 @@ pub fn build(theme: Theme, sizes: &Sizes, font_size: f32) -> Style {
         wrap_mode: None,
         spacing: Spacing {
             item_spacing: vec2(SPACE_2, SPACE_2),
-            window_margin: Margin::same(DIALOG_PADDING as i8),
+            window_margin: Margin::same(sizes.dialog_padding as i8),
             // The inner margin of a `TextEdit`: the padding of a field. Its
             // height is `interact_size.y`; the line of text is shorter.
             button_padding: vec2(SPACE_3, 0.0),

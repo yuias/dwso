@@ -33,8 +33,8 @@ pub struct Tokens {
     pub shared: BTreeMap<String, String>,
     pub dark: BTreeMap<String, String>,
     pub light: BTreeMap<String, String>,
-    /// The sizes of the density "comfortable", which replace the ones of `shared`.
-    pub comfortable: BTreeMap<String, String>,
+    /// The sizes of the density "compact", which replace the ones of `shared`.
+    pub compact: BTreeMap<String, String>,
 }
 
 /// `tokens.css` has four blocks and holds only `--name: value;` lines.
@@ -50,7 +50,7 @@ pub fn parse_tokens(css: &str) -> Result<Tokens, String> {
             ":root" => &mut tokens.shared,
             ":root[data-theme='dark']" => &mut tokens.dark,
             ":root[data-theme='light']" => &mut tokens.light,
-            ":root[data-density='comfortable']" => &mut tokens.comfortable,
+            ":root[data-density='compact']" => &mut tokens.compact,
             other => return Err(format!("tokens.css has an unexpected block `{other}`")),
         };
         if !seen_blocks.insert(selector.clone()) {
@@ -77,7 +77,7 @@ pub fn parse_tokens(css: &str) -> Result<Tokens, String> {
         return Err("tokens.css has text outside its blocks".to_string());
     }
     if seen_blocks.len() != 4 {
-        return Err("tokens.css needs the blocks :root, dark, light and comfortable".to_string());
+        return Err("tokens.css needs the blocks :root, dark, light and compact".to_string());
     }
     Ok(tokens)
 }

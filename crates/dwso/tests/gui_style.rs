@@ -14,8 +14,7 @@ mod offscreen;
 use dwso::app::config::Gui;
 use dwso::gui::icons::{self, Icon};
 use dwso::gui::style::tokens::{
-    CH, COLUMN_DOWNLOADED, COLUMN_ELAPSED, COLUMN_PROGRESS, COLUMN_REMAINING, COLUMN_RETRIES,
-    COLUMN_SIZE, COLUMN_SPEED, DARK, FACT_LABEL_WIDTH, KEY_COLUMN_WIDTH, LIGHT, LOG_LEVEL_WIDTH,
+    CH, DARK, FACT_LABEL_WIDTH, KEY_COLUMN_WIDTH, LIGHT, LOG_LEVEL_WIDTH, LOG_ROW_HEIGHT,
     PERCENT_WIDTH, ROW_NOTES_WIDTH, SETTING_CARD_LABEL_WIDTH, SETTING_LABEL_WIDTH,
     SETTING_SLOT_WIDTH, SETTINGS_FOLDERS_WIDTH, SHARED, SPACE_4, Shared, Sizes, TEXT_MD,
 };
@@ -120,15 +119,15 @@ fn parity(css: &str) -> Vec<String> {
         }
     }
 
-    // The density block: the compact value is in `:root`, the comfortable one
-    // replaces it. The thirteen are the same set in the program and in the CSS.
+    // The density block: the comfortable value, the default, is in `:root` and the
+    // compact one replaces it. They are the same set in the program and in the CSS.
     let compact = token_sizes("compact").tokens();
     let comfortable = token_sizes("comfortable").tokens();
     for ((name, compact), (_, comfortable)) in compact.iter().zip(&comfortable) {
         mirrored.insert(name.to_string());
         for (block, map, value) in [
-            (":root", &tokens.shared, compact),
-            ("comfortable", &tokens.comfortable, comfortable),
+            (":root", &tokens.shared, comfortable),
+            ("compact", &tokens.compact, compact),
         ] {
             match map.get(*name).and_then(|t| t.strip_suffix("px")) {
                 Some(text) if text.parse().is_ok_and(|n| close(*value, n)) => {}
@@ -138,7 +137,7 @@ fn parity(css: &str) -> Vec<String> {
             }
         }
     }
-    for name in tokens.comfortable.keys() {
+    for name in tokens.compact.keys() {
         if !compact.iter().any(|(sized, _)| sized == name) {
             problems.push(format!(
                 "--{name} is in the density block and has no mirror"
@@ -261,8 +260,10 @@ fn parity_fails_on_a_changed_copy_of_the_css() {
     assert_caught(&parity(&hue), "dark --accent");
     assert_caught(&colours_agree(&hue), "dark --accent");
 
-    let comfortable = changed(&css, "--row-height: 26px;", "--row-height: 27px;");
-    assert_caught(&parity(&comfortable), "--row-height in comfortable");
+    let comfortable = changed(&css, "--row-height: 30px;", "--row-height: 31px;");
+    assert_caught(&parity(&comfortable), "--row-height in :root");
+    let compact = changed(&css, "--row-height: 22px;", "--row-height: 23px;");
+    assert_caught(&parity(&compact), "--row-height in compact");
 
     let extra_size = changed(
         &css,
@@ -278,8 +279,8 @@ fn parity_fails_on_a_changed_copy_of_the_css() {
     assert_caught(&parity(&extra_colour), "light --extra-colour has no mirror");
     let extra_density = changed(
         &css,
-        "--row-height: 26px;",
-        "--row-height: 26px; --extra-density: 3px;",
+        "--row-height: 22px;",
+        "--row-height: 22px; --extra-density: 3px;",
     );
     assert_caught(
         &parity(&extra_density),
@@ -290,8 +291,26 @@ fn parity_fails_on_a_changed_copy_of_the_css() {
     assert_caught(&parity(&missing), "--selection-bar, which is no token");
 }
 
+/// The heights that hold a line of text.
+const GROWING: [&str; 12] = [
+    "menu-bar-height",
+    "toolbar-height",
+    "icon-btn-size",
+    "control-height",
+    "row-height",
+    "header-height",
+    "summary-height",
+    "status-bar-height",
+    "tab-height",
+    "menu-item-height",
+    "dialog-control-height",
+    "dialog-button-height",
+];
+
 /// Every line height that holds text grows by the difference of the font
-/// sizes, in both densities, and the log rows follow the log font alone.
+/// sizes, in both densities; paddings, gaps, widths and the lower pane keep
+/// their values; and the log rows follow the log font alone, as far from
+/// the density as from the interface font.
 #[test]
 fn the_heights_that_hold_text_grow_with_the_font() {
     for density in ["compact", "comfortable"] {
@@ -300,19 +319,25 @@ fn the_heights_that_hold_text_grow_with_the_font() {
             let grown = Sizes::new(&gui(density, font_size, 12));
             let by = font_size as f32 - TEXT_MD;
             for ((name, base), (_, now)) in base.iter().zip(grown.tokens()) {
-                let expected = if *name == "lower-height" {
-                    *base
-                } else {
+                let expected = if GROWING.contains(name) {
                     base + by
+                } else {
+                    *base
                 };
                 assert_eq!(now, expected, "{density} {font_size} --{name}");
             }
-            assert_eq!(grown.log_row_height, token_sizes(density).row_height);
+            assert_eq!(grown.log_row_height, LOG_ROW_HEIGHT);
         }
         let log = Sizes::new(&gui(density, 12, 20));
-        assert_eq!(log.log_row_height, token_sizes(density).row_height + 8.0);
-        assert_eq!(log.row_height, token_sizes(density).row_height);
+        assert_eq!(log.log_row_height, LOG_ROW_HEIGHT + 8.0);
+        assert_eq!(log.tokens(), token_sizes(density).tokens());
     }
+    assert!(GROWING.iter().all(|name| {
+        token_sizes("compact")
+            .tokens()
+            .iter()
+            .any(|(token, _)| token == name)
+    }));
 }
 
 /// The text of a block of `css` with the selector `selector`.
@@ -404,27 +429,27 @@ fn the_widths_in_ch_and_the_columns_of_the_list_are_the_mocks() {
         "a width in ch has no mirror, or a mirror has no width"
     );
 
-    // `--x-cols` of the list: the name takes the rest, then these.
+    // `--x-cols` of the list: the name takes the rest, then the seven tokens of
+    // the density, which `parity` compares with the mirror.
     let main = mock_file("main.html");
-    let columns = re(r#"--x-cols: minmax\(0, 1fr\)((?: \d+px)+)""#)
+    let columns = re(r#"--x-cols: minmax\(0, 1fr\)((?: var\(--col-[a-z]+\))+)""#)
         .captures(&main)
         .expect("the list of main.html has --x-cols");
-    let widths: Vec<f32> = columns[1]
+    let names: Vec<&str> = columns[1]
         .split_whitespace()
-        .map(|w| w.trim_end_matches("px").parse().unwrap())
+        .map(|name| name.trim_start_matches("var(--").trim_end_matches(')'))
+        .collect();
+    let tokens = token_sizes("comfortable").tokens();
+    let columns: Vec<&str> = tokens
+        .iter()
+        .map(|(name, _)| *name)
+        .filter(|name| name.starts_with("col-"))
         .collect();
     assert_eq!(
-        widths,
-        [
-            COLUMN_SIZE,
-            COLUMN_DOWNLOADED,
-            COLUMN_PROGRESS,
-            COLUMN_ELAPSED,
-            COLUMN_REMAINING,
-            COLUMN_SPEED,
-            COLUMN_RETRIES
-        ]
+        names, columns,
+        "the list of main.html names the columns in the order of the mirror"
     );
+    assert_eq!(names.len(), 7);
 }
 
 // ------------------------------------------------------------- the style
@@ -590,7 +615,7 @@ fn the_look_follows_the_settings_and_the_windows_theme_without_building_each_fra
     log.log_font_size = 16;
     assert!(state.update(&ctx, &log, None));
     assert!(std::sync::Arc::ptr_eq(&ctx.style_of(Theme::Light), &before));
-    assert_eq!(state.look().sizes.log_row_height, 26.0 + 4.0);
+    assert_eq!(state.look().sizes.log_row_height, LOG_ROW_HEIGHT + 4.0);
 }
 
 /// The sizes that the look gives with the fonts of the window installed, the

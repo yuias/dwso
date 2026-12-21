@@ -44,56 +44,117 @@
   --window-min-width: 720px; /* smallest window width */
   --window-min-height: 480px; /* smallest window height */
 
-  /* Part sizes: the workspace is dense, the dialogs a little roomier. */
-  --menu-bar-height: 28px; /* the row of File, Edit, View, Run, Help */
-  --toolbar-height: 36px; /* an icon button with a 4 px margin */
-  --icon-btn-size: 28px; /* a toolbar button: the 16 px icon with a 6 px margin */
+  /*
+   * Part sizes. A size that follows the density is written here for the
+   * density "comfortable", the default: roomy rows, bars, menus and dialogs,
+   * as in the Windows 11 interface. The density "compact" writes it again in
+   * the block below.
+   */
+  --menu-bar-height: 36px; /* the row of File, Edit, View, Run, Help: the 28 px control with 4 px above and below */
+  --toolbar-height: 48px; /* holds the 36 px icon button with 6 px above and below */
+  --icon-btn-size: 36px; /* a toolbar button: the 16 px icon with a 10 px margin */
   --icon-size: 16px; /* the grid of the drawn icons */
-  --control-height: 24px; /* a field, select or small button in the workspace. 12 px text needs the room above and below */
+  --control-height: 28px; /* a field, select or small button in the workspace; 12 px text needs the room above and below, and the control stays inside the menu bar and the pane title */
   --number-box-width: 56px; /* the box with the number of simultaneous downloads */
-  --row-height: 22px; /* a list, tree or log row */
-  --header-height: 24px; /* the column header of the list */
-  --summary-height: 24px; /* the summary line above the list */
-  --status-bar-height: 24px; /* the bar at the bottom */
-  --tab-height: 28px; /* a tab with room for its underline */
-  --tree-width: 200px; /* the folder tree at the default size */
-  --lower-height: 200px; /* the details and log pane at the default size: the details hold an error box and six rows, the log shows eight lines */
+  --row-height: 30px; /* a list or tree row: 12 px text with 9 px above and below */
+  --header-height: 32px; /* the column header and the pane title; holds the 28 px close button */
+  --summary-height: 36px; /* the summary line above the list, as high as the menu bar */
+  --status-bar-height: 32px; /* the bar at the bottom, as high as the column header */
+  --tab-height: 36px; /* a tab with room for its underline */
+  --tree-width: 216px; /* the folder tree at the default size: the wider paddings still leave the room of a name */
+  --lower-height: 264px; /* the details and log pane at the default size: the title, the details with an error box and six rows of 30 px, and the padding below them */
   --splitter-size: 5px; /* the hit area of a splitter; its line is one hairline */
   --progress-height: 10px; /* the bar in the Progress column */
   --scrollbar-width: 10px; /* the thickness of a scrollbar */
   --check-size: 14px; /* a check box */
-  --menu-item-height: 24px; /* one menu row */
-  --menu-width: 240px; /* fits the longest label with its shortcut key */
+  --menu-item-height: 32px; /* one menu row, as in the Windows 11 menus */
+  --menu-width: 288px; /* the longest label with its shortcut key, and the wider paddings */
+  --menu-padding: 6px; /* the space between a menu's edge and its rows, in which the fill of a hovered row is inset from the edge */
+  --menu-item-padding: 16px; /* each side of the text of a menu row; with the menu padding the text starts 22 px from the edge of the menu, and a shortcut key ends as far from the other */
+  --menu-item-gap: 12px; /* between the check mark, the label and the shortcut key */
+  --menu-sep-inset: 0px; /* from the menu's edge to the end of a separator: it reaches from edge to edge, as in the Windows 11 menus */
+  --menu-drop: 4px; /* from the menu bar item to the menu below it */
+  --submenu-offset: 8px; /* from the row to its submenu: past the padding and the border of the menu, so the submenu starts just outside it */
+  --bar-padding: 8px; /* the edge of the menu bar and the toolbar */
+  --bar-gap: 4px; /* between the items of the menu bar and the buttons of the toolbar */
+  --menu-bar-item-padding: 12px; /* inside an item of the menu bar */
+  --tool-sep-margin: 8px; /* each side of a separator in the toolbar */
+  --tool-label-margin: 6px; /* between a label and the box it names in the toolbar */
+  --pane-padding: 12px; /* the left edge of every pane: its title, the folder rows, the summary, the first column of the list, the details, the log and the status bar */
+  --cell-padding: 10px; /* each side of a cell of the list, except the first column */
+  --cell-gap: 10px; /* between the icon of a row and its text */
+  --detail-padding-y: 8px; /* above and below the facts of a download */
+  --detail-column-gap: 16px; /* between a fact and the next label in a line */
+  --status-gap: 12px; /* between the items of the status bar */
+  --field-width: 240px; /* the search field of History and the selects of the settings */
+  --log-row-height: 18px; /* a log line: the log is read like a terminal, so its lines are close in both densities */
+  --log-padding: 6px; /* above and below the lines of the log */
   --dialog-width: 480px; /* the Add and edit dialogs; the URL field needs the room */
   --dialog-wide-width: 640px; /* the shortcut list: two columns of key and action */
-  --dialog-padding: 16px; /* edge of the dialog surface */
-  --dialog-control-height: 28px; /* a field inside a dialog */
-  --dialog-button-height: 28px; /* a dialog button; the same height as a field so they line up in one row */
+  --dialog-padding: 24px; /* edge of the dialog surface */
+  --dialog-control-height: 32px; /* a field inside a dialog */
+  --dialog-button-height: 32px; /* a dialog button; the same height as a field so they line up in one row */
+  --col-size: 88px; /* the columns of the list after Name: a size such as 412.70 MB, with the cell padding on both sides */
+  --col-downloaded: 120px; /* the longest header: Downloaded in Japanese is eight full-width characters, 96 px, with the cell padding */
+  --col-progress: 136px; /* the bar and a percentage in a box of five digits */
+  --col-elapsed: 80px; /* h:mm:ss */
+  --col-remaining: 84px; /* the header Remaining is the longest word */
+  --col-speed: 88px; /* a speed such as 1.7 MB/s */
+  --col-retries: 68px; /* the header Retries */
   --settings-width: 800px; /* the settings dialog: the folder list, the labels and the controls of the folder editor, and a column for the inherit button */
-  --settings-height: 620px; /* the settings dialog, one size for every tab; the Folders tab is the tallest, with ten fields, three script files and the headers */
+  --settings-height: 652px; /* the settings dialog, one size for every tab; the Folders tab is the tallest, with ten fields, three script files and the headers, each row 34 px high */
 }
 
 /*
- * Density "comfortable": a little roomier rows, bars and controls. Only the
- * size tokens that set those heights are written again; text sizes, spacing
- * and every colour stay. Each value is at least the compact one above, so a
- * part never gets smaller, and the nesting still holds: an icon button is
- * lower than its bar, and a pane title holds a control-sized close button.
+ * Density "compact": the denser workspace of the first design, for a small
+ * screen or a taste for more rows. It writes again every size that the default
+ * density sets. Each value is at most the one above, so the nesting of a
+ * control in its bar or pane holds in both densities; only an inset is the
+ * other way, because a smaller inset is a longer line. The size of the text and
+ * the lines of the log do not change.
  */
-:root[data-density='comfortable'] {
-  --menu-bar-height: 32px; /* the compact 28 px plus the 4 px that every other row gains */
-  --toolbar-height: 40px; /* holds the 32 px icon button with a 4 px margin */
-  --icon-btn-size: 32px; /* a toolbar button: the 16 px icon with an 8 px margin */
-  --control-height: 28px; /* a field or small button in the workspace; still inside the menu bar and the pane title */
-  --row-height: 26px; /* a list, tree or log row */
-  --header-height: 28px; /* the column header and the pane title; holds the 28 px close button */
-  --summary-height: 28px; /* the summary line above the list */
-  --status-bar-height: 28px; /* the bar at the bottom */
-  --tab-height: 32px; /* a tab with room for its underline */
-  --lower-height: 236px; /* the log shows eight lines of 26 px under its title, and the details hold an error box and six rows in less */
-  --menu-item-height: 28px; /* one menu row */
-  --dialog-control-height: 32px; /* a field inside a dialog */
-  --dialog-button-height: 32px; /* a dialog button; the same height as a field */
+:root[data-density='compact'] {
+  --menu-bar-height: 28px; /* the row of File, Edit, View, Run, Help */
+  --toolbar-height: 36px; /* an icon button with a 4 px margin */
+  --icon-btn-size: 28px; /* a toolbar button: the 16 px icon with a 6 px margin */
+  --control-height: 24px; /* a field, select or small button in the workspace */
+  --row-height: 22px; /* a list or tree row */
+  --header-height: 24px; /* the column header and the pane title */
+  --summary-height: 24px; /* the summary line above the list */
+  --status-bar-height: 24px; /* the bar at the bottom */
+  --tab-height: 28px; /* a tab with room for its underline */
+  --tree-width: 200px; /* the folder tree at the default size */
+  --lower-height: 200px; /* the title, and the details with an error box and six rows of 22 px */
+  --menu-item-height: 24px; /* one menu row */
+  --menu-width: 240px; /* fits the longest label with its shortcut key */
+  --menu-padding: 2px; /* the space between a menu's edge and its rows */
+  --menu-item-padding: 6px; /* each side of the text of a menu row */
+  --menu-item-gap: 6px; /* between the check mark, the label and the shortcut key */
+  --menu-sep-inset: 6px; /* a separator stops short of the menu's edge */
+  --menu-drop: 2px; /* from the menu bar item to the menu below it */
+  --submenu-offset: 2px; /* from the row to its submenu */
+  --bar-padding: 4px; /* the edge of the menu bar and the toolbar */
+  --bar-gap: 2px; /* between the items of the menu bar and the buttons of the toolbar */
+  --menu-bar-item-padding: 8px; /* inside an item of the menu bar */
+  --tool-sep-margin: 4px; /* each side of a separator in the toolbar */
+  --tool-label-margin: 2px; /* between a label and the box it names in the toolbar */
+  --pane-padding: 6px; /* the left edge of every pane */
+  --cell-padding: 6px; /* each side of a cell of the list, except the first column */
+  --cell-gap: 6px; /* between the icon of a row and its text */
+  --detail-padding-y: 4px; /* above and below the facts of a download */
+  --detail-column-gap: 8px; /* between a fact and the next label in a line */
+  --status-gap: 8px; /* between the items of the status bar */
+  --dialog-padding: 16px; /* edge of the dialog surface */
+  --dialog-control-height: 28px; /* a field inside a dialog */
+  --dialog-button-height: 28px; /* a dialog button; the same height as a field */
+  --col-size: 80px; /* the columns of the list after Name */
+  --col-downloaded: 80px; /* the longest header */
+  --col-progress: 120px; /* the bar and a percentage in a box of five digits */
+  --col-elapsed: 72px; /* h:mm:ss */
+  --col-remaining: 72px; /* the header Remaining is the longest word */
+  --col-speed: 80px; /* a speed such as 1.7 MB/s */
+  --col-retries: 56px; /* the header Retries */
+  --settings-height: 620px; /* the settings dialog, one size for every tab; the Folders tab is the tallest, each row 30 px high */
 }
 
 :root[data-theme='dark'] {

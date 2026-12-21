@@ -5,7 +5,7 @@ use super::menu::Menu;
 use super::{Frame, Output};
 use crate::gui::icons::Icon;
 use crate::gui::parts;
-use crate::gui::style::tokens::{ICON_SIZE, SELECTION_BAR, SPACE_3};
+use crate::gui::style::tokens::{ICON_SIZE, SELECTION_BAR};
 use crate::ui::intent::Intent;
 use crate::ui::queue_view::QueueView;
 use egui::{Align, Id, Pos2, Rect, Role, ScrollArea, Sense, Ui, UiBuilder, WidgetInfo, pos2, vec2};
@@ -178,7 +178,8 @@ fn row(ui: &mut Ui, rect: Rect, frame: &Frame<'_>, row: &Row<'_>) -> (bool, Opti
 
     let font = parts::body_font(ui);
     let icon_colour = if row.selected { p.text } else { p.muted };
-    let icon_at = rect.left() + SPACE_3 + ICON_SIZE / 2.0;
+    let sizes = &look.sizes;
+    let icon_at = rect.left() + sizes.pane_padding + ICON_SIZE / 2.0;
     crate::gui::icons::paint(
         &painter,
         row.icon,
@@ -188,14 +189,14 @@ fn row(ui: &mut Ui, rect: Rect, frame: &Frame<'_>, row: &Row<'_>) -> (bool, Opti
 
     // The count at the end, then the name in what is left.
     let count = painter.layout_no_wrap(row.count.to_string(), font.clone(), p.muted.to_color32());
-    let name_left = rect.left() + SPACE_3 + ICON_SIZE + SPACE_3;
-    let count_left = rect.right() - SPACE_3 - count.size().x;
+    let name_left = rect.left() + sizes.pane_padding + ICON_SIZE + sizes.cell_gap;
+    let count_left = rect.right() - sizes.pane_padding - count.size().x;
     parts::paint_text(
         &painter,
         count,
         Rect::from_min_max(
             pos2(name_left, rect.top()),
-            pos2(rect.right() - SPACE_3, rect.bottom()),
+            pos2(rect.right() - sizes.pane_padding, rect.bottom()),
         ),
         Align::Max,
     );
@@ -204,7 +205,7 @@ fn row(ui: &mut Ui, rect: Rect, frame: &Frame<'_>, row: &Row<'_>) -> (bool, Opti
         row.name,
         font,
         p.text.to_color32(),
-        count_left - SPACE_3 - name_left,
+        count_left - sizes.cell_gap - name_left,
     );
     parts::paint_text(
         &painter,

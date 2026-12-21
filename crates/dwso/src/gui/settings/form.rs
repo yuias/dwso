@@ -350,16 +350,17 @@ impl<K> Popup<K> {
     /// Draws the list over everything, with a layer under it that takes a click
     /// beside it, which closes the list.
     pub fn show(&mut self, ctx: &Context, look: &Look) -> PopupKey {
-        let p = look.palette;
-        let item = look.sizes.menu_item_height;
+        // The list is a menu of the mock, with the paddings of one.
+        let (p, sizes) = (look.palette, &look.sizes);
+        let item = sizes.menu_item_height;
         let window = ctx.content_rect();
-        let frame = HAIRLINE + SPACE_1;
+        let frame = HAIRLINE + sizes.menu_padding;
         let width = self.anchor.width();
 
         // Under the select if the list fits there, else on the side that has
         // more room; a list that does not fit scrolls.
-        let below = window.bottom() - self.anchor.bottom() - SPACE_1;
-        let above = self.anchor.top() - window.top() - SPACE_1;
+        let below = window.bottom() - self.anchor.bottom() - sizes.menu_drop;
+        let above = self.anchor.top() - window.top() - sizes.menu_drop;
         let wanted = self.labels.len().min(LIST_ROWS) as f32 * item + 2.0 * frame;
         let under = wanted <= below || below >= above;
         let room = if under { below } else { above };
@@ -368,9 +369,9 @@ impl<K> Popup<K> {
             .max(item + 2.0 * frame);
         let height = (((height - 2.0 * frame) / item).floor().max(1.0)) * item + 2.0 * frame;
         let top = if under {
-            self.anchor.bottom() + SPACE_1
+            self.anchor.bottom() + sizes.menu_drop
         } else {
-            self.anchor.top() - SPACE_1 - height
+            self.anchor.top() - sizes.menu_drop - height
         };
         let rect = Rect::from_min_size(pos2(self.anchor.left(), top), vec2(width, height));
 
@@ -467,19 +468,22 @@ impl<K> Popup<K> {
                                     ui.painter(),
                                     Icon::Check,
                                     parts::icon_rect(pos2(
-                                        row.left() + SPACE_3 + ICON_SIZE / 2.0,
+                                        row.left() + sizes.menu_item_padding + ICON_SIZE / 2.0,
                                         row.center().y,
                                     )),
                                     p.muted.to_color32(),
                                 );
                             }
-                            let start = row.left() + SPACE_3 + ICON_SIZE + SPACE_3;
+                            let start = row.left()
+                                + sizes.menu_item_padding
+                                + ICON_SIZE
+                                + sizes.menu_item_gap;
                             let galley = parts::elided(
                                 ui.painter(),
                                 label,
                                 font.clone(),
                                 p.text.to_color32(),
-                                row.right() - SPACE_3 - start,
+                                row.right() - sizes.menu_item_padding - start,
                             );
                             parts::paint_text(
                                 ui.painter(),

@@ -92,8 +92,8 @@ timeout_secs = 30
 [gui]
 # "system" follows Windows; "light" or "dark" fixes the theme.
 theme = "system"
-# "compact" or "comfortable" row height and spacing.
-density = "compact"
+# "comfortable" or "compact" row height and spacing.
+density = "comfortable"
 # What closing the window does. "exit" quits. "ask" asks while downloads run.
 # "tray" keeps dwso running with an icon in the notification area.
 on_close = "exit"

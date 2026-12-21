@@ -10,8 +10,8 @@ use crate::gui::icons::Icon;
 use crate::gui::parts;
 use crate::gui::style::Look;
 use crate::gui::style::tokens::{
-    DIALOG_PADDING, DIALOG_WIDE_WIDTH, DIALOG_WIDTH, HAIRLINE, RADIUS_LG, SPACE_2, SPACE_4,
-    SPACE_5, SPACE_6, TEXT_LG, TEXT_MD,
+    DIALOG_WIDE_WIDTH, DIALOG_WIDTH, HAIRLINE, RADIUS_LG, SPACE_2, SPACE_4, SPACE_5, SPACE_6,
+    TEXT_LG, TEXT_MD,
 };
 use egui::{
     Align, Context, CornerRadius, Event, FontFamily, FontId, Frame, Id, ImeEvent, Key, Margin,
@@ -142,10 +142,10 @@ fn modal(
         .corner_radius(CornerRadius::same(RADIUS_LG as u8))
         .shadow(crate::gui::style::shadow(p.shadow_dialog))
         .inner_margin(Margin {
-            left: DIALOG_PADDING as i8,
-            right: DIALOG_PADDING as i8,
-            top: (DIALOG_PADDING - SPACE_2) as i8,
-            bottom: DIALOG_PADDING as i8,
+            left: sizes.dialog_padding as i8,
+            right: sizes.dialog_padding as i8,
+            top: (sizes.dialog_padding - SPACE_2) as i8,
+            bottom: sizes.dialog_padding as i8,
         });
     // The backdrop's response is ignored: a click beside the card does nothing.
     let shown = Modal::new(card.id)
@@ -210,7 +210,7 @@ pub fn show(
     } else {
         DIALOG_WIDTH
     };
-    let inside = outer - 2.0 * (DIALOG_PADDING + HAIRLINE);
+    let inside = outer - 2.0 * (sizes.dialog_padding + HAIRLINE);
     let default = default.filter(|index| buttons.get(*index).is_some_and(|button| button.enabled));
     let key = read_keys(ctx, composition, card.id, buttons.len(), default);
     let clicked = modal(ctx, look, card, inside, None, |ui| {
@@ -274,8 +274,9 @@ pub fn show_fixed(
     body: impl FnOnce(&mut Ui, Room) -> Option<Action>,
 ) -> Option<Action> {
     let sizes = &look.sizes;
-    let inside = fixed.size.x - 2.0 * (DIALOG_PADDING + HAIRLINE);
-    let height = fixed.size.y - 2.0 * HAIRLINE - (DIALOG_PADDING - SPACE_2) - DIALOG_PADDING;
+    let inside = fixed.size.x - 2.0 * (sizes.dialog_padding + HAIRLINE);
+    let height =
+        fixed.size.y - 2.0 * HAIRLINE - (sizes.dialog_padding - SPACE_2) - sizes.dialog_padding;
     let key = fixed
         .keys
         .then(|| read_keys(ctx, composition, card.id, fixed.button_count, fixed.default))

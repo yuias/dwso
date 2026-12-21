@@ -195,7 +195,7 @@ impl Default for Gui {
     fn default() -> Self {
         Self {
             theme: "system".to_string(),
-            density: "compact".to_string(),
+            density: "comfortable".to_string(),
             on_close: "exit".to_string(),
             font_family: String::new(),
             font_size: DEFAULT_FONT_SIZE,
@@ -211,7 +211,7 @@ impl Gui {
     }
 
     pub fn density(&self) -> Density {
-        Density::parse(&self.density).unwrap_or(Density::Compact)
+        Density::parse(&self.density).unwrap_or(Density::Comfortable)
     }
 
     pub fn on_close(&self) -> OnClose {
@@ -822,7 +822,7 @@ mod tests {
         let g = &cfg.gui;
         assert_eq!(
             (g.theme(), g.density(), g.on_close()),
-            (ThemeChoice::Dark, Density::Comfortable, OnClose::Tray)
+            (ThemeChoice::Dark, Density::Compact, OnClose::Tray)
         );
         assert_eq!(g.font_family, "Segoe UI");
         assert_eq!((g.font_size(), g.log_font_size()), (14.0, 10.0));
@@ -893,7 +893,12 @@ mod tests {
                 defaults.on_close(),
                 defaults.font_size()
             ),
-            (ThemeChoice::System, Density::Compact, OnClose::Exit, 12.0)
+            (
+                ThemeChoice::System,
+                Density::Comfortable,
+                OnClose::Exit,
+                12.0
+            )
         );
 
         // A value of the wrong kind or out of range must not stop dwso from
@@ -908,7 +913,7 @@ mod tests {
         assert_eq!(cfg.gui.density, "3");
         assert_eq!(
             (cfg.gui.theme(), cfg.gui.density(), cfg.gui.on_close()),
-            (ThemeChoice::System, Density::Compact, OnClose::Exit)
+            (ThemeChoice::System, Density::Comfortable, OnClose::Exit)
         );
         assert_eq!((cfg.gui.font_size(), cfg.gui.log_font_size()), (32.0, 8.0));
         assert_eq!(cfg.gui.problems().len(), 5);
@@ -1251,7 +1256,7 @@ mod tests {
             },
             gui: Gui {
                 theme: "light".into(),
-                density: "comfortable".into(),
+                density: "compact".into(),
                 on_close: "ask".into(),
                 font_family: "Segoe UI".into(),
                 font_size: 15,

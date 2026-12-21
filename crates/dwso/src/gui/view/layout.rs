@@ -2,7 +2,7 @@
 //! sizes of the panes that the user dragged and the sizes of the density give
 //! rectangles, as `window.css` places them.
 
-use crate::gui::style::tokens::{HAIRLINE, Sizes, TREE_WIDTH};
+use crate::gui::style::tokens::{HAIRLINE, Sizes};
 use egui::{Rect, pos2};
 
 /// The narrowest folder tree: its icon, a short name and a count of two digits
@@ -27,7 +27,8 @@ const LOWER_MIN_ROWS: f32 = 2.0;
 /// What the user dragged, and which lower panes are shown.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Panes {
-    pub tree_width: f32,
+    /// `None` is the width that the density gives.
+    pub tree_width: Option<f32>,
     /// `None` is the height that the density gives.
     pub lower_height: Option<f32>,
     /// The part of the lower width that the details take when both are shown.
@@ -39,7 +40,7 @@ pub struct Panes {
 impl Default for Panes {
     fn default() -> Self {
         Self {
-            tree_width: TREE_WIDTH,
+            tree_width: None,
             lower_height: None,
             details_share: 0.5,
             details: true,
@@ -65,7 +66,9 @@ impl Panes {
     pub fn clamped(self, max: f32) -> Self {
         let defaults = Self::default();
         Self {
-            tree_width: within(self.tree_width, TREE_MIN_WIDTH, max, defaults.tree_width),
+            tree_width: self
+                .tree_width
+                .map(|width| within(width, TREE_MIN_WIDTH, max, TREE_MIN_WIDTH)),
             lower_height: self
                 .lower_height
                 .map(|height| within(height, 0.0, max, 0.0)),
@@ -117,7 +120,7 @@ pub fn regions(window: Rect, panes: &Panes, sizes: &Sizes) -> Regions {
     let (top, bottom) = (toolbar.bottom(), status_bar.top());
 
     let tree_width = between(
-        panes.tree_width.round(),
+        panes.tree_width.unwrap_or(sizes.tree_width).round(),
         TREE_MIN_WIDTH,
         window.width() - HAIRLINE - MAIN_MIN_WIDTH,
     );
