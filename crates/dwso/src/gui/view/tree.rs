@@ -1,10 +1,11 @@
-//! The folder tree: one row for each folder, then History.
+//! The folder tree: one row for each folder, then History. It also tells which
+//! folder a drop at a place goes to.
 
 use super::menu::Menu;
 use super::{Frame, Output};
 use crate::gui::icons::Icon;
 use crate::gui::parts;
-use crate::gui::style::tokens::{ICON_SIZE, SPACE_3};
+use crate::gui::style::tokens::{ICON_SIZE, SELECTION_BAR, SPACE_3};
 use crate::ui::intent::Intent;
 use crate::ui::queue_view::QueueView;
 use egui::{Align, Id, Pos2, Rect, Role, ScrollArea, Sense, Ui, UiBuilder, WidgetInfo, pos2, vec2};
@@ -18,6 +19,22 @@ fn folder_row_id(folder: &str) -> Id {
 
 fn history_row_id() -> Id {
     Id::unique("historyrow")
+}
+
+/// The folder of the row that shows `pos`, if one does. History is no row
+/// of a folder, and a row that is scrolled out of the tree is none.
+pub fn row_at(pos: Pos2, rows: &[(Rect, String)]) -> Option<&str> {
+    rows.iter()
+        .find(|(rect, _)| rect.contains(pos))
+        .map(|(_, folder)| folder.as_str())
+}
+
+/// The folder that a drop at `pos` goes to: the folder whose row is there, else
+/// `selected`, which is also what a pointer over History or over the list
+/// means. `rows` are the visible rows of the last frame, so a tree that was
+/// scrolled gives the row that is seen there now.
+pub fn drop_folder(pos: Pos2, rows: &[(Rect, String)], selected: &str) -> String {
+    row_at(pos, rows).unwrap_or(selected).to_string()
 }
 
 /// Draws the tree in `rect` and handles clicks on its rows.
@@ -38,6 +55,7 @@ pub fn show(ui: &mut Ui, rect: Rect, frame: &mut Frame<'_>) {
     );
 
     let rows = Rect::from_min_max(title.left_bottom(), rect.max);
+    frame.state.folder_rows.clear();
     ui.scope_builder(UiBuilder::new().max_rect(rows), |ui| {
         ScrollArea::vertical()
             .id_salt("tree")
@@ -63,11 +81,24 @@ pub fn show(ui: &mut Ui, rect: Rect, frame: &mut Frame<'_>) {
                 for folder in &frame.snapshot.folders {
                     let selected =
                         matches!(&frame.state.view, QueueView::Folder(id) if id == &folder.id);
+                    let place = next();
+                    // The part of the row that the tree shows; a row that is
+                    // scrolled away is no drop target.
+                    let shown = place.intersect(rows);
+                    if shown.is_positive() {
+                        frame.state.folder_rows.push((shown, folder.id.clone()));
+                    }
+                    let dropping = frame
+                        .state
+                        .drag
+                        .as_ref()
+                        .is_some_and(|drag| drag.on_row && drag.folder == folder.id);
                     let (clicked, context) = row(
                         ui,
-                        next(),
+                        place,
                         frame,
                         &Row {
+                            dropping,
                             id: folder_row_id(&folder.id),
                             icon: Icon::Folder,
                             name: &folder.name,
@@ -98,6 +129,7 @@ pub fn show(ui: &mut Ui, rect: Rect, frame: &mut Frame<'_>) {
                         icon: Icon::History,
                         name: &t.t("gui-history"),
                         count: frame.snapshot.history.len(),
+                        dropping: false,
                         selected,
                         tooltip: None,
                     },
@@ -118,6 +150,8 @@ struct Row<'a> {
     name: &'a str,
     count: usize,
     selected: bool,
+    /// A drag from another program is over the row, which is where it drops.
+    dropping: bool,
     tooltip: Option<&'a Path>,
 }
 
@@ -130,7 +164,17 @@ fn row(ui: &mut Ui, rect: Rect, frame: &Frame<'_>, row: &Row<'_>) -> (bool, Opti
     let response = ui.interact(rect, row.id, Sense::CLICK);
     response.widget_info(|| WidgetInfo::selected(Role::TreeItem, true, row.selected, row.name));
     let painter = ui.painter_at(rect);
-    parts::row_background(&painter, rect, look, row.selected, &response);
+    if row.dropping {
+        // An opaque fill, so that the text keeps its contrast; the edge bar
+        // of a selected row stays.
+        painter.rect_filled(rect, 0.0, p.drop_target.to_color32());
+        if row.selected {
+            let bar = Rect::from_min_size(rect.min, vec2(SELECTION_BAR, rect.height()));
+            painter.rect_filled(bar, 0.0, p.accent.to_color32());
+        }
+    } else {
+        parts::row_background(&painter, rect, look, row.selected, &response);
+    }
 
     let font = parts::body_font(ui);
     let icon_colour = if row.selected { p.text } else { p.muted };
@@ -169,6 +213,9 @@ fn row(ui: &mut Ui, rect: Rect, frame: &Frame<'_>, row: &Row<'_>) -> (bool, Opti
         Align::Min,
     );
 
+    if row.dropping {
+        parts::drop_outline(&painter, rect, look);
+    }
     let clicked = response.clicked();
     let context = response
         .secondary_clicked()

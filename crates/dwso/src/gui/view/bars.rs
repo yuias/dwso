@@ -228,7 +228,40 @@ pub fn status(ui: &mut Ui, rect: Rect, frame: &mut Frame<'_>) {
         }
     }
 
-    if let Some(notice) = &frame.state.notice {
+    // While a drag is over the window the bar says where it would drop, in
+    // place of the notice of the last action.
+    let drop_target = frame.state.drag.as_ref().and_then(|drag| {
+        snapshot
+            .folders
+            .iter()
+            .find(|folder| folder.id == drag.folder)
+    });
+    if let Some(folder) = drop_target {
+        let end = group_left - SPACE_4;
+        let start = rect.left() + SPACE_3;
+        if end > start + ICON_SIZE + SPACE_3 {
+            let colour = p.accent_text.to_color32();
+            icons::paint(
+                &painter,
+                Icon::Add,
+                parts::icon_rect(pos2(start + ICON_SIZE / 2.0, rect.center().y)),
+                colour,
+            );
+            let text_start = start + ICON_SIZE + SPACE_3;
+            parts::tipped_text(
+                ui,
+                Id::unique("statusdrop"),
+                &t.t_args("gui-drop-target", &[("folder", &folder.name)]),
+                font.clone(),
+                colour,
+                Rect::from_min_max(
+                    pos2(text_start, rect.top()),
+                    pos2((end - SPACE_3).max(text_start), rect.bottom()),
+                ),
+                Align::Min,
+            );
+        }
+    } else if let Some(notice) = &frame.state.notice {
         let message = notice::text(t, notice);
         let end = group_left - SPACE_4;
         if !message.is_empty() && end > rect.left() {

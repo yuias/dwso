@@ -2,6 +2,7 @@
 //! and decides when a frame is drawn. The loop sleeps until something happens.
 
 use crate::app::config::Gui;
+use crate::gui::clipboard;
 use crate::gui::drop_target::{DragEvent, DropHooks, DropRegistration, screen_to_points};
 use crate::gui::fonts::FontState;
 use crate::gui::icons::{self, Icon};
@@ -9,9 +10,8 @@ use crate::gui::style::LookState;
 use crate::gui::style::tokens::{PAGE_HEIGHT, PAGE_WIDTH, WINDOW_MIN_HEIGHT, WINDOW_MIN_WIDTH};
 use crate::gui::surface::{Starter, Surface, resize_target};
 use crate::gui::view::{self, AboutInfo, Frame, Output, ViewState};
-use crate::ui::intent::{Intent, IntentSender, Notice, UiEvent, UiSink};
+use crate::ui::intent::{IntentSender, Notice, UiEvent, UiSink};
 use crate::ui::snapshot::Snapshot;
-use crate::ui::url_source::UrlInput;
 use egui::ViewportId;
 use std::cell::Cell;
 use std::rc::Rc;
@@ -394,8 +394,15 @@ impl Host {
         for output in outputs {
             match output {
                 Output::Intent(intent) => self.intents.send(intent),
-                // Nothing reads the clipboard yet.
-                Output::Paste => {}
+                // The clipboard is read here, on the window's thread, once for
+                // this paste, and not while a frame is being drawn.
+                Output::Paste => {
+                    let contents = clipboard::read();
+                    self.intents.send(clipboard::paste_intent(
+                        contents,
+                        self.view.target_folder().to_string(),
+                    ));
+                }
                 // The view has opened the dialog itself.
                 Output::Dialog(_) | Output::FolderDialog(..) => {}
                 Output::CloseRequested => event_loop.exit(),
@@ -521,25 +528,33 @@ impl ApplicationHandler<HostEvent> for Host {
                 self.apply(outputs, event_loop);
                 self.ask_for_frame();
             }
-            HostEvent::Drag(DragEvent::Drop { data, .. }) => {
+            HostEvent::Drag(DragEvent::Drop { pos, data }) => {
                 // Sent at once, whether or not a frame can be drawn: a drop
                 // onto a window in the background must reach the engine.
-                self.intents.send(Intent::Register {
-                    input: UrlInput::Dropped(data),
-                    folder: self.view.target_folder().to_string(),
-                });
+                let mut outputs = Vec::new();
+                self.view.drop_data(pos, data, &mut outputs);
+                self.apply(outputs, event_loop);
                 self.ask_for_frame();
             }
-            HostEvent::Drag(DragEvent::Over(_)) => {
+            HostEvent::Drag(DragEvent::Over(pos)) => {
+                // The target is worked out for every move, and a frame is
+                // drawn only when it differs from the one that is shown.
+                let mut changed = self.view.drag_over(pos);
                 // A drag from another program closes a menu, and the drop
                 // is not blocked by it.
                 if self.view.menu.is_some() {
                     self.view.close_menu();
+                    changed = true;
+                }
+                if changed {
                     self.ask_for_frame();
                 }
             }
-            // The row under the pointer is not marked yet.
-            HostEvent::Drag(DragEvent::Leave) => {}
+            HostEvent::Drag(DragEvent::Leave) => {
+                if self.view.drag_leave() {
+                    self.ask_for_frame();
+                }
+            }
             HostEvent::GraphicsLost(message) => {
                 self.fail(
                     event_loop,

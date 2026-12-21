@@ -6,6 +6,7 @@
 //! `font_files`, which read font files at the start, when a font setting
 //! changes and when a character first needs a font that is not installed.
 
+pub mod clipboard;
 pub mod command;
 pub mod dialogs;
 pub mod drop_target;

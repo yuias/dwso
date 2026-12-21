@@ -21,6 +21,7 @@ use dwso::ui::item_edit::ItemEditorState;
 use dwso::ui::queue_view::QueueView;
 use dwso::ui::session::AddSummary;
 use dwso::ui::snapshot::Row;
+use dwso::ui::url_source::{Captured, UrlInput};
 use dwso::util::i18n::Translator;
 use egui::{Id, Key, Modifiers, Pos2, Rect, Role, pos2, vec2};
 use egui_kittest::Harness;
@@ -2975,6 +2976,195 @@ fn the_shortcut_list_has_a_line_for_every_key_and_about_shows_the_version_and_th
     assert!(harness.state().state.dialog.is_none());
 }
 
+/// The centre of the row of the tree that has this name.
+fn tree_row(harness: &Harness<'_, World>, name: &str) -> Pos2 {
+    harness
+        .get_by_role_and_label(Role::TreeItem, name)
+        .rect()
+        .center()
+}
+
+/// The place of a drop that no folder row covers: in the toolbar.
+const OUTSIDE: Pos2 = pos2(500.0, 45.0);
+
+#[test]
+fn a_drop_goes_to_the_folder_row_under_the_pointer_and_else_to_the_selected_folder() {
+    use dwso::gui::view::tree::drop_folder;
+    let mut world = World::new(mock());
+    world.state.show(QueueView::Folder("k1".to_string()));
+    world.out.clear();
+    let mut harness = harness(world, PAGE, None);
+    harness.run();
+
+    // The rectangles of the last frame place the drop.
+    let (music, default, history) = (
+        tree_row(&harness, "Music"),
+        tree_row(&harness, "default"),
+        tree_row(&harness, "History"),
+    );
+    let list = pos2(800.0, 300.0);
+    let rows = harness.state().state.folder_rows.clone();
+    assert_eq!(rows.len(), 3, "History is no target");
+    assert_eq!(drop_folder(music, &rows, "k1"), "k2");
+    assert_eq!(drop_folder(default, &rows, "k1"), "k3");
+    for pos in [history, list, OUTSIDE] {
+        assert_eq!(drop_folder(pos, &rows, "k1"), "k1", "{pos:?}");
+    }
+
+    // The feedback follows the pointer: a row outlines itself, anything else
+    // outlines the list, and the status bar names the folder. A move that
+    // keeps the target asks for no frame.
+    fn state<'a>(harness: &'a mut Harness<'_, World>) -> &'a mut ViewState {
+        &mut harness.state_mut().state
+    }
+    assert!(state(&mut harness).drag_over(music));
+    assert!(!state(&mut harness).drag_over(music + vec2(3.0, 2.0)));
+    harness.run();
+    assert!(is_text_painted(&harness, "Drop to add to Music"));
+    assert!(state(&mut harness).drag.as_ref().is_some_and(|t| t.on_row));
+    assert!(state(&mut harness).drag_over(list));
+    assert!(!state(&mut harness).drag_over(OUTSIDE));
+    harness.run();
+    assert!(is_text_painted(&harness, "Drop to add to Movies"));
+    assert!(!is_text_painted(&harness, "Drop to add to Music"));
+    assert!(state(&mut harness).drag.as_ref().is_some_and(|t| !t.on_row));
+
+    // Leaving takes the text away.
+    assert!(state(&mut harness).drag_leave());
+    assert!(!state(&mut harness).drag_leave());
+    harness.run();
+    assert!(!is_text_painted(&harness, "Drop to add to Movies"));
+
+    // A drop on a row registers for that folder, and the selected folder stays
+    // where it is. The text goes with the drop.
+    assert!(state(&mut harness).drag_over(music));
+    harness.run();
+    assert!(is_text_painted(&harness, "Drop to add to Music"));
+    let data = Captured {
+        text_w: Some(vec![b'a', 0]),
+        ..Captured::default()
+    };
+    let mut out = Vec::new();
+    state(&mut harness).drop_data(music, data.clone(), &mut out);
+    let [Output::Intent(Intent::Register { input, folder })] = &out[..] else {
+        panic!("{out:?}");
+    };
+    assert_eq!((folder.as_str(), input), ("k2", &UrlInput::Dropped(data)));
+    assert_eq!(
+        state(&mut harness).view,
+        QueueView::Folder("k1".to_string())
+    );
+    assert!(state(&mut harness).drag.is_none());
+    assert!(selected_folder(&out).is_empty());
+    harness.run();
+    assert!(!is_text_painted(&harness, "Drop to add to Music"));
+
+    // In History a drop goes to the folder selected last, over the list, over
+    // the History row and over a folder row alike except the row's own.
+    harness
+        .get_by_role_and_label(Role::TreeItem, "Music")
+        .click();
+    harness.run();
+    harness
+        .get_by_role_and_label(Role::TreeItem, "History")
+        .click();
+    harness.run();
+    assert_eq!(state(&mut harness).view, QueueView::History);
+    for pos in [list, history, OUTSIDE] {
+        let target = state(&mut harness).drop_target(pos);
+        assert_eq!(
+            (target.folder.as_str(), target.on_row),
+            ("k2", false),
+            "{pos:?}"
+        );
+    }
+    assert!(state(&mut harness).drag_over(list));
+    harness.run();
+    assert!(is_text_painted(&harness, "Drop to add to Music"));
+    let target = state(&mut harness).drop_target(default);
+    assert_eq!((target.folder.as_str(), target.on_row), ("k3", true));
+}
+
+#[test]
+fn a_row_that_is_scrolled_out_of_the_tree_is_no_target() {
+    use dwso::gui::view::tree::drop_folder;
+    let folders: Vec<_> = (0..40)
+        .map(|n| folder(&format!("f{n:02}"), &format!("folder{n:02}"), Vec::new()))
+        .collect();
+    let mut world = World::new(snapshot(folders, Vec::new()));
+    world.state.show(QueueView::Folder("f00".to_string()));
+    world.out.clear();
+    let screen = Screen {
+        width: 720.0,
+        height: 480.0,
+        scale: 1.0,
+    };
+    let mut harness = harness(world, screen, None);
+    harness.run();
+    let first = tree_row(&harness, "folder00");
+    assert_eq!(
+        drop_folder(first, &harness.state().state.folder_rows, "f05"),
+        "f00"
+    );
+
+    // Scrolled down by five rows: the place of the first row now shows the
+    // sixth, and the first row, which is above the tree, is no target.
+    harness.hover_at(pos2(60.0, 200.0));
+    harness.event(egui::Event::MouseWheel {
+        unit: egui::MouseWheelUnit::Point,
+        delta: vec2(0.0, -110.0),
+        phase: egui::TouchPhase::Move,
+        source: egui::MouseWheelSource::Wheel,
+        modifiers: Modifiers::NONE,
+    });
+    // The tooltip of the row under the pointer keeps asking for frames.
+    harness.run_steps(10);
+    let rows = harness.state().state.folder_rows.clone();
+    assert_eq!(drop_folder(first, &rows, "f39"), "f05");
+    let above = tree_row(&harness, "folder00");
+    assert!(
+        above.y < first.y - 50.0,
+        "the first row moved up: {above:?}"
+    );
+    assert_eq!(drop_folder(above, &rows, "f39"), "f39");
+    assert!(
+        rows.iter()
+            .all(|(rect, id)| id != "f00" && rect.height() > 0.0)
+    );
+}
+
+#[test]
+fn ctrl_v_outside_a_text_field_asks_for_a_paste_and_in_the_search_field_it_does_not() {
+    let mut world = World::new(mock());
+    world.state.show(QueueView::Folder("k1".to_string()));
+    world.out.clear();
+    let mut harness = harness(world, PAGE, None);
+    harness.run();
+    harness.key_press_modifiers(Modifiers::COMMAND, Key::V);
+    harness.run();
+    let pastes = |harness: &Harness<'_, World>| {
+        harness
+            .state()
+            .out
+            .iter()
+            .filter(|output| matches!(output, Output::Paste))
+            .count()
+    };
+    assert_eq!(pastes(&harness), 1);
+
+    // The search field of History takes the key as text, not as a command.
+    harness.state_mut().out.clear();
+    harness
+        .get_by_role_and_label(Role::TreeItem, "History")
+        .click();
+    harness.run();
+    harness.get_by_label("Search history").click();
+    harness.run();
+    harness.key_press_modifiers(Modifiers::COMMAND, Key::V);
+    harness.run();
+    assert_eq!(pastes(&harness), 0);
+}
+
 /// Renders the states of `main.html` that the view draws to
 /// `target/gui-shots/<name of the mock's image>.png`, at the mock's size and
 /// at two pixels per point, for a person to put next to `target/mock-shots`.
@@ -3031,6 +3221,14 @@ fn screens() {
                 });
             }
             "notice-error" => world.state.notice = Some(Notice::Skipped(2)),
+            // A drag over the Music row, and one over the list.
+            "drag-row" | "drag-list" => {
+                let on_row = extra == "drag-row";
+                world.state.drag = Some(dwso::gui::view::DropTarget {
+                    folder: if on_row { "k2" } else { "k1" }.to_string(),
+                    on_row,
+                });
+            }
             // The menus, opened where the mock opens them: the context menus at
             // the pointer of its page.
             menu if menu.starts_with("menu-") => {
@@ -3368,6 +3566,20 @@ fn screens() {
                 "folder",
                 "shown",
                 "dialog-about",
+            ),
+            (
+                format!("theme-{theme}_drag-row"),
+                "compact",
+                "folder",
+                "shown",
+                "drag-row",
+            ),
+            (
+                format!("theme-{theme}_drag-list"),
+                "compact",
+                "folder",
+                "shown",
+                "drag-list",
             ),
             // Not images of the mock: three rows selected, a row under the pointer
             // and pressed, and the smallest window.

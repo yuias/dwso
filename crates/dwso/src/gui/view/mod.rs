@@ -11,7 +11,7 @@ pub mod list;
 pub mod log;
 pub mod menu;
 mod toolbar;
-mod tree;
+pub mod tree;
 
 use crate::gui::command::{self, Effect, UiCommand};
 use crate::gui::dialogs::{self, Dialog};
@@ -24,6 +24,7 @@ use crate::ui::intent::{Intent, Notice, UiEvent};
 use crate::ui::item_edit::ItemEditorState;
 use crate::ui::queue_view::{QueueView, matches_search};
 use crate::ui::snapshot::{Row, Snapshot};
+use crate::ui::url_source::{Captured, UrlInput};
 use egui::{Event, Id, Pos2, Rect, Ui, pos2, vec2};
 use layout::Panes;
 use list::Columns;
@@ -61,6 +62,17 @@ pub struct LimitBox {
     pub sent: Option<u32>,
     /// The limit that the snapshots had when the value was sent.
     pub sent_from: usize,
+}
+
+/// Where a drag from another program would drop if it were released now.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DropTarget {
+    /// The folder that the downloads would go to.
+    pub folder: String,
+    /// The pointer is on the row of that folder. Otherwise it is anywhere
+    /// else, and the list is the target that is outlined, also while History
+    /// is shown and the folder is the one selected before.
+    pub on_row: bool,
 }
 
 /// What the About dialog tells; the host knows both.
@@ -112,6 +124,11 @@ pub struct ViewState {
     /// The number of the last request for a preview that was sent.
     pub requests: u64,
     pub about: AboutInfo,
+    /// The rows of the folders that the tree showed in the last frame, with
+    /// the part of each that is visible: what a drop is placed by.
+    pub folder_rows: Vec<(Rect, String)>,
+    /// A drag from another program is over the window.
+    pub drag: Option<DropTarget>,
 }
 
 impl Default for ViewState {
@@ -140,6 +157,8 @@ impl Default for ViewState {
             composition: dialog::Composition::default(),
             requests: 0,
             about: AboutInfo::default(),
+            folder_rows: Vec::new(),
+            drag: None,
         }
     }
 }
@@ -305,6 +324,43 @@ impl ViewState {
     /// Whether a drop may be taken: not while a dialog is open.
     pub fn accepts_drops(&self) -> bool {
         self.dialog.is_none()
+    }
+
+    /// Where a drop at `pos` goes. The History row and anything that is no
+    /// folder row mean the selected folder, which in History is the one that
+    /// was selected last.
+    pub fn drop_target(&self, pos: Pos2) -> DropTarget {
+        DropTarget {
+            folder: tree::drop_folder(pos, &self.folder_rows, self.target_folder()),
+            on_row: tree::row_at(pos, &self.folder_rows).is_some(),
+        }
+    }
+
+    /// The pointer of a drag moved to `pos`. Gives whether the target
+    /// changed, which is the only case that needs another frame.
+    pub fn drag_over(&mut self, pos: Pos2) -> bool {
+        let target = self.drop_target(pos);
+        if self.drag.as_ref() == Some(&target) {
+            return false;
+        }
+        self.drag = Some(target);
+        true
+    }
+
+    /// The drag left the window. Gives whether there was a target to remove.
+    pub fn drag_leave(&mut self) -> bool {
+        self.drag.take().is_some()
+    }
+
+    /// The drag was dropped at `pos`: the feedback goes, and the downloads are
+    /// registered for the folder that is there. The selection stays where it
+    /// is, so a drop on another folder does not switch to it.
+    pub fn drop_data(&mut self, pos: Pos2, data: Captured, out: &mut Vec<Output>) {
+        self.drag = None;
+        out.push(Output::Intent(Intent::Register {
+            input: UrlInput::Dropped(data),
+            folder: self.drop_target(pos).folder,
+        }));
     }
 
     /// Closes the open menu, if any.
@@ -639,6 +695,9 @@ pub fn window(ui: &mut Ui, frame: &mut Frame<'_>) {
     tree::show(ui, regions.tree, frame);
 
     list::show(ui, regions.list, frame);
+    if frame.state.drag.as_ref().is_some_and(|drag| !drag.on_row) {
+        parts::drop_outline(ui.painter(), regions.list, look);
+    }
     if let Some(rect) = regions.details {
         details::show(ui, rect, frame);
     }

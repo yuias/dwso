@@ -15,8 +15,8 @@ use egui::emath::GuiRounding;
 use egui::text::{LayoutJob, TextWrapping};
 use egui::{
     Align, Align2, Color32, CornerRadius, CursorIcon, FontFamily, FontId, Galley, Id, Painter,
-    Pos2, Rect, Response, Role, Sense, Stroke, StrokeKind, TextEdit, TextStyle, Ui, WidgetInfo,
-    pos2, vec2,
+    Pos2, Rect, Response, Role, Sense, Shape, Stroke, StrokeKind, TextEdit, TextStyle, Ui,
+    WidgetInfo, pos2, vec2,
 };
 use std::sync::Arc;
 
@@ -114,6 +114,27 @@ pub fn focus_ring(painter: &Painter, rect: Rect, look: &Look) {
         Stroke::new(FOCUS_RING, look.palette.accent.to_color32()),
         StrokeKind::Inside,
     );
+}
+
+/// The dashed accent outline of a drop target, drawn inside `rect`. The dashes
+/// tell it from the solid ring of the keyboard focus. A dash is as long as two
+/// widths of the line, and a gap as long as one.
+pub fn drop_outline(painter: &Painter, rect: Rect, look: &Look) {
+    let inset = FOCUS_RING / 2.0;
+    let rect = rect.shrink(inset);
+    let path = [
+        rect.left_top(),
+        rect.right_top(),
+        rect.right_bottom(),
+        rect.left_bottom(),
+        rect.left_top(),
+    ];
+    painter.extend(Shape::dashed_line(
+        &path,
+        Stroke::new(FOCUS_RING, look.palette.accent.to_color32()),
+        2.0 * FOCUS_RING,
+        FOCUS_RING,
+    ));
 }
 
 /// The title of a pane: bold muted text and a line under it that takes the
