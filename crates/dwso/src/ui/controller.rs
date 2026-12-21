@@ -560,10 +560,20 @@ impl Worker {
                 }
             }
             Intent::OpenSettings => reporter.sink.send(reporter.settings_event().await),
-            Intent::ApplySettings { .. } => {
-                // Applied by the settings dialog's own request, which is not
-                // wired yet; until then the draft is dropped without an answer.
-                tracing::debug!("ApplySettings is not handled yet");
+            Intent::ApplySettings { original, draft } => {
+                let result = session.apply_settings(&original, &draft).await;
+                let restart = match &result {
+                    Ok(fields) if !fields.is_empty() => Some(fields.clone()),
+                    _ => None,
+                };
+                reporter
+                    .sink
+                    .send(UiEvent::SettingsApplied(result.map(|_| ())));
+                // After the answer, because the dialog closes on it and the
+                // notice belongs in the status bar, not in the dialog.
+                if let Some(fields) = restart {
+                    reporter.notice(Notice::RestartRequired(fields));
+                }
             }
             Intent::CreateFolder => {
                 let response = handle_command(
@@ -727,6 +737,8 @@ mod tests {
     use crate::host::{Host, dispatch};
     use crate::ipc::protocol::{ControlRequest, ControlResponse};
     use crate::ipc::server::ControlHandler;
+    use crate::ui::settings_diff::{SettingsError, SettingsTarget};
+    use crate::ui::settings_fields::ApplicationSettingsField;
     use crate::ui::url_source::Captured;
     use crate::util::i18n;
     use std::sync::atomic::AtomicUsize;
@@ -1235,6 +1247,59 @@ mod tests {
         wait_for(&mut f.events, |e| matches!(e, UiEvent::Quit).then_some(())).await;
         assert!(matches!(reply, ControlResponse::Ok { .. }));
 
+        f.controller.stop().await;
+    }
+
+    #[tokio::test]
+    async fn a_settings_draft_is_answered_before_its_restart_notice() {
+        let mut f = fixture();
+        let intents = f.controller.intents();
+        let original = f.session.state.config.read().await.clone();
+
+        let mut draft = original.clone();
+        draft.download.retry_count += 1;
+        draft.gui.theme = "dark".to_string();
+        intents.send(Intent::ApplySettings {
+            original: Box::new(original.clone()),
+            draft: Box::new(draft),
+        });
+        // A refused draft is answered with its error and says nothing else.
+        let mut refused = original.clone();
+        refused.folders.get_mut(OTHER_ID).unwrap().name = "default".to_string();
+        intents.send(Intent::ApplySettings {
+            original: Box::new(original.clone()),
+            draft: Box::new(refused),
+        });
+        intents.send(Intent::OpenSettings);
+
+        let mut answers = Vec::new();
+        wait_for(&mut f.events, |event| match event {
+            UiEvent::Snapshot(_) => None,
+            UiEvent::Settings { .. } => Some(()),
+            other => {
+                answers.push(other);
+                None
+            }
+        })
+        .await;
+        assert!(
+            matches!(
+                answers.as_slice(),
+                [
+                    UiEvent::SettingsApplied(Ok(())),
+                    UiEvent::Notice(Notice::RestartRequired(fields)),
+                    UiEvent::SettingsApplied(Err(SettingsError {
+                        error: CommandError::DuplicateFolderName { .. },
+                        target: Some(SettingsTarget::Folder(id, _)),
+                    })),
+                ] if fields == &[ApplicationSettingsField::RetryCount] && id == OTHER_ID
+            ),
+            "unexpected answers to the drafts ({} events)",
+            answers.len()
+        );
+
+        // The snapshot carries the new look.
+        wait_for_snapshot(&mut f.events, |s| s.gui.theme == "dark").await;
         f.controller.stop().await;
     }
 

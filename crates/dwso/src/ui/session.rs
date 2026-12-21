@@ -3,16 +3,23 @@
 //! [`Session`] and turns the returned reports into its own messages; it holds
 //! no queue logic itself.
 
+use crate::app::config::Config;
 use crate::app::state::AppState;
 use crate::download::enqueue::EnqueueOptions;
 use crate::download::http_client::{DownloadInfo, HttpClient, HttpOptions};
 use crate::download::manager::{DownloadManager, TaskBusy};
 use crate::download::task::DownloadTask;
+use crate::host::update_config_with;
 use crate::script::loader::scan_script_files;
 use crate::ui::commands::{Command, CommandError, CommandResponse, handle_command};
 use crate::ui::intent::Reorder;
 use crate::ui::item_edit::{ItemEditReport, ItemEditorState, apply_item_edit};
 use crate::ui::queue_ops::{self, AddRequest, OpReport};
+use crate::ui::settings_diff::{
+    SettingsError, SettingsTarget, apply_command, settings_commands, target_of, validation_target,
+};
+use crate::ui::settings_fields::ApplicationSettingsField;
+use crate::util::i18n;
 use crate::util::url_expansion::expand_url;
 use crate::util::url_input::MAX_URLS_PER_REGISTRATION;
 use anyhow::Result;
@@ -479,6 +486,78 @@ impl Session {
         scan_script_files(&dir)
     }
 
+    /// Applies the differences between `original`, the config that the settings
+    /// dialog opened with, and `draft` to the current config. All of them are
+    /// one edit with one validation, so a draft that is valid as a whole is
+    /// never refused because of the order of its changes, and what changed in
+    /// the config since the dialog opened (a `config set`, the browser
+    /// extension, a folder created or deleted) is kept. A refused draft changes
+    /// nothing: not the config in memory or in the file, not the limits of the
+    /// running engine, not the language.
+    ///
+    /// `Ok` lists the changed fields that only take effect after a restart.
+    /// A folder that the draft changed and that was deleted since is refused
+    /// as not found.
+    pub async fn apply_settings(
+        &self,
+        original: &Config,
+        draft: &Config,
+    ) -> Result<Vec<ApplicationSettingsField>, SettingsError> {
+        let commands = settings_commands(original, draft);
+        if commands.is_empty() {
+            return Ok(Vec::new());
+        }
+        update_config_with(
+            &self.state,
+            &self.manager,
+            |config| {
+                for command in &commands {
+                    apply_command(config, original, command)?;
+                }
+                // `update_config_with` validates too, but hands out only the
+                // text of the errors, and the field to blame needs their type.
+                config.validate().map_err(|errors| SettingsError {
+                    target: errors
+                        .first()
+                        .and_then(|first| validation_target(first, &commands)),
+                    error: CommandError::ValidationFailed {
+                        error: errors
+                            .iter()
+                            .map(ToString::to_string)
+                            .collect::<Vec<_>>()
+                            .join(", "),
+                    },
+                })
+            },
+            |error| SettingsError {
+                error: CommandError::ValidationFailed { error },
+                target: None,
+            },
+            |error| SettingsError {
+                error: CommandError::SaveConfig { error },
+                target: None,
+            },
+        )
+        .await?;
+
+        if let Some(Command::UpdateLanguage { value }) = commands
+            .iter()
+            .find(|command| matches!(command, Command::UpdateLanguage { .. }))
+        {
+            i18n::init(value, Some(&self.state.config_dir.locales_dir()));
+            // The save signalled before the switch, so a snapshot taken then
+            // still holds the old translator.
+            self.changed();
+        }
+        Ok(commands
+            .iter()
+            .filter_map(|command| match target_of(command) {
+                Some(SettingsTarget::App(field)) if field.requires_restart() => Some(field),
+                _ => None,
+            })
+            .collect())
+    }
+
     /// Clears the history. Nothing is saved: the queue file holds no history.
     pub async fn clear_history(&self) {
         self.manager.clear_history().await;
@@ -608,7 +687,7 @@ fn non_blank(text: &str) -> Option<&str> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::app::config::{Config, DEFAULT_FOLDER_NAME, Folder};
+    use crate::app::config::{Config, DEFAULT_FOLDER_NAME, Folder, Gui};
     use crate::download::enqueue::{EnqueueOptions, build_task};
     use crate::download::manager::ManagerSettings;
     use crate::download::manager::test_support::TestEnv;
@@ -1038,5 +1117,191 @@ mod tests {
         std::fs::write(scripts.join("rename.js"), "").unwrap();
 
         assert_eq!(session.script_files().await, ["rename.js"]);
+    }
+
+    /// Restores the process-wide translator when dropped, so a failing
+    /// assertion cannot leave Japanese selected for other tests.
+    struct RestoreEnglish;
+
+    impl Drop for RestoreEnglish {
+        fn drop(&mut self) {
+            i18n::init("en", None);
+        }
+    }
+
+    /// A session whose config is saved and whose limits are 8 in total, 4 per
+    /// folder and 2 folders, and a copy of that config.
+    async fn limited_session(env: &TestEnv) -> (Session, Config) {
+        let session = session(env).await;
+        let config = {
+            let mut config = session.state.config.write().await;
+            config.download.max_concurrent = 8;
+            config.download.max_concurrent_per_folder = Some(4);
+            config.download.parallel_folder_count = Some(2);
+            config.save(&env.dir).unwrap();
+            session.manager.apply_limits(&config);
+            config.clone()
+        };
+        (session, config)
+    }
+
+    #[tokio::test]
+    async fn a_draft_is_applied_in_one_edit_that_single_commands_refuse() {
+        let env = TestEnv::new();
+        let (session, original) = limited_session(&env).await;
+
+        // 4 in total with 4 per folder and 2 folders is not valid, so the
+        // first of the three single commands is refused.
+        let single = handle_command(
+            Command::UpdateMaxConcurrent { value: 4 },
+            session.state.clone(),
+            session.manager.clone(),
+        )
+        .await;
+        assert!(matches!(
+            single,
+            CommandResponse::Error(CommandError::ValidationFailed { .. })
+        ));
+
+        let mut draft = original.clone();
+        draft.download.max_concurrent = 4;
+        draft.download.max_concurrent_per_folder = Some(2);
+        let _ = take_changed(&session);
+        let restart = session.apply_settings(&original, &draft).await.unwrap();
+
+        assert!(restart.is_empty());
+        let limits = session.manager.limits();
+        assert_eq!((limits.total, limits.per_folder), (4, 2));
+        assert_eq!(limits.max_folders, Some(2));
+        assert!(take_changed(&session));
+        let saved = Config::load(&env.dir);
+        assert_eq!(saved.download.max_concurrent, 4);
+        assert_eq!(saved.download.max_concurrent_per_folder, Some(2));
+    }
+
+    #[tokio::test]
+    #[serial_test::serial(i18n)]
+    async fn a_refused_draft_changes_nothing_and_names_its_field() {
+        let _restore = RestoreEnglish;
+        i18n::init("en", None);
+        let env = TestEnv::new();
+        let (session, original) = limited_session(&env).await;
+        let file_before = std::fs::read(env.dir.config_file()).unwrap();
+        let limits_before = session.manager.limits();
+        let _ = take_changed(&session);
+
+        // The language and the limits would apply, but the name is taken.
+        let mut draft = original.clone();
+        draft.general.language = "ja".to_string();
+        draft.download.max_concurrent = 20;
+        draft.folders.get_mut(FOLDER).unwrap().name = DEFAULT_FOLDER_NAME.to_string();
+        let refused = session.apply_settings(&original, &draft).await.unwrap_err();
+
+        assert!(matches!(
+            refused.error,
+            CommandError::DuplicateFolderName { .. }
+        ));
+        assert_eq!(
+            refused.target,
+            Some(SettingsTarget::Folder(
+                FOLDER.to_string(),
+                crate::ui::settings_fields::SettingsField::FolderName
+            ))
+        );
+        assert_eq!(*session.state.config.read().await, original);
+        assert_eq!(std::fs::read(env.dir.config_file()).unwrap(), file_before);
+        assert_eq!(session.manager.limits(), limits_before);
+        assert_eq!(i18n::current().lang(), "en");
+        assert!(!take_changed(&session));
+
+        // 3 per folder with 2 folders does not fit in 3. All three limits
+        // differ from the original, so the last of them is blamed.
+        let mut opened = original.clone();
+        opened.download.max_concurrent = 5;
+        opened.download.max_concurrent_per_folder = Some(1);
+        opened.download.parallel_folder_count = Some(1);
+        let mut draft = original.clone();
+        draft.download.max_concurrent = 3;
+        draft.download.max_concurrent_per_folder = Some(3);
+        let refused = session.apply_settings(&opened, &draft).await.unwrap_err();
+        assert!(matches!(
+            refused.error,
+            CommandError::ValidationFailed { .. }
+        ));
+        assert_eq!(
+            refused.target,
+            Some(SettingsTarget::App(
+                ApplicationSettingsField::MaxActiveFolders
+            ))
+        );
+        assert_eq!(*session.state.config.read().await, original);
+        assert_eq!(session.manager.limits(), limits_before);
+    }
+
+    #[tokio::test]
+    #[serial_test::serial(i18n)]
+    async fn what_changed_since_the_dialog_opened_is_kept() {
+        let _restore = RestoreEnglish;
+        i18n::init("en", None);
+        let env = TestEnv::new();
+        let (session, original) = limited_session(&env).await;
+
+        // After the dialog opened: a `config set`-like edit of a setting that
+        // the draft does not touch, and of the look of the window.
+        for command in [
+            Command::UpdateUserAgent {
+                value: "Meanwhile/1".to_string(),
+            },
+            Command::UpdateGui {
+                gui: Gui {
+                    theme: "dark".to_string(),
+                    ..Gui::default()
+                },
+            },
+        ] {
+            let response =
+                handle_command(command, session.state.clone(), session.manager.clone()).await;
+            assert!(matches!(response, CommandResponse::Success { .. }));
+        }
+        let _ = take_changed(&session);
+
+        let mut draft = original.clone();
+        draft.download.retry_count += 1;
+        draft.general.language = "ja".to_string();
+        draft.gui.font_size = 16;
+        let restart = session.apply_settings(&original, &draft).await.unwrap();
+
+        assert_eq!(restart, [ApplicationSettingsField::RetryCount]);
+        let saved = Config::load(&env.dir);
+        assert_eq!(saved.download.user_agent, "Meanwhile/1");
+        assert_eq!(
+            saved.download.retry_count,
+            original.download.retry_count + 1
+        );
+        assert_eq!(
+            (saved.gui.theme.as_str(), saved.gui.font_size),
+            ("dark", 16)
+        );
+        assert_eq!(saved.general.language, "ja");
+        let memory = session.state.config.read().await.clone();
+        assert_eq!(memory.download, saved.download);
+        assert_eq!(memory.gui, saved.gui);
+        assert_eq!(i18n::current().lang(), "ja");
+        assert!(take_changed(&session));
+
+        // A folder that was deleted since is not found; nothing is applied.
+        let gone = handle_command(
+            Command::DeleteFolder {
+                folder_id: FOLDER.to_string(),
+            },
+            session.state.clone(),
+            session.manager.clone(),
+        )
+        .await;
+        assert!(matches!(gone, CommandResponse::Success { .. }));
+        let mut draft = original.clone();
+        draft.folders.get_mut(FOLDER).unwrap().save_path = "elsewhere".into();
+        let refused = session.apply_settings(&original, &draft).await.unwrap_err();
+        assert!(matches!(refused.error, CommandError::FolderNotFound { .. }));
     }
 }
