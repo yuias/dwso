@@ -3,12 +3,13 @@
 
 use crate::app::config::Gui;
 use crate::gui::drop_target::{DragEvent, DropHooks, DropRegistration, screen_to_points};
+use crate::gui::fonts::FontState;
 use crate::gui::icons::{self, Icon};
 use crate::gui::style::LookState;
 use crate::gui::style::tokens::{PAGE_HEIGHT, PAGE_WIDTH, WINDOW_MIN_HEIGHT, WINDOW_MIN_WIDTH};
 use crate::gui::surface::{Starter, Surface, resize_target};
 use crate::gui::view::{self, Frame, Output, ViewState};
-use crate::ui::intent::{Intent, IntentSender, UiEvent, UiSink};
+use crate::ui::intent::{Intent, IntentSender, Notice, UiEvent, UiSink};
 use crate::ui::queue_view::QueueView;
 use crate::ui::snapshot::Snapshot;
 use crate::ui::url_source::UrlInput;
@@ -223,6 +224,7 @@ pub struct Host {
     gui: Gui,
     /// The theme of Windows, as the window last reported it.
     system_theme: Option<egui::Theme>,
+    fonts: FontState,
     look: LookState,
     view: ViewState,
     /// The folder that was selected last, for a drop while History is shown.
@@ -250,6 +252,10 @@ impl Host {
     ) -> Self {
         let started = Instant::now();
         let gui = Gui::default();
+        // The default fonts, before the first frame. The first snapshot
+        // installs the configured ones if they differ.
+        let mut fonts = FontState::default();
+        fonts.sync(&ctx, &gui);
         let mut look = LookState::new();
         look.update(&ctx, &gui, None);
         Self {
@@ -263,6 +269,7 @@ impl Host {
             snapshot: None,
             gui,
             system_theme: None,
+            fonts,
             look,
             view: ViewState::default(),
             last_folder: String::new(),
@@ -506,6 +513,13 @@ impl ApplicationHandler<HostEvent> for Host {
                     self.snapshot = Some(snapshot.clone());
                     if snapshot.gui != self.gui {
                         self.gui.clone_from(&snapshot.gui);
+                        // `sync` installs only when a font setting changed, and
+                        // names a missing font once, at that installation.
+                        if let Some(missing) = self.fonts.sync(&self.ctx, &self.gui)
+                            && !missing.is_empty()
+                        {
+                            self.view.notice = Some(Notice::FontMissing(missing.join(", ")));
+                        }
                         self.apply_look();
                     }
                 }

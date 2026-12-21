@@ -85,6 +85,8 @@ egui-wgpu = { version = "0.38.1", default-features = false, features = ["winit"]
 wgpu = { version = "30", default-features = false, features = ["std", "dx12", "wgsl"] }
 winit = { version = "0.30.13", default-features = false, features = ["rwh_06"] }
 resvg = { version = "0.51", default-features = false }
+# Checks a font face before egui gets it: egui stops on one that it cannot parse.
+skrifa = { version = "0.49", default-features = false, features = ["std"] }
 # Named by the code that `windows::core::implement` generates.
 windows-core = "0.62"
 

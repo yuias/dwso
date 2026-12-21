@@ -79,6 +79,23 @@ fn two_folders() -> Snapshot {
     ])
 }
 
+/// Names in three scripts, so that the image shows that the fonts reach them.
+fn named_rows() -> Snapshot {
+    snapshot(vec![
+        folder(
+            "k1",
+            "default",
+            vec![
+                row("ダウンロード.zip", DownloadStatus::Downloading, 300, 1000),
+                row("한국어 파일.mkv", DownloadStatus::Paused, 100, 400),
+                row("Movies.mkv", DownloadStatus::Completed, 50, 50),
+            ],
+        ),
+        folder("k2", "映画", vec![]),
+        folder("k3", "음악", vec![]),
+    ])
+}
+
 struct World {
     snapshot: Snapshot,
     look: LookState,
@@ -102,7 +119,14 @@ impl World {
 }
 
 fn harness(world: World, renderer: Option<OffscreenRenderer>) -> Harness<'static, World> {
-    let mut builder = Harness::builder().with_size((640.0, 360.0));
+    // The fonts of the window, as the host installs them before its first frame.
+    // Without them the names in other scripts have no glyphs, which this
+    // harness reports as a failure.
+    let mut builder = Harness::builder()
+        .with_size((640.0, 360.0))
+        .with_context_setup(|ctx| {
+            dwso::gui::fonts::install(ctx, &Gui::default());
+        });
     if let Some(renderer) = renderer {
         builder = builder.renderer(renderer);
     }
@@ -185,10 +209,12 @@ fn a_snapshot_without_the_selected_folder_selects_another() {
 #[test]
 fn the_offscreen_renderer_draws_the_view() {
     let renderer = OffscreenRenderer::new().expect("the off-screen test needs a DX12 adapter");
-    let mut world = World::new(two_folders());
+    let mut world = World::new(named_rows());
     world.out.clear();
     let mut harness = harness(world, Some(renderer.clone()));
     harness.run();
+    harness.get_by_label("ダウンロード.zip");
+    harness.get_by_label("한국어 파일.mkv");
 
     let image = renderer.draw(&harness).expect("draw");
     assert_eq!((image.width, image.height), (640, 360));

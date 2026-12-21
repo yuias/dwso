@@ -593,10 +593,14 @@ fn the_look_follows_the_settings_and_the_windows_theme_without_building_each_fra
     assert_eq!(state.look().sizes.log_row_height, 26.0 + 4.0);
 }
 
-/// The height of a single-line `TextEdit` and of one line of each text style.
-fn measured(gui: &Gui) -> (f32, f32, f32, f32) {
+/// The sizes that the look gives with the fonts of the window installed, the
+/// height of a single-line `TextEdit` and one line of each text style.
+fn measured(gui: &Gui) -> (Sizes, f32, f32, f32, f32) {
     let ctx = egui::Context::default();
-    LookState::new().update(&ctx, gui, None);
+    // The fonts of the window, not egui's own: their lines are higher.
+    dwso::gui::fonts::install(&ctx, gui);
+    let mut state = LookState::new();
+    state.update(&ctx, gui, None);
     let mut height = 0.0;
     let mut text = String::from("Ag");
     for _ in 0..2 {
@@ -613,6 +617,7 @@ fn measured(gui: &Gui) -> (f32, f32, f32, f32) {
     }
     let line = |family, size| ctx.fonts_mut(|fonts| fonts.row_height(&FontId::new(size, family)));
     (
+        state.look().sizes,
         height,
         line(FontFamily::Proportional, gui.font_size()),
         line(FontFamily::Proportional, gui.font_size() + 2.0),
@@ -621,15 +626,15 @@ fn measured(gui: &Gui) -> (f32, f32, f32, f32) {
 }
 
 /// A line of text fits in every height that holds one, at the smallest, the
-/// default and the largest font size, in both densities. This measures egui's
-/// own fonts; the fonts of the window are measured where they are installed.
+/// default and the largest font size, in both densities, with the fonts that
+/// the window installs by default.
 #[test]
 fn a_line_of_text_fits_the_heights_that_hold_it_at_every_font_size() {
     for density in ["compact", "comfortable"] {
-        for size in [8_u32, 12, 32] {
+        for size in [8_u32, 12, 16, 31, 32] {
             let gui = gui_of("dark", density, size);
-            let sizes = Sizes::new(&gui);
-            let (field, body, heading, log) = measured(&Gui {
+            let tokens = Sizes::new(&gui);
+            let (sizes, field, body, heading, log) = measured(&Gui {
                 log_font_size: size,
                 ..gui
             });
@@ -655,10 +660,43 @@ fn a_line_of_text_fits_the_heights_that_hold_it_at_every_font_size() {
                 heading <= sizes.dialog_control_height,
                 "{density} {size}: title {heading}"
             );
-            assert!(log <= sizes.row_height, "{density} {size}: log line {log}");
-            // The field is as high as the token says, not higher, so a
+            assert!(
+                log <= sizes.log_row_height,
+                "{density} {size}: log line {log}"
+            );
+            // The field is as high as the look says, not higher, so a
             // dialog row and a bar keep their sizes.
             assert_eq!(field, sizes.control_height, "{density} {size}: a TextEdit");
+            // A height is the token's own unless the line is higher than it:
+            // 16 gives the 4 points that the font size adds, and only the
+            // largest sizes need more.
+            for ((name, height), (_, token)) in holders.into_iter().zip([
+                ("menu bar", tokens.menu_bar_height),
+                ("control", tokens.control_height),
+                ("row", tokens.row_height),
+                ("header", tokens.header_height),
+                ("summary", tokens.summary_height),
+                ("status bar", tokens.status_bar_height),
+                ("tab", tokens.tab_height),
+                ("menu item", tokens.menu_item_height),
+                ("dialog control", tokens.dialog_control_height),
+                ("dialog button", tokens.dialog_button_height),
+            ]) {
+                // A dialog's title shares the height of its fields.
+                let line = if name == "dialog control" {
+                    body.max(heading)
+                } else {
+                    body
+                };
+                let expected = if line > token { line.ceil() } else { token };
+                assert_eq!(height, expected, "{density} {size}: the {name}");
+            }
+            if size == 16 {
+                assert_eq!(
+                    sizes.row_height,
+                    Sizes::new(&gui_of("dark", density, 12)).row_height + 4.0
+                );
+            }
         }
     }
 }

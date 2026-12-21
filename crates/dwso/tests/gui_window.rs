@@ -301,6 +301,64 @@ fn a_running_window_serves_the_pipe_sleeps_when_idle_and_ends_on_shutdown() {
     );
 }
 
+#[test]
+fn a_configured_font_that_is_not_installed_is_logged_once_and_the_window_runs() {
+    let env = TestEnv::new();
+    std::fs::write(
+        env.config.config_file(),
+        format!(
+            "[download]\ndefault_directory = '{}'\n[scripts]\nenabled = false\n\
+             [gui]\nfont_family = 'No Such Family 7d2c'\nlog_font_family = 'No Such Mono 7d2c'\n",
+            env.downloads().display()
+        ),
+    )
+    .expect("write config");
+    let mut window = Window::spawn(&env);
+    window.wait_for_pipe(&env);
+    // A second snapshot arrives with the same settings.
+    add_through_the_pipe(&env);
+
+    let deadline = Instant::now() + Duration::from_secs(10);
+    let missing = |env: &TestEnv| {
+        log(env)
+            .into_iter()
+            .filter(|(_, line)| {
+                line["msg"]
+                    .as_str()
+                    .is_some_and(|msg| msg.contains("is not available") && msg.contains("No Such"))
+            })
+            .count()
+    };
+    while missing(&env) < 2 {
+        assert!(
+            Instant::now() < deadline,
+            "the missing fonts were not logged"
+        );
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    // Settled: nothing more arrives for the same settings.
+    std::thread::sleep(Duration::from_millis(500));
+
+    let stopped = run({
+        let mut command = env.command();
+        command.args(["daemon", "stop"]);
+        command
+    });
+    assert_eq!(stopped.status.code(), Some(0), "{}", text(&stopped.stderr));
+    let (status, stderr) = window.finish(Duration::from_secs(10));
+    assert_eq!(status.code(), Some(0), "{stderr}");
+
+    // One line for each of the two names, not one per snapshot.
+    assert_eq!(missing(&env), 2);
+    // The default fonts before the first frame, the configured ones with the
+    // first snapshot, and nothing for the second.
+    let installed = log(&env)
+        .into_iter()
+        .filter(|(_, line)| line["msg"] == "fonts installed")
+        .count();
+    assert_eq!(installed, 2);
+}
+
 /// The window titled "dwso" of the process.
 fn window_of(pid: u32) -> Option<HWND> {
     struct Search {

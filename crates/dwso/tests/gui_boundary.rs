@@ -65,11 +65,11 @@ const EXEMPT: &[(&str, &str)] = &[
     ),
     (
         "fonts.rs",
-        "reads font files at the start and when a font setting changes",
+        "reads font files at the start, when a font setting changes and, from egui's provider, the first time a character needs another font",
     ),
     (
         "font_files.rs",
-        "reads font files at the start and when a font setting changes",
+        "asks DirectWrite for font files, from fonts.rs and under the same conditions",
     ),
     (
         "view_state.rs",

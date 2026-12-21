@@ -54,9 +54,9 @@ pub fn resolve_theme(gui: &Gui, system: Option<Theme>) -> Theme {
 /// What the context has been given, so that a frame rebuilds nothing unless a
 /// setting or the system's theme changed.
 pub struct LookState {
-    /// Density and interface font size that the two styles in the context were
-    /// built for.
-    styled_for: Option<(Density, u32)>,
+    /// Density, interface font size and control height that the two styles in
+    /// the context were built for.
+    styled_for: Option<(Density, u32, u32)>,
     theme: Theme,
     look: Look,
 }
@@ -80,10 +80,19 @@ impl LookState {
     /// the density or the font size changed, and the context follows the
     /// resolved theme at once, so a change of the system's theme shows in the
     /// next frame whether or not egui has seen it.
+    ///
+    /// The heights that hold a line of text are measured with the fonts that
+    /// the context has now, so the fonts are installed before this is called
+    /// and the look is made again when they change.
     pub fn update(&mut self, ctx: &egui::Context, gui: &Gui, system: Option<Theme>) -> bool {
         let theme = resolve_theme(gui, system);
-        let styled_for = (gui.density(), gui.font_size().to_bits());
-        let look = Look::new(theme, gui);
+        let mut look = Look::new(theme, gui);
+        fit_lines(ctx, gui, &mut look.sizes);
+        let styled_for = (
+            gui.density(),
+            gui.font_size().to_bits(),
+            look.sizes.control_height.to_bits(),
+        );
         if self.styled_for == Some(styled_for) && self.theme == theme && self.look == look {
             return false;
         }
@@ -101,6 +110,42 @@ impl LookState {
         self.look = look;
         true
     }
+}
+
+/// Raises the heights that hold a line of text to the line of the installed
+/// font. The tokens grow with the font size, which is enough for a font whose
+/// line is 1.2 times its size; Segoe UI's is 1.33 times, so at 31 and 32 px
+/// a line would be cut, and a font with a taller line, such as Meiryo UI, is
+/// cut sooner. Taller than the token only where the text would not fit.
+fn fit_lines(ctx: &egui::Context, gui: &Gui, sizes: &mut Sizes) {
+    let size = gui.font_size();
+    let (line, heading, log_line) = ctx.fonts_mut(|fonts| {
+        (
+            fonts.row_height(&FontId::new(size, FontFamily::Proportional)),
+            fonts.row_height(&FontId::new(
+                TEXT_LG + (size - TEXT_MD),
+                FontFamily::Proportional,
+            )),
+            fonts.row_height(&FontId::new(gui.log_font_size(), FontFamily::Monospace)),
+        )
+    });
+    let enough = |height: &mut f32, line: f32| *height = height.max(line.ceil());
+    for height in [
+        &mut sizes.menu_bar_height,
+        &mut sizes.control_height,
+        &mut sizes.row_height,
+        &mut sizes.header_height,
+        &mut sizes.summary_height,
+        &mut sizes.status_bar_height,
+        &mut sizes.tab_height,
+        &mut sizes.menu_item_height,
+        &mut sizes.dialog_button_height,
+    ] {
+        enough(height, line);
+    }
+    // A dialog's title shares the height of its fields.
+    enough(&mut sizes.dialog_control_height, line.max(heading));
+    enough(&mut sizes.log_row_height, log_line);
 }
 
 impl Default for LookState {

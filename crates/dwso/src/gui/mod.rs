@@ -1,11 +1,14 @@
 //! The graphical front end. It only draws a [`crate::ui::snapshot::Snapshot`]
 //! and sends [`crate::ui::intent::Intent`] values, so a frame never waits for
 //! the engine: nothing that runs in the event loop awaits, locks or reads
-//! files. The exceptions are `run`, which runs before and after the loop, and
-//! `surface`, which waits for the graphics device.
+//! files. The exceptions are `run`, which runs before and after the loop,
+//! `surface`, which waits for the graphics device, and `fonts` with
+//! `font_files`, which read font files at the start, when a font setting
+//! changes and when a character first needs a font that is not installed.
 
 pub mod drop_target;
 pub mod font_files;
+pub mod fonts;
 pub mod host;
 pub mod icons;
 pub mod notice;
