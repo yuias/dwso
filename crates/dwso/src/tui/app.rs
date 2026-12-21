@@ -3325,4 +3325,36 @@ mod tests {
         assert!(env.dir.queue_file().exists());
         assert!(store::load(&env.dir).unwrap().is_empty());
     }
+
+    /// A click hits a button only when its click region is on the row where
+    /// the button is drawn.
+    #[tokio::test]
+    #[serial_test::serial(i18n)] // reads the process-wide translator
+    async fn delete_dialog_buttons_are_clickable_where_they_are_drawn() {
+        crate::util::i18n::init("en", None);
+        let env = TestEnv::new();
+        let mut app = test_app(&env, &[]);
+        app.state.ui_mode = UiMode::ConfirmDelete;
+
+        for target in [
+            DeleteTarget::Downloads,
+            DeleteTarget::Folder("default".to_string()),
+        ] {
+            app.state.delete_target = target;
+            let mut terminal = Terminal::new(TestBackend::new(120, 40)).unwrap();
+            terminal
+                .draw(|f| super::super::ui::render(&app, f))
+                .unwrap();
+
+            let buffer = terminal.backend().buffer();
+            let regions = app.state.click_regions.borrow();
+            for (name, rect) in &regions.dialog_buttons {
+                let text: String = (rect.x..rect.x + rect.width)
+                    .map(|x| buffer[(x, rect.y)].symbol())
+                    .collect();
+                assert!(text.to_lowercase().contains(name), "{name}: '{text}'");
+            }
+            assert_eq!(regions.dialog_buttons.len(), 2);
+        }
+    }
 }

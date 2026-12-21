@@ -2525,18 +2525,6 @@ fn render_confirm_delete_dialog(app: &TuiApp, f: &mut Frame, area: Rect) {
         DeleteTarget::Downloads => None,
     };
 
-    // The folder branch adds one extra line (the config-directory note), so
-    // its dialog is one row taller than the download branch's.
-    let dialog_width = 60;
-    let dialog_height = if folder_target.is_some() { 10 } else { 9 };
-
-    let dialog_area = Rect {
-        x: (area.width.saturating_sub(dialog_width)) / 2,
-        y: (area.height.saturating_sub(dialog_height)) / 2,
-        width: dialog_width,
-        height: dialog_height,
-    };
-
     let mut lines = if let Some(folder_id) = folder_target {
         let folder_name = app
             .state
@@ -2599,6 +2587,17 @@ fn render_confirm_delete_dialog(app: &TuiApp, f: &mut Frame, area: Rect) {
             Span::styled(no_label.clone(), Style::default().fg(Color::Red)),
         ]),
     ]);
+
+    // The height follows the text, because the click regions below expect the
+    // buttons right above the bottom border.
+    let dialog_width = 60;
+    let dialog_height = lines.len() as u16 + 2;
+    let dialog_area = Rect {
+        x: (area.width.saturating_sub(dialog_width)) / 2,
+        y: (area.height.saturating_sub(dialog_height)) / 2,
+        width: dialog_width,
+        height: dialog_height,
+    };
 
     let paragraph = Paragraph::new(lines)
         .block(
