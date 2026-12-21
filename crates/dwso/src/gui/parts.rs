@@ -151,6 +151,19 @@ pub fn closable_pane_title(
     icon_button(ui, id, button, Icon::Close, close, true, look).clicked()
 }
 
+/// The padding of the text inside a field, as the mock has it: `space-3` and
+/// the border, where egui's margin does not count the border. `icon` is the
+/// room that an icon takes at the start.
+pub fn field_margin(icon: f32) -> egui::Margin {
+    let side = (SPACE_3 + HAIRLINE) as i8;
+    egui::Margin {
+        left: side + icon as i8,
+        right: side,
+        top: 0,
+        bottom: 0,
+    }
+}
+
 /// The bar of a download: the track, and over it the share that is done. A bar
 /// on a selected row has an overlay for a track, because the usual track is as
 /// light as that row's fill.

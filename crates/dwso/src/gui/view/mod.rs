@@ -3,30 +3,46 @@
 //! can run it without a window: the window passes `Output` values on, and a
 //! test reads them.
 
+mod bars;
 pub mod details;
 pub mod layout;
 pub mod list;
 pub mod log;
+mod toolbar;
 mod tree;
 
-use crate::gui::notice;
+use crate::gui::command::{self, Effect, UiCommand};
 use crate::gui::parts::{self, Axis};
 use crate::gui::selection::Selection;
 use crate::gui::style::Look;
-use crate::gui::style::tokens::{HAIRLINE, SPACE_3};
+use crate::gui::style::tokens::HAIRLINE;
 use crate::ui::intent::{Intent, Notice, UiEvent};
-use crate::ui::queue_view::QueueView;
+use crate::ui::queue_view::{QueueView, matches_search};
 use crate::ui::snapshot::{Row, Snapshot};
-use egui::{Align, Id, Rect, Ui, pos2, vec2};
+use egui::{Id, Rect, Ui, pos2, vec2};
 use layout::Panes;
 use list::Columns;
+use std::borrow::Cow;
 
 /// What a frame asks of the window that owns it.
 #[derive(Debug)]
 pub enum Output {
     Intent(Intent),
     Paste,
+    /// A command that asks in a dialog. The part of the window that has the
+    /// dialogs opens it.
+    Dialog(UiCommand),
     CloseRequested,
+}
+
+/// The number box of the toolbar: the text that is typed, and the value that
+/// was sent and that no snapshot has shown yet.
+#[derive(Debug, Default)]
+pub struct LimitBox {
+    pub text: String,
+    pub sent: Option<u32>,
+    /// The limit that the snapshots had when the value was sent.
+    pub sent_from: usize,
 }
 
 /// What the view remembers between frames.
@@ -37,6 +53,9 @@ pub struct ViewState {
     pub panes: Panes,
     pub columns: Columns,
     pub selection: Selection,
+    /// The search of History; the other views have none.
+    pub search: String,
+    pub limit: LimitBox,
 }
 
 impl Default for ViewState {
@@ -48,6 +67,8 @@ impl Default for ViewState {
             panes: Panes::default(),
             columns: Columns::default(),
             selection: Selection::new(QueueView::Folder(String::new())),
+            search: String::new(),
+            limit: LimitBox::default(),
         }
     }
 }
@@ -64,6 +85,52 @@ impl ViewState {
     pub fn show(&mut self, view: QueueView) {
         self.selection.set_view(view.clone());
         self.view = view;
+    }
+
+    /// The rows of the list that is shown: the folder's, or those of History
+    /// that match the search.
+    pub fn shown_rows<'a>(&self, snapshot: &'a Snapshot) -> Cow<'a, [Row]> {
+        let rows = rows_of(snapshot, &self.view);
+        if self.view != QueueView::History || self.search.is_empty() {
+            return Cow::Borrowed(rows);
+        }
+        let search = self.search.to_lowercase();
+        Cow::Owned(
+            rows.iter()
+                .filter(|row| matches_search(&row.name, &search))
+                .cloned()
+                .collect(),
+        )
+    }
+
+    /// Runs a command of the toolbar, a menu or a key for the selection as it
+    /// is now. A command that cannot run does nothing. The notice of the last
+    /// action goes away before the next one starts.
+    pub fn run(
+        &mut self,
+        cmd: UiCommand,
+        snapshot: &Snapshot,
+        ctx: &egui::Context,
+        out: &mut Vec<Output>,
+    ) {
+        let rows = self.shown_rows(snapshot);
+        let effect = command::effect(cmd, snapshot, &rows, &self.selection);
+        if matches!(effect, Effect::None) {
+            return;
+        }
+        self.notice = None;
+        match effect {
+            Effect::None => {}
+            Effect::Intent(intent) => out.push(Output::Intent(intent)),
+            Effect::Paste => out.push(Output::Paste),
+            Effect::Dialog(cmd) => out.push(Output::Dialog(cmd)),
+            Effect::SelectAll => self.selection.select_all(&rows),
+            Effect::ClearSelection => self.selection.clear(),
+            Effect::ToggleDetails => self.panes.details = !self.panes.details,
+            Effect::ToggleLog => self.panes.log = !self.panes.log,
+            Effect::Copy(text) => ctx.copy_text(text),
+        }
+        self.report_focus(out);
     }
 
     /// Tells the core which row has the focus, when that changed since the
@@ -97,12 +164,26 @@ impl ViewState {
                         out.push(Output::Intent(Intent::SelectFolder(folder.id.clone())));
                     }
                 }
+                // The limit that was sent is shown until a snapshot has it, or
+                // another one: a limit that changed meanwhile wins.
+                if self.limit.sent.is_some_and(|sent| {
+                    sent as usize == snapshot.limit || snapshot.limit != self.limit.sent_from
+                }) {
+                    self.limit.sent = None;
+                }
                 // Rows come and go with every snapshot: the selection drops
                 // those that are gone, and the focus may have to move.
-                self.selection.reconcile(rows_of(&snapshot, &self.view));
+                self.selection.reconcile(&self.shown_rows(&snapshot));
                 self.report_focus(out);
             }
-            UiEvent::Notice(notice) => self.notice = Some(notice),
+            UiEvent::Notice(notice) => {
+                // A refused limit makes no new snapshot, so the box must not
+                // go on showing it.
+                if matches!(notice, Notice::Failed(_)) {
+                    self.limit.sent = None;
+                }
+                self.notice = Some(notice);
+            }
             _ => {}
         }
     }
@@ -143,7 +224,6 @@ fn bar(ui: &Ui, rect: Rect, look: &Look, line: Line) {
 pub fn window(ui: &mut Ui, frame: &mut Frame<'_>) {
     let look = frame.look;
     let p = look.palette;
-    let t = &*frame.snapshot.translator;
     let window = ui.max_rect();
     let regions = layout::regions(window, &frame.state.panes, &look.sizes);
 
@@ -169,23 +249,9 @@ pub fn window(ui: &mut Ui, frame: &mut Frame<'_>) {
         log::show(ui, rect, frame);
     }
 
-    // Until the status bar has a view of its own it shows the notice as text.
-    if let Some(notice) = &frame.state.notice {
-        let colour = if notice.is_error() { p.error } else { p.text };
-        let galley = ui.painter().layout_no_wrap(
-            notice::text(t, notice),
-            parts::body_font(ui),
-            colour.to_color32(),
-        );
-        let area = Rect::from_min_max(
-            pos2(
-                regions.status_bar.left() + SPACE_3,
-                regions.status_bar.top(),
-            ),
-            regions.status_bar.max,
-        );
-        parts::paint_text(ui.painter(), galley, area, Align::Min);
-    }
+    toolbar::show(ui, regions.toolbar, frame);
+    bars::summary(ui, regions.summary, frame);
+    bars::status(ui, regions.status_bar, frame);
 
     splitters(ui, frame, &regions);
     frame.state.report_focus(frame.out);

@@ -408,6 +408,8 @@ impl Host {
                 Output::Intent(intent) => self.intents.send(intent),
                 // Nothing reads the clipboard yet.
                 Output::Paste => {}
+                // No dialog exists yet, so a command that opens one does nothing.
+                Output::Dialog(_) => {}
                 Output::CloseRequested => event_loop.exit(),
             }
         }

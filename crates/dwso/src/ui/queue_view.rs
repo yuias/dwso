@@ -12,6 +12,12 @@ pub enum QueueView {
     History,
 }
 
+/// Whether a History row named `name` matches a search that is already in
+/// lower case: the search is part of the name, case ignored.
+pub fn matches_search(name: &str, lowered_search: &str) -> bool {
+    name.to_lowercase().contains(lowered_search)
+}
+
 /// Rows for `view`.
 ///
 /// - `Folder`: that folder's tasks in queue order, unfiltered (search applies
@@ -33,7 +39,7 @@ pub fn view_rows<'a>(
             let query = search.to_lowercase();
             history
                 .iter()
-                .filter(|task| task.filename.to_lowercase().contains(&query))
+                .filter(|task| matches_search(&task.filename, &query))
                 .collect()
         }
         QueueView::Folder(folder_id) => folder_downloads

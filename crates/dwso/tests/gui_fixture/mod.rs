@@ -323,6 +323,19 @@ pub fn task_of(row: &Row) -> DownloadTask {
                 ),
             ]
         };
+        // The log is longer than its pane, as the mock's scrollbar shows.
+        let early = (14, 2, 4);
+        task.logs.extend([
+            log_line(Info, early, "Download task created in folder 'Movies'"),
+            log_line(
+                Info,
+                early,
+                "Starting download: https://cdn.example.com/videos/sample-video-4k.mkv",
+            ),
+        ]);
+        task.logs.extend(failed(1, (14, 2, 6)));
+        task.logs
+            .push(log_line(Info, (14, 2, 6), "Retrying in 10 seconds..."));
         task.logs.extend(failed(2, (14, 2, 16)));
         task.logs
             .push(log_line(Info, (14, 2, 16), "Retrying in 10 seconds..."));
@@ -466,6 +479,26 @@ pub fn painted_icons<S>(harness: &Harness<'_, S>) -> Vec<(Rect, egui::Color32)> 
                 if let Some(vertex) = mesh.vertices.first() {
                     out.push((mesh.calc_bounds(), vertex.color));
                 }
+            }
+            _ => {}
+        }
+    }
+    let mut out = Vec::new();
+    for clipped in &harness.output().shapes {
+        visit(&clipped.shape, &mut out);
+    }
+    out
+}
+
+/// Where the last frame painted an icon, and which texture: the texture of an
+/// icon is the one that `icons::texture` gives for it, so a test can tell which
+/// icon a part shows.
+pub fn painted_icon_textures<S>(harness: &Harness<'_, S>) -> Vec<(Rect, egui::TextureId)> {
+    fn visit(shape: &Shape, out: &mut Vec<(Rect, egui::TextureId)>) {
+        match shape {
+            Shape::Vec(shapes) => shapes.iter().for_each(|shape| visit(shape, out)),
+            Shape::Mesh(mesh) if mesh.texture_id != egui::TextureId::default() => {
+                out.push((mesh.calc_bounds(), mesh.texture_id));
             }
             _ => {}
         }

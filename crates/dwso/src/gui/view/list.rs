@@ -3,7 +3,7 @@
 //! hand and only the visible ones are drawn, so a list of thousands costs no
 //! more than one that fits the window.
 
-use super::{Frame, rows_of};
+use super::Frame;
 use crate::download::task::format_duration;
 use crate::gui::icons;
 use crate::gui::parts;
@@ -157,7 +157,8 @@ pub fn show(ui: &mut Ui, rect: Rect, frame: &mut Frame<'_>) {
     let (snapshot, look) = (frame.snapshot, frame.look);
     let (p, sizes) = (look.palette, &look.sizes);
     let t = &*snapshot.translator;
-    let rows = rows_of(snapshot, &frame.state.view);
+    let shown = frame.state.shown_rows(snapshot);
+    let rows = &*shown;
     ui.painter().rect_filled(rect, 0.0, p.field.to_color32());
 
     // Each view keeps where it was scrolled to.

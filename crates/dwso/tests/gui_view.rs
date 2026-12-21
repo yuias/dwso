@@ -7,6 +7,7 @@ mod offscreen;
 
 use dwso::app::config::Gui;
 use dwso::download::task::{DownloadStatus, DownloadTask, LogLevel};
+use dwso::gui::command::{self, UiCommand};
 use dwso::gui::icons::Icon;
 use dwso::gui::parts;
 use dwso::gui::style::LookState;
@@ -14,9 +15,13 @@ use dwso::gui::style::tokens::{DARK, Sizes};
 use dwso::gui::view::layout::{Panes, Regions, regions};
 use dwso::gui::view::list::{self, Columns};
 use dwso::gui::view::{Output, ViewState};
-use dwso::ui::intent::{Intent, UiEvent};
+use dwso::ui::commands::CommandError;
+use dwso::ui::intent::{Intent, Notice, UiEvent};
 use dwso::ui::queue_view::QueueView;
-use egui::{Id, Modifiers, Pos2, Rect, Role, pos2, vec2};
+use dwso::ui::session::AddSummary;
+use dwso::ui::snapshot::Row;
+use dwso::util::i18n::Translator;
+use egui::{Id, Key, Modifiers, Pos2, Rect, Role, pos2, vec2};
 use egui_kittest::Harness;
 use egui_kittest::kittest::{NodeT, Queryable};
 use gui_fixture::{
@@ -959,45 +964,60 @@ fn the_error_box_explains_the_last_error_status_and_otherwise_shows_the_error_te
 
 #[test]
 fn a_cookie_value_is_in_no_drawn_text_tooltip_or_name() {
+    // A sensitive header with a name that is too long for the pane, so that
+    // its line is cut and has a tooltip.
+    let long_name = format!("X-Auth-Token-{}", "n".repeat(120));
     let mut world = world_with_task(|task| {
         task.set_header("Authorization", "Bearer 5c1e0d9a77b3");
-        // A header that is long enough to be cut, so that it has a tooltip.
-        task.set_header("X-Api-Key", &"k".repeat(400));
+        task.set_header(&long_name, "kkkkkkkkkkkk");
     });
     world.state.panes.log = false;
+    // Tall enough for every line to be visible, so that the pointer reaches it.
+    world.state.panes.lower_height = Some(300.0);
     let mut harness = harness(world, PAGE, None);
     harness.run();
 
     // The header lines are in the pane, masked: name and `<redacted>`.
     let headers: Vec<_> = painted_text(&harness)
         .into_iter()
-        .filter(|text| text.text.contains(": <redacted>"))
+        .filter(|text| text.text.ends_with(": <redacted>"))
         .collect();
-    assert_eq!(headers.len(), 3, "{headers:?}");
     let names: Vec<_> = headers.iter().map(|text| text.text.as_str()).collect();
     assert_eq!(
         names,
         [
             "Authorization: <redacted>",
             "Cookie: <redacted>",
-            "X-Api-Key: <redacted>"
+            &format!("{long_name}: <redacted>")
         ]
     );
+    assert!(headers[2].elided);
 
-    // The pointer on each line gives its tooltip a chance.
+    // The pointer on each line gives its tooltip a chance; the cut one has one.
+    let secrets = [gui_fixture::COOKIE_SECRET, "5c1e0d9a77b3", "kkkkkkkkkkkk"];
     for line in &headers {
         harness.hover_at(line.rect.center());
         for _ in 0..40 {
             harness.step();
         }
         let all = every_text(&harness);
-        for secret in [gui_fixture::COOKIE_SECRET, "5c1e0d9a77b3", "kkkkkkkk"] {
+        for secret in secrets {
             assert!(
                 all.iter().all(|text| !text.contains(secret)),
                 "{secret} is drawn"
             );
         }
     }
+    harness.hover_at(headers[2].rect.center());
+    for _ in 0..40 {
+        harness.step();
+    }
+    assert!(
+        painted_text(&harness)
+            .iter()
+            .any(|text| text.text == headers[2].text && !text.elided),
+        "the tooltip of the cut line is open"
+    );
     // The referrer is a header of its own and is shown as such, not in this list.
     assert!(is_painted(&harness, "https://example.com/watch"));
 }
@@ -1155,6 +1175,596 @@ fn a_log_of_thousands_of_lines_draws_the_visible_ones_and_follows_its_end() {
     assert!(lines.contains(&"line 299".to_string()), "{lines:?}");
 }
 
+/// The commands of `UiCommand::ALL` that cannot run, in that order.
+fn disabled(world: &World) -> Vec<UiCommand> {
+    UiCommand::ALL
+        .into_iter()
+        .filter(|cmd| !command::enabled(*cmd, &world.snapshot, &world.state.selection))
+        .collect()
+}
+
+#[test]
+fn a_command_is_enabled_when_the_engine_would_act_on_the_selection() {
+    use UiCommand::*;
+    let in_folder = |name: Option<&str>| {
+        let mut world = World::new(mock());
+        world.state.show(QueueView::Folder("k1".to_string()));
+        if let Some(name) = name {
+            world.select(name);
+        }
+        world
+    };
+
+    // Nothing is selected: only what needs no selection runs. The folder has
+    // pending rows and rows in flight, and History is not empty.
+    assert_eq!(
+        disabled(&in_folder(None)),
+        [
+            Edit,
+            CopyUrl,
+            OpenFolder,
+            Delete,
+            MoveUp,
+            MoveDown,
+            MoveTop,
+            MoveBottom,
+            ClearSelection,
+            Toggle,
+            Retry
+        ]
+    );
+
+    // A pending row: it can start, be deleted and edited, and moved both ways.
+    assert_eq!(
+        disabled(&in_folder(Some("concert-2025-live-1080p.mp4"))),
+        [Retry]
+    );
+
+    // The first row runs: it pauses, and cannot move up.
+    assert_eq!(
+        disabled(&in_folder(Some(&mock().folders[0].rows[0].name))),
+        [MoveUp, MoveTop, Retry]
+    );
+
+    // The last row has failed: it retries, and cannot move down.
+    assert_eq!(
+        disabled(&in_folder(Some(gui_fixture::ERROR_ROW))),
+        [MoveDown, MoveBottom]
+    );
+
+    // A row of History is a copy: it can be copied and opened, nothing else.
+    let mut world = World::new(mock());
+    world.state.show(QueueView::History);
+    world.select(gui_fixture::FIRST_HISTORY_ROW);
+    assert_eq!(
+        disabled(&world),
+        [
+            Edit,
+            Delete,
+            MoveUp,
+            MoveDown,
+            MoveTop,
+            MoveBottom,
+            Toggle,
+            Retry,
+            StartFolder,
+            StopFolder,
+            DeleteFolderTasks
+        ]
+    );
+
+    // An empty undo stack, and an empty History.
+    let mut world = World::new(mock_empty());
+    world.state.show(QueueView::Folder("k1".to_string()));
+    world.snapshot.undo_batches = 0;
+    assert_eq!(
+        disabled(&world),
+        [
+            Undo,
+            Edit,
+            CopyUrl,
+            OpenFolder,
+            Delete,
+            MoveUp,
+            MoveDown,
+            MoveTop,
+            MoveBottom,
+            SelectAll,
+            ClearSelection,
+            Toggle,
+            Retry,
+            StartFolder,
+            StopFolder,
+            DeleteFolderTasks,
+            ClearHistory
+        ]
+    );
+}
+
+/// What the frames have asked of the window since `out` was last emptied.
+fn intents(world: &World) -> Vec<&Intent> {
+    world
+        .out
+        .iter()
+        .filter_map(|output| match output {
+            Output::Intent(Intent::Focus(_)) => None,
+            Output::Intent(intent) => Some(intent),
+            _ => None,
+        })
+        .collect()
+}
+
+fn click_button(harness: &mut Harness<'_, World>, name: &str) {
+    harness.get_by_role_and_label(Role::Button, name).click();
+    harness.run();
+}
+
+#[test]
+fn a_command_acts_on_the_selection_at_the_click_in_the_order_of_the_queue() {
+    // Ids that sort the other way round than the queue, so that the order of
+    // the selected set and the order of the queue differ.
+    let rows: Vec<_> = (0..5u128)
+        .map(|n| Row {
+            id: Uuid::from_u128(50 - n),
+            ..row(&format!("file{n}.bin"), DownloadStatus::Paused, 5, 100)
+        })
+        .collect();
+    let ids: Vec<Uuid> = rows.iter().map(|row| row.id).collect();
+    let mut world = World::new(snapshot(vec![folder("k1", "default", rows)], Vec::new()));
+    world.state.show(QueueView::Folder("k1".to_string()));
+    world.select("file3.bin");
+    world.toggle("file1.bin");
+    // The focus is the row that was clicked last, which is not the first.
+    world.toggle("file4.bin");
+    world.out.clear();
+    let mut harness = harness(world, PAGE, None);
+    harness.run();
+
+    click_button(&mut harness, "Start or pause");
+    let world = harness.state();
+    let [Intent::Toggle { reference, targets }] = intents(world)[..] else {
+        panic!("{:?}", world.out);
+    };
+    assert_eq!(*reference, Some(ids[4]));
+    assert_eq!(*targets, [ids[1], ids[3], ids[4]]);
+
+    // A row that left between the last snapshot and the click is not acted on,
+    // and a focus that left is no reference.
+    let world = harness.state_mut();
+    world.out.clear();
+    world.snapshot.folders[0].rows.remove(4);
+    world.snapshot.folders[0].rows.remove(1);
+    harness.run();
+    click_button(&mut harness, "Start or pause");
+    let world = harness.state();
+    let [Intent::Toggle { reference, targets }] = intents(world)[..] else {
+        panic!("{:?}", world.out);
+    };
+    assert_eq!(*reference, None);
+    assert_eq!(*targets, [ids[3]]);
+}
+
+#[test]
+fn a_command_that_opens_a_dialog_only_says_so_and_a_disabled_one_does_nothing() {
+    let mut world = World::new(mock());
+    world.state.show(QueueView::Folder("k1".to_string()));
+    // The last row cannot move down.
+    world.select(gui_fixture::ERROR_ROW);
+    world.state.notice = Some(Notice::Skipped(2));
+    world.out.clear();
+    let mut harness = harness(world, PAGE, None);
+    harness.run();
+
+    click_button(&mut harness, "Move down");
+    assert!(intents(harness.state()).is_empty());
+    assert!(harness.state().state.notice.is_some());
+
+    // The notice stays until the next command. Add asks in a dialog that
+    // the window does not have yet: the frame reports the command, no intent.
+    click_button(&mut harness, "Add download");
+    let world = harness.state_mut();
+    assert!(matches!(
+        world.out.last(),
+        Some(Output::Dialog(UiCommand::AddDialog))
+    ));
+    assert!(intents(world).is_empty());
+    assert!(world.state.notice.is_none());
+
+    // Paste is the window's, and a command that is not a dialog sends its intent.
+    world.out.clear();
+    click_button(&mut harness, "Paste links");
+    assert!(matches!(harness.state().out.last(), Some(Output::Paste)));
+    harness.state_mut().state.notice = Some(Notice::Skipped(1));
+    harness.state_mut().out.clear();
+    click_button(&mut harness, "Resume all");
+    let world = harness.state();
+    assert!(matches!(intents(world)[..], [Intent::ResumeAll]));
+    assert!(world.state.notice.is_none());
+}
+
+#[test]
+fn a_row_that_waits_for_its_next_attempt_gives_the_pause_icon() {
+    let mut retrying = row("retries.bin", DownloadStatus::Paused, 10, 100);
+    // Between two attempts the status is Paused and the row is still in flight.
+    retrying.in_flight = true;
+    let idle = row("idle.bin", DownloadStatus::Paused, 10, 100);
+    let mut world = World::new(snapshot(
+        vec![folder("k1", "default", vec![retrying, idle])],
+        Vec::new(),
+    ));
+    world.state.show(QueueView::Folder("k1".to_string()));
+    let mut harness = harness(world, PAGE, None);
+    let toggle_icon = |harness: &Harness<'_, World>| {
+        let button = harness
+            .get_by_role_and_label(Role::Button, "Start or pause")
+            .rect();
+        let texture = gui_fixture::painted_icon_textures(harness)
+            .into_iter()
+            .find(|(rect, _)| button.contains_rect(*rect))
+            .expect("the button shows an icon")
+            .1;
+        let of = |icon| dwso::gui::icons::texture(&harness.ctx, icon, 16).id();
+        match texture {
+            id if id == of(Icon::Pause) => Icon::Pause,
+            id if id == of(Icon::Start) => Icon::Start,
+            _ => panic!("another icon"),
+        }
+    };
+    harness.run();
+    assert_eq!(toggle_icon(&harness), Icon::Start);
+
+    harness.state_mut().select("retries.bin");
+    harness.run();
+    assert_eq!(toggle_icon(&harness), Icon::Pause);
+    harness.state_mut().select("idle.bin");
+    harness.run();
+    assert_eq!(toggle_icon(&harness), Icon::Start);
+}
+
+#[test]
+fn the_limit_box_applies_on_enter_and_goes_back_for_a_refused_or_a_wrong_value() {
+    let mut harness = harness(World::new(mock()), PAGE, None);
+    harness.run();
+    let value = |harness: &Harness<'_, World>| {
+        harness
+            .get_by_label("Simultaneous downloads")
+            .accesskit_node()
+            .value()
+            .unwrap_or_default()
+            .to_string()
+    };
+    let snapshot_with = |harness: &mut Harness<'_, World>, limit: usize| {
+        let world = harness.state_mut();
+        world.snapshot.limit = limit;
+        let event = UiEvent::Snapshot(Arc::new(world.snapshot.clone()));
+        world.state.on_event(event, &mut Vec::new());
+        harness.run();
+    };
+    let sent = |harness: &Harness<'_, World>| -> Vec<u32> {
+        harness
+            .state()
+            .out
+            .iter()
+            .filter_map(|output| match output {
+                Output::Intent(Intent::SetMaxConcurrent(value)) => Some(*value),
+                _ => None,
+            })
+            .collect()
+    };
+    assert_eq!(value(&harness), "3");
+
+    // A limit that changed elsewhere shows while the box is not edited.
+    snapshot_with(&mut harness, 4);
+    assert_eq!(value(&harness), "4");
+
+    // Typing is not disturbed by a snapshot that arrives meanwhile.
+    harness.get_by_label("Simultaneous downloads").click();
+    harness.run();
+    harness
+        .get_by_label("Simultaneous downloads")
+        .type_text("5");
+    harness.run();
+    assert_eq!(value(&harness), "5", "a new number replaces the old one");
+    snapshot_with(&mut harness, 6);
+    assert_eq!(value(&harness), "5");
+
+    // Enter applies it, and the box keeps showing it until a snapshot has it.
+    harness.key_press(Key::Enter);
+    harness.run();
+    assert_eq!(sent(&harness), [5]);
+    assert_eq!(value(&harness), "5");
+    harness.state_mut().out.clear();
+    snapshot_with(&mut harness, 5);
+    assert_eq!(value(&harness), "5");
+    assert!(sent(&harness).is_empty());
+
+    // Text that is no number from 1 up sends nothing and goes back.
+    for wrong in ["x", "0", "", "2x"] {
+        harness.get_by_label("Simultaneous downloads").click();
+        harness.run();
+        harness
+            .get_by_label("Simultaneous downloads")
+            .type_text(wrong);
+        harness.run();
+        harness.key_press(Key::Enter);
+        harness.run();
+        assert!(sent(&harness).is_empty(), "{wrong:?} was sent");
+        assert_eq!(value(&harness), "5", "{wrong:?}");
+    }
+
+    // The box also applies when it loses the focus: a click in the tree.
+    harness.get_by_label("Simultaneous downloads").click();
+    harness.run();
+    harness
+        .get_by_label("Simultaneous downloads")
+        .type_text("7");
+    harness.run();
+    assert!(sent(&harness).is_empty());
+    harness
+        .get_by_role_and_label(Role::TreeItem, "Music")
+        .click();
+    harness.run();
+    assert_eq!(sent(&harness), [7]);
+    assert_eq!(value(&harness), "7");
+    harness.state_mut().out.clear();
+    snapshot_with(&mut harness, 7);
+    assert_eq!(value(&harness), "7");
+
+    // The same number sends nothing, and Escape drops what was typed.
+    harness.get_by_label("Simultaneous downloads").click();
+    harness.run();
+    harness
+        .get_by_label("Simultaneous downloads")
+        .type_text("7");
+    harness.run();
+    harness.key_press(Key::Enter);
+    harness.run();
+    harness.get_by_label("Simultaneous downloads").click();
+    harness.run();
+    harness
+        .get_by_label("Simultaneous downloads")
+        .type_text("8");
+    harness.run();
+    harness.key_press(Key::Escape);
+    harness.run();
+    assert!(sent(&harness).is_empty());
+    assert_eq!(value(&harness), "7");
+
+    // The core refuses a value: no new snapshot comes, only the notice, and
+    // the box goes back to the limit.
+    harness.get_by_label("Simultaneous downloads").click();
+    harness.run();
+    harness
+        .get_by_label("Simultaneous downloads")
+        .type_text("99");
+    harness.run();
+    harness.key_press(Key::Enter);
+    harness.run();
+    assert_eq!(sent(&harness), [99]);
+    assert_eq!(value(&harness), "99");
+    let world = harness.state_mut();
+    let event = UiEvent::Notice(Notice::Failed(CommandError::EmptyFolderName));
+    world.state.on_event(event, &mut Vec::new());
+    harness.run();
+    assert_eq!(value(&harness), "7");
+}
+
+/// The texts of the summary line, left to right.
+fn summary_texts<S>(harness: &Harness<'_, S>) -> Vec<String> {
+    let mut texts: Vec<_> = painted_text(harness)
+        .into_iter()
+        // Inside the summary line of the default window, which is 24 high
+        // under the toolbar, right of the tree.
+        .filter(|text| text.rect.center().y > 64.0 && text.rect.center().y < 88.0)
+        .filter(|text| text.rect.left() >= 201.0)
+        .collect();
+    texts.sort_by(|a, b| a.rect.left().total_cmp(&b.rect.left()));
+    texts.into_iter().map(|text| text.text).collect()
+}
+
+#[test]
+fn the_summary_adds_up_and_the_search_of_history_narrows_the_list() {
+    let mut world = World::new(mock());
+    world.state.show(QueueView::Folder("k1".to_string()));
+    let mut waiting = row("waits.bin", DownloadStatus::Downloading, 0, 100);
+    waiting.waiting = true;
+    waiting.in_flight = true;
+    world.snapshot.folders[0].rows.push(waiting);
+    let mut harness = harness(world, PAGE, None);
+    harness.run();
+    // A row that waits for a slot counts as pending, so the parts add up.
+    let texts = summary_texts(&harness);
+    assert_eq!(
+        texts,
+        [
+            "Total",
+            "8",
+            "Downloading",
+            "3",
+            "Pending",
+            "3",
+            "Paused",
+            "1",
+            "Failed",
+            "1"
+        ]
+    );
+    let number = |index: usize| texts[index].parse::<usize>().unwrap();
+    assert_eq!(number(1), number(3) + number(5) + number(7) + number(9));
+
+    harness
+        .get_by_role_and_label(Role::TreeItem, "History")
+        .click();
+    harness.run();
+    assert_eq!(
+        summary_texts(&harness)[..6],
+        ["Total", "5", "Completed", "3", "Deleted", "2"]
+    );
+
+    // A part of the name, in any case, narrows the list and the counts. What
+    // the search hides is not selected and not acted on.
+    harness.state_mut().select("notes.pdf");
+    harness.state_mut().toggle("FirefoxSetup.exe");
+    harness.run();
+    harness.get_by_label("Search history").click();
+    harness.run();
+    harness.get_by_label("Search history").type_text("FIREFOX");
+    harness.run();
+    assert_eq!(
+        summary_texts(&harness)[..6],
+        ["Total", "1", "Completed", "1", "Deleted", "0"]
+    );
+    assert!(harness.query_by_label("notes.pdf").is_none());
+    harness.get_by_label("FirefoxSetup.exe");
+    let world = harness.state();
+    let rows = world.state.shown_rows(&world.snapshot);
+    assert_eq!(world.state.selection.targets(&rows).len(), 1);
+}
+
+#[test]
+fn the_status_bar_counts_what_runs_and_the_notice_gives_way_to_the_counts() {
+    let mut world = World::new(mock());
+    world.state.show(QueueView::Folder("k1".to_string()));
+    // The first folder only; what runs in the other folders counts as well.
+    let mut other = row("music.mp3", DownloadStatus::Downloading, 5, 10);
+    other.speed = Some(1024.0 * 1024.0);
+    world.snapshot.folders[1].rows.push(other);
+    let mut waiting = row("waits.bin", DownloadStatus::Downloading, 0, 100);
+    waiting.waiting = true;
+    waiting.speed = Some(9.0e9);
+    world.snapshot.folders[0].rows.push(waiting);
+    let mut harness = harness(world, PAGE, None);
+    harness.run();
+    let bar = |harness: &Harness<'_, World>| -> Vec<(String, Rect)> {
+        painted_text(harness)
+            .into_iter()
+            .filter(|text| text.rect.center().y > 676.0)
+            .map(|text| (text.text, text.rect))
+            .collect()
+    };
+    let words: Vec<_> = bar(&harness).into_iter().map(|(text, _)| text).collect();
+    // Four rows run: the three of the mock and one in another folder. The
+    // one that waits does not, and its speed is not in the sum.
+    assert_eq!(
+        words,
+        [
+            "Undo",
+            "2",
+            "Downloading",
+            "4",
+            "Limit",
+            "3",
+            "Speed",
+            "6.3 MB/s"
+        ]
+    );
+
+    // A long notice is cut, and the counts keep their place, in both languages.
+    for lang in ["en", "ja"] {
+        let world = harness.state_mut();
+        world.snapshot.translator = Arc::new(Translator::new(lang, None));
+        world.state.notice = Some(Notice::Failed(CommandError::FolderNotFound {
+            folder: "a folder with a name that is much too long to fit in the bar ".repeat(8),
+        }));
+        harness.run();
+        let items = bar(&harness);
+        let counts_left = items
+            .iter()
+            .filter(|(text, _)| text == "Limit" || text == "上限")
+            .map(|(_, rect)| rect.left())
+            .fold(f32::MAX, f32::min);
+        let notice = items
+            .iter()
+            .find(|(text, _)| text.contains("a folder with a name"))
+            .expect("the notice is painted");
+        assert!(notice.0.len() > 100);
+        assert!(
+            notice.1.right() < counts_left,
+            "{lang}: the notice reaches the counts"
+        );
+        assert!(
+            painted_text(&harness)
+                .iter()
+                .any(|text| text.elided && text.rect.center().y > 676.0)
+        );
+        // The counts are whole.
+        assert!(
+            items
+                .iter()
+                .any(|(text, _)| text == "Speed" || text == "速度")
+        );
+    }
+}
+
+#[test]
+fn the_bars_fit_the_smallest_window_and_the_search_field_shrinks_to_the_room() {
+    let screen = Screen {
+        width: 720.0,
+        height: 480.0,
+        scale: 1.0,
+    };
+    for lang in ["en", "ja"] {
+        let mut world = World::new(mock());
+        world.snapshot.translator = Arc::new(Translator::new(lang, None));
+        world.state.show(QueueView::History);
+        // The tree as wide as it can be: the main column is 321 points wide.
+        world.state.panes.tree_width = 5000.0;
+        world.state.notice = Some(Notice::Failed(CommandError::FolderNotFound {
+            folder: "a folder with a name that is much too long to fit in the bar ".repeat(8),
+        }));
+        let mut harness = harness(world, screen, None);
+        harness.run();
+        let search = harness.get_by_label(if lang == "en" {
+            "Search history"
+        } else {
+            "履歴を検索"
+        });
+        let field = search.rect();
+        let texts = painted_text(&harness);
+        let counts_end = texts
+            .iter()
+            .filter(|text| text.rect.center().y > 64.0 && text.rect.center().y < 88.0)
+            .filter(|text| text.rect.right() < field.left())
+            .map(|text| text.rect.right())
+            .fold(0.0, f32::max);
+        assert!(field.width() >= 96.0, "{lang}: {}", field.width());
+        assert!(
+            counts_end <= field.left(),
+            "{lang}: the counts reach the field"
+        );
+        assert!(field.right() <= 720.0);
+        // The long notice is cut before the counts of the status bar.
+        let bar: Vec<_> = texts
+            .iter()
+            .filter(|text| text.rect.center().y > 456.0)
+            .collect();
+        let notice = bar
+            .iter()
+            .find(|text| text.elided)
+            .expect("the notice is cut");
+        let counts_left = bar
+            .iter()
+            .filter(|text| !text.elided)
+            .map(|text| text.rect.left())
+            .fold(f32::MAX, f32::min);
+        assert!(
+            notice.rect.right() < counts_left,
+            "{lang}: the notice reaches the counts"
+        );
+        // Nothing in the toolbar, the summary line or the status bar leaves the
+        // window; the list does, because it scrolls sideways.
+        for text in texts
+            .iter()
+            .filter(|text| text.rect.center().y < 88.0 || text.rect.center().y > 456.0)
+        {
+            assert!(text.rect.right() <= 720.0, "{lang}: {}", text.text);
+        }
+        for button in harness.query_all_by_role(Role::Button) {
+            assert!(button.rect().right() <= 720.0);
+        }
+    }
+}
+
 /// Renders the states of `main.html` that the view draws to
 /// `target/gui-shots/<name of the mock's image>.png`, at the mock's size and
 /// at two pixels per point, for a person to put next to `target/mock-shots`.
@@ -1194,9 +1804,30 @@ fn screens() {
             ("folder", _) => world.select(gui_fixture::ERROR_ROW),
             _ => {}
         }
+        match extra {
+            "notice-info" => {
+                world.state.notice = Some(Notice::Added {
+                    folder: "Movies".to_string(),
+                    summary: AddSummary {
+                        added: 2,
+                        ..AddSummary::default()
+                    },
+                    skipped_files: 0,
+                    too_large: 0,
+                });
+            }
+            "notice-error" => world.state.notice = Some(Notice::Skipped(2)),
+            "small-ja" => {
+                world.snapshot.translator = Arc::new(Translator::new("ja", None));
+                world.state.notice = Some(Notice::Failed(CommandError::FolderNotFound {
+                    folder: "とても長い名前のフォルダ ".repeat(8),
+                }));
+            }
+            _ => {}
+        }
         world.state.panes.details = matches!(lower, "shown" | "details");
         world.state.panes.log = matches!(lower, "shown" | "log");
-        let screen = if extra == "small" {
+        let screen = if extra.starts_with("small") {
             Screen {
                 width: 720.0,
                 height: 480.0,
@@ -1274,6 +1905,20 @@ fn screens() {
                 "hidden",
                 "",
             ),
+            (
+                format!("theme-{theme}_notice-info"),
+                "compact",
+                "folder",
+                "shown",
+                "notice-info",
+            ),
+            (
+                format!("theme-{theme}_notice-error"),
+                "compact",
+                "folder",
+                "shown",
+                "notice-error",
+            ),
             // Not images of the mock: three rows selected, a row under the pointer
             // and pressed, and the smallest window.
             (
@@ -1303,6 +1948,13 @@ fn screens() {
                 "folder",
                 "shown",
                 "small",
+            ),
+            (
+                format!("theme-{theme}_size-720x480-ja"),
+                "compact",
+                "folder",
+                "shown",
+                "small-ja",
             ),
         ];
         for (name, density, view, lower, extra) in &states {
