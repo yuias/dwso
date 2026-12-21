@@ -1,11 +1,16 @@
 //! The window: one winit window drawn by egui through wgpu. It owns the view
 //! and decides when a frame is drawn. The loop sleeps until something happens.
 
+use crate::gui::drop_target::{DragEvent, DropHooks, DropRegistration, screen_to_points};
 use crate::gui::surface::{Starter, Surface, resize_target};
 use crate::gui::view::{self, Frame, Output, ViewState};
-use crate::ui::intent::{IntentSender, UiEvent, UiSink};
+use crate::ui::intent::{Intent, IntentSender, UiEvent, UiSink};
+use crate::ui::queue_view::QueueView;
 use crate::ui::snapshot::Snapshot;
+use crate::ui::url_source::UrlInput;
 use egui::{ThemePreference, ViewportId};
+use std::cell::Cell;
+use std::rc::Rc;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 use winit::application::ApplicationHandler;
@@ -34,6 +39,9 @@ const TEST_DEADLINE: Duration = Duration::from_secs(20);
 #[allow(clippy::large_enum_variant)]
 pub enum HostEvent {
     Ui(UiEvent),
+    /// What the drop target saw. It is posted from inside OLE's own message
+    /// loop, which runs while the user drags.
+    Drag(DragEvent),
     /// The graphics device was lost. Nothing is drawn again.
     GraphicsLost(String),
 }
@@ -162,9 +170,14 @@ impl Pacer {
     }
 }
 
-/// What exists once the window does. The painter comes first, so that it is
-/// dropped before the window it draws in.
+/// What exists once the window does. The drop target comes first, so that it
+/// is revoked before anything that it points to goes, and the painter before
+/// the window it draws in.
 struct Live {
+    /// `None` when OLE refused it: the window works without drops.
+    registration: Option<DropRegistration>,
+    /// Pixels per point, for the position of the pointer in a drag.
+    scale: Rc<Cell<f32>>,
     surface: Surface,
     input: egui_winit::State,
     window: Arc<Window>,
@@ -181,6 +194,8 @@ pub struct Host {
     live: Option<Live>,
     snapshot: Option<Arc<Snapshot>>,
     view: ViewState,
+    /// The folder that was selected last, for a drop while History is shown.
+    last_folder: String,
     pacer: Pacer,
     /// The window is shown. Until then, and always in a test, frames are drawn
     /// without waiting for the window system, which sends none for a hidden
@@ -215,6 +230,7 @@ impl Host {
             live: None,
             snapshot: None,
             view: ViewState::default(),
+            last_folder: String::new(),
             pacer: Pacer::new(),
             visible: false,
             frames: 0,
@@ -268,11 +284,58 @@ impl Host {
             window.theme(),
             surface.max_texture_side(),
         );
+        let scale = Rc::new(Cell::new(window.scale_factor() as f32));
+        let proxy = self.proxy.clone();
+        let hooks = screen_to_points(&window, scale.clone()).map(|to_points| DropHooks {
+            // Nothing opens a dialog yet.
+            accepts: Rc::new(Cell::new(true)),
+            to_points,
+            post: Box::new(move |event| {
+                // The loop has ended: nobody is left to tell.
+                let _ = proxy.send_event(HostEvent::Drag(event));
+            }),
+        });
+        let registration = hooks
+            .and_then(|hooks| DropRegistration::new(&window, hooks))
+            .inspect(|_| tracing::info!("drop target registered"))
+            .map_err(|error| tracing::warn!("drag and drop is not available: {error:#}"))
+            .ok();
         Ok(Live {
+            registration,
+            scale,
             surface,
             input,
             window,
         })
+    }
+
+    /// The folder that a drop goes to: the selected one, or in History the one
+    /// that was selected before.
+    fn drop_folder(&self) -> String {
+        match &self.view.view {
+            QueueView::Folder(id) => id.clone(),
+            QueueView::History => self.last_folder.clone(),
+        }
+    }
+
+    fn remember_folder(&mut self) {
+        if let QueueView::Folder(id) = &self.view.view {
+            self.last_folder.clone_from(id);
+        }
+    }
+
+    /// Asks for a frame after something changed what the window shows.
+    fn ask_for_frame(&mut self) {
+        self.pacer.want();
+        // While the user holds the title bar or a border, or drags something
+        // over the window, Windows runs its own message loop, which delivers
+        // events like this one but never reaches `about_to_wait`.
+        if self.visible
+            && self.pacer.poll(Instant::now(), self.drawable()) == Poll::Draw
+            && let Some(live) = &self.live
+        {
+            live.window.request_redraw();
+        }
     }
 
     /// Whether the window has an area to draw in. A minimised one has none.
@@ -354,6 +417,7 @@ impl Host {
             live.window.set_visible(true);
             self.visible = true;
         }
+        self.remember_folder();
         self.pacer.drawn(Instant::now(), delay, presented);
         // The first frame was drawn while the window was hidden; the next one
         // is the one the user sees.
@@ -396,18 +460,21 @@ impl ApplicationHandler<HostEvent> for Host {
                 }
                 let mut outputs = Vec::new();
                 self.view.on_event(event, &mut outputs);
+                self.remember_folder();
                 self.apply(outputs, event_loop);
-                self.pacer.want();
-                // While the user holds the title bar or a border, Windows runs
-                // its own message loop, which delivers this event but never
-                // reaches `about_to_wait`.
-                if self.visible
-                    && self.pacer.poll(Instant::now(), self.drawable()) == Poll::Draw
-                    && let Some(live) = &self.live
-                {
-                    live.window.request_redraw();
-                }
+                self.ask_for_frame();
             }
+            HostEvent::Drag(DragEvent::Drop { data, .. }) => {
+                // Sent at once, whether or not a frame can be drawn: a drop
+                // onto a window in the background must reach the engine.
+                self.intents.send(Intent::Register {
+                    input: UrlInput::Dropped(data),
+                    folder: self.drop_folder(),
+                });
+                self.ask_for_frame();
+            }
+            // The row under the pointer is not marked yet.
+            HostEvent::Drag(DragEvent::Over(_) | DragEvent::Leave) => {}
             HostEvent::GraphicsLost(message) => {
                 self.fail(
                     event_loop,
@@ -440,6 +507,9 @@ impl ApplicationHandler<HostEvent> for Host {
                 if resize_target(size).is_some() {
                     self.pacer.want();
                 }
+            }
+            WindowEvent::ScaleFactorChanged { scale_factor, .. } => {
+                live.scale.set(scale_factor as f32);
             }
             WindowEvent::RedrawRequested => self.redraw(event_loop),
             _ => {}
@@ -494,6 +564,10 @@ impl ApplicationHandler<HostEvent> for Host {
             wakeups = self.wakeups,
             "window loop ended"
         );
+        // First: OLE must not call the target of a window that is going away.
+        if let Some(live) = &mut self.live {
+            live.registration = None;
+        }
         // Dropping the window only posts a message that nobody reads any more,
         // so it would stay on the screen, dead, until the last save is done.
         if let Some(live) = &self.live {

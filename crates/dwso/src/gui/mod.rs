@@ -4,6 +4,7 @@
 //! files. The exceptions are `run`, which runs before and after the loop, and
 //! `surface`, which waits for the graphics device.
 
+pub mod drop_target;
 pub mod host;
 pub mod notice;
 pub mod run;
