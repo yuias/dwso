@@ -4,6 +4,7 @@
 
 mod offscreen;
 
+use dwso::app::config::Gui;
 use dwso::download::task::DownloadStatus;
 use dwso::gui::view::{Frame, Output, ViewState, window};
 use dwso::ui::intent::{Intent, UiEvent};
@@ -53,6 +54,7 @@ fn snapshot(folders: Vec<FolderEntry>) -> Snapshot {
         undo_batches: 0,
         skip_preview: false,
         focused: None,
+        gui: Gui::default(),
         translator: Arc::new(Translator::new("en", None)),
     }
 }

@@ -4,7 +4,7 @@
 //! Folder settings are managed by the folder commands and keybindings by the
 //! settings screen, so neither is addressable here.
 
-use crate::app::config::Config;
+use crate::app::config::{Config, Density, FONT_SIZES, OnClose, ThemeChoice};
 use crate::app::referrer::ReferrerPolicy;
 use anyhow::{Result, anyhow, bail};
 use std::path::PathBuf;
@@ -29,6 +29,13 @@ pub const CONFIG_KEYS: &[&str] = &[
     "scripts.enabled",
     "scripts.directory",
     "scripts.timeout_secs",
+    "gui.theme",
+    "gui.density",
+    "gui.on_close",
+    "gui.font_family",
+    "gui.font_size",
+    "gui.log_font_family",
+    "gui.log_font_size",
 ];
 
 /// Shorter names that older versions and scripts use.
@@ -72,6 +79,29 @@ fn parse_optional_number(value: &str) -> Result<Option<u32>> {
     }
 }
 
+/// `value` as a size that the window can use. Unlike a file, which is read
+/// leniently, a typed value is refused when it is outside the range.
+fn parse_font_size(value: &str) -> Result<u32> {
+    let size: u32 = parse_number(value)?;
+    if !FONT_SIZES.contains(&size) {
+        bail!(
+            "{size} is outside {} to {}",
+            FONT_SIZES.start(),
+            FONT_SIZES.end()
+        );
+    }
+    Ok(size)
+}
+
+/// `value` if it is one of `names`.
+fn parse_choice(value: &str, names: &[&str]) -> Result<String> {
+    if names.contains(&value) {
+        Ok(value.to_string())
+    } else {
+        bail!("unknown choice {value:?} ({})", names.join(", "))
+    }
+}
+
 fn policy_name(policy: ReferrerPolicy) -> &'static str {
     match policy {
         ReferrerPolicy::None => "none",
@@ -99,7 +129,13 @@ impl Config {
     /// The setting addressed by a dotted key, formatted as `config get` prints
     /// it. An unset optional number reads as an empty string.
     pub fn get_value(&self, key: &str) -> Result<String> {
-        let (general, d, n, s) = (&self.general, &self.download, &self.network, &self.scripts);
+        let (general, d, n, s, g) = (
+            &self.general,
+            &self.download,
+            &self.network,
+            &self.scripts,
+            &self.gui,
+        );
         let optional = |v: Option<u32>| v.map(|n| n.to_string()).unwrap_or_default();
         Ok(match canonical(key)? {
             "general.language" => general.language.clone(),
@@ -120,14 +156,21 @@ impl Config {
             "scripts.enabled" => s.enabled.to_string(),
             "scripts.directory" => s.directory.to_string_lossy().into_owned(),
             "scripts.timeout_secs" => s.timeout_secs.to_string(),
+            "gui.theme" => g.theme.clone(),
+            "gui.density" => g.density.clone(),
+            "gui.on_close" => g.on_close.clone(),
+            "gui.font_family" => g.font_family.clone(),
+            "gui.font_size" => g.font_size.to_string(),
+            "gui.log_font_family" => g.log_font_family.clone(),
+            "gui.log_font_size" => g.log_font_size.to_string(),
             _ => unreachable!("canonical() only returns keys from CONFIG_KEYS"),
         })
     }
 
     /// Parses `value` and assigns it to the setting addressed by `key`. The
     /// configuration is unchanged when the value does not parse. Only the type
-    /// is checked here; `validate` (run by `save`) checks the rules between
-    /// settings. An empty value unsets `download.max_concurrent_per_folder` and
+    /// is checked here, and for the `gui.*` choices and sizes the range;
+    /// `validate` (run by `save`) checks the rules between settings. An empty value unsets `download.max_concurrent_per_folder` and
     /// `download.parallel_folder_count`.
     pub fn set_value(&mut self, key: &str, value: &str) -> Result<()> {
         let key = canonical(key)?;
@@ -136,11 +179,12 @@ impl Config {
     }
 
     fn assign(&mut self, key: &str, value: &str) -> Result<()> {
-        let (general, d, n, s) = (
+        let (general, d, n, s, g) = (
             &mut self.general,
             &mut self.download,
             &mut self.network,
             &mut self.scripts,
+            &mut self.gui,
         );
         match key {
             "general.language" => general.language = value.to_string(),
@@ -165,6 +209,19 @@ impl Config {
             "scripts.enabled" => s.enabled = parse_bool(value)?,
             "scripts.directory" => s.directory = PathBuf::from(value),
             "scripts.timeout_secs" => s.timeout_secs = parse_number(value)?,
+            "gui.theme" => {
+                g.theme = parse_choice(value, &ThemeChoice::NAMES)?;
+            }
+            "gui.density" => {
+                g.density = parse_choice(value, &Density::NAMES)?;
+            }
+            "gui.on_close" => {
+                g.on_close = parse_choice(value, &OnClose::NAMES)?;
+            }
+            "gui.font_family" => g.font_family = value.to_string(),
+            "gui.font_size" => g.font_size = parse_font_size(value)?,
+            "gui.log_font_family" => g.log_font_family = value.to_string(),
+            "gui.log_font_size" => g.log_font_size = parse_font_size(value)?,
             _ => unreachable!("canonical() only returns keys from CONFIG_KEYS"),
         }
         Ok(())
@@ -202,6 +259,13 @@ mod tests {
             ("scripts.enabled", "false", "false"),
             ("scripts.directory", "my_scripts", "my_scripts"),
             ("scripts.timeout_secs", "12", "12"),
+            ("gui.theme", "dark", "dark"),
+            ("gui.density", "comfortable", "comfortable"),
+            ("gui.on_close", "tray", "tray"),
+            ("gui.font_family", "Segoe UI", "Segoe UI"),
+            ("gui.font_size", "14", "14"),
+            ("gui.log_font_family", "Consolas", "Consolas"),
+            ("gui.log_font_size", "32", "32"),
         ];
         let named: Vec<&str> = cases.iter().map(|c| c.0).collect();
         assert_eq!(named, CONFIG_KEYS);
@@ -275,6 +339,12 @@ mod tests {
             ("scripts.enabled", "t"),
             ("scripts.enabled", "TRUE"),
             ("scripts.enabled", "False"),
+            ("gui.theme", "blue"),
+            ("gui.density", "3"),
+            ("gui.on_close", "maybe"),
+            ("gui.font_size", "7"),
+            ("gui.font_size", "99"),
+            ("gui.log_font_size", "-1"),
         ];
         let mut cfg = Config::default();
         let before = cfg.clone();

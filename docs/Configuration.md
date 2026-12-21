@@ -27,6 +27,30 @@ running download; no new one starts until fewer run than the limit allows.
 `R` on a Settings tab reloads `config.toml` while no download is active. The
 language applies at once.
 
+## The window
+
+The `[gui]` table sets the look of the window and what closing it does. The TUI
+ignores it; `general.theme` is the TUI's palette.
+
+| Key | Values | Default |
+|-----|--------|---------|
+| `theme` | `system` (follow Windows), `light`, `dark` | `system` |
+| `density` | `compact`, `comfortable` | `compact` |
+| `on_close` | `exit`, `ask` (asks while downloads run), `tray` (keeps running with an icon) | `exit` |
+| `font_family` | A font family; empty is the Windows message font | empty |
+| `font_size` | Size of normal text in logical pixels at 100 % scaling, 8 to 32 | 12 |
+| `log_font_family` | A font family; empty is Consolas | empty |
+| `log_font_size` | Size of the text in the log, 8 to 32 | 12 |
+
+The window applies a change at once, after OK in Settings, after a reload of
+the file and after `dwso config set gui.<key> <value>`. A value in the file that
+is not one of the choices gives the default, and a size outside the range gives
+the nearest size; both are logged as warnings and neither stops dwso from
+starting. `dwso config set` refuses such values.
+
+A dwso that predates this table does not keep it: it drops `[gui]` the next time
+it saves `config.toml`.
+
 ## Files that cannot be read
 
 If `config.toml` or `queue.json` cannot be parsed, dwso prints the error with

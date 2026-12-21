@@ -719,7 +719,7 @@ async fn publish<F, Fut>(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::app::config::{Config, Folder};
+    use crate::app::config::{Config, Folder, Gui};
     use crate::app::hosted::{self, Start};
     use crate::download::manager::test_support::TestEnv;
     use crate::download::manager::{DownloadEvent, DownloadManager, ManagerSettings};
@@ -799,6 +799,7 @@ mod tests {
             undo_batches: 0,
             skip_preview: false,
             focused: None,
+            gui: Gui::default(),
             translator: i18n::current(),
         }
     }

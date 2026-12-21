@@ -18,7 +18,8 @@
 [general]
 # UI language: "en" or "ja". Any other value falls back to English.
 language = "en"
-# Color theme of the TUI. "classic" is the only palette; other names give it too.
+# Color theme of the TUI only; the window has its own theme under [gui].
+# "classic" is the only palette; other names give it too.
 theme = "classic"
 # true: add a download at once. false: show a preview of the file first.
 skip_download_preview = true
@@ -83,6 +84,28 @@ timeout_secs = 30
 # Folders can override these entries with their own script_files table.
 [scripts.files]
 # "pixiv.js" = false
+
+# The window (plain `dwso`). The TUI ignores this table, and a dwso that
+# predates it drops the table when it saves. A value that is not one of the
+# choices gives the default and a line in the log; a size outside 8 to 32 gives
+# the nearest size. `dwso config set` refuses both. Changes apply at once.
+[gui]
+# "system" follows Windows; "light" or "dark" fixes the theme.
+theme = "system"
+# "compact" or "comfortable" row height and spacing.
+density = "compact"
+# What closing the window does. "exit" quits. "ask" asks while downloads run.
+# "tray" keeps dwso running with an icon in the notification area.
+on_close = "exit"
+# Font of the interface. Empty: the Windows message font.
+font_family = ""
+# Size of normal text in logical pixels at 100 % scaling, 8 to 32. Other text
+# sizes and the heights of rows and controls follow it.
+font_size = 12
+# Font of the log. Empty: Consolas.
+log_font_family = ""
+# Size of the text in the log, 8 to 32.
+log_font_size = 12
 
 # Key bindings. Each action maps to an array of keys, even for one key. A listed
 # action replaces all of its default keys. Actions that are not listed keep

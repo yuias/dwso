@@ -2,6 +2,7 @@
 //! frame reads the last snapshot and never asks the engine, so it cannot wait
 //! for a lock.
 
+use crate::app::config::Gui;
 use crate::download::task::{DownloadStatus, DownloadTask};
 use crate::ui::session::Session;
 use crate::util::i18n::{self, Translator};
@@ -96,6 +97,9 @@ pub struct Snapshot {
     pub skip_preview: bool,
     /// The only task that carries its log.
     pub focused: Option<Arc<DownloadTask>>,
+    /// The `[gui]` settings, so that a change from the command line or a
+    /// reload reaches the window like any other.
+    pub gui: Gui,
     pub translator: Arc<Translator>,
 }
 
@@ -109,6 +113,7 @@ impl PartialEq for Snapshot {
             && self.undo_batches == other.undo_batches
             && self.skip_preview == other.skip_preview
             && self.focused == other.focused
+            && self.gui == other.gui
             && Arc::ptr_eq(&self.translator, &other.translator)
     }
 }
@@ -117,7 +122,7 @@ impl PartialEq for Snapshot {
 pub async fn collect(session: &Session, focus: Option<Uuid>) -> Snapshot {
     // Copy what is needed and release the config lock before the manager is
     // asked, so that a config change does not wait for the manager's locks.
-    let (folders, skip_preview) = {
+    let (folders, skip_preview, gui) = {
         let config = session.state.config.read().await;
         let folders: Vec<_> = config
             .sorted_folder_entries()
@@ -128,7 +133,11 @@ pub async fn collect(session: &Session, focus: Option<Uuid>) -> Snapshot {
                 (id, name, save_path, is_default)
             })
             .collect();
-        (folders, config.general.skip_download_preview)
+        (
+            folders,
+            config.general.skip_download_preview,
+            config.gui.clone(),
+        )
     };
 
     let manager = &session.manager;
@@ -176,6 +185,7 @@ pub async fn collect(session: &Session, focus: Option<Uuid>) -> Snapshot {
         undo_batches: session.undo_len(),
         skip_preview,
         focused: focused.map(Arc::new),
+        gui,
         translator: i18n::current(),
     }
 }
@@ -224,6 +234,7 @@ mod tests {
         config.folders.insert("k1".into(), folder("beta"));
         config.folders.insert("k2".into(), folder("alpha"));
         config.folders.insert("k3".into(), folder("default"));
+        config.gui.theme = "dark".into();
         let state = env.app_state(config);
         let manager = DownloadManager::new(
             env.dir.clone(),
@@ -277,6 +288,12 @@ mod tests {
         assert!(focused.logs.iter().any(|l| l.message == "finished"));
         assert!(collect(&session, None).await.focused.is_none());
         assert!(Arc::ptr_eq(&snapshot.translator, &i18n::current()));
+        // A change of a `[gui]` value is a different snapshot, or the
+        // publisher would drop it as equal.
+        assert_eq!(snapshot.gui.theme, "dark");
+        let mut changed = snapshot.clone();
+        changed.gui.density = "comfortable".into();
+        assert!(changed != snapshot);
     }
 
     #[tokio::test]

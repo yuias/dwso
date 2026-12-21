@@ -32,6 +32,15 @@ timeout_secs = 0
 "pixiv.js" = false
 "keep.js" = true
 
+[gui]
+theme = "dark"
+density = "comfortable"
+on_close = "tray"
+font_family = "Segoe UI"
+font_size = 14
+log_font_family = "Cascadia Mono"
+log_font_size = 10
+
 [keybindings]
 move_up = ["k", "Up"]
 quit = []

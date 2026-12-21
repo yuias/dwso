@@ -34,6 +34,7 @@ pub struct Config {
     pub download: Download,
     pub network: Network,
     pub scripts: Scripts,
+    pub gui: Gui,
     /// Action name to keys. Always an array in the file; a single string is a
     /// load error.
     pub keybindings: BTreeMap<String, Vec<String>>,
@@ -93,6 +94,255 @@ pub struct Scripts {
     pub heap_limit_factor: Option<f64>,
     /// Script file name to enabled; a script that is not listed is on.
     pub files: BTreeMap<String, bool>,
+}
+
+/// The window's look and its behaviour on closing. The choices are texts, not
+/// enums, and nothing here is checked by [`Config::validate`]: a failed
+/// validation stops dwso from starting, and a typo in a look setting must not.
+/// Read the values through the accessors, which give the default for an
+/// unknown choice and clamp a size.
+///
+/// A table that an older dwso does not know is dropped when it saves.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Gui {
+    /// `system`, `light` or `dark`.
+    #[serde(deserialize_with = "text_from_scalar")]
+    pub theme: String,
+    /// `compact` or `comfortable`.
+    #[serde(deserialize_with = "text_from_scalar")]
+    pub density: String,
+    /// `exit`, `ask` or `tray`.
+    #[serde(deserialize_with = "text_from_scalar")]
+    pub on_close: String,
+    /// Empty: the Windows message font.
+    #[serde(deserialize_with = "text_from_scalar")]
+    pub font_family: String,
+    /// Logical pixels at 100 % scaling.
+    #[serde(deserialize_with = "size_from_scalar")]
+    pub font_size: u32,
+    /// Empty: Consolas.
+    #[serde(deserialize_with = "text_from_scalar")]
+    pub log_font_family: String,
+    #[serde(deserialize_with = "size_from_scalar")]
+    pub log_font_size: u32,
+}
+
+/// The sizes that [`Gui::font_size`] and [`Gui::log_font_size`] give.
+pub const FONT_SIZES: std::ops::RangeInclusive<u32> = 8..=32;
+
+const DEFAULT_FONT_SIZE: u32 = 12;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ThemeChoice {
+    System,
+    Light,
+    Dark,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Density {
+    Compact,
+    Comfortable,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum OnClose {
+    Exit,
+    Ask,
+    Tray,
+}
+
+impl ThemeChoice {
+    pub const NAMES: [&'static str; 3] = ["system", "light", "dark"];
+
+    pub fn parse(text: &str) -> Option<Self> {
+        match text {
+            "system" => Some(Self::System),
+            "light" => Some(Self::Light),
+            "dark" => Some(Self::Dark),
+            _ => None,
+        }
+    }
+}
+
+impl Density {
+    pub const NAMES: [&'static str; 2] = ["compact", "comfortable"];
+
+    pub fn parse(text: &str) -> Option<Self> {
+        match text {
+            "compact" => Some(Self::Compact),
+            "comfortable" => Some(Self::Comfortable),
+            _ => None,
+        }
+    }
+}
+
+impl OnClose {
+    pub const NAMES: [&'static str; 3] = ["exit", "ask", "tray"];
+
+    pub fn parse(text: &str) -> Option<Self> {
+        match text {
+            "exit" => Some(Self::Exit),
+            "ask" => Some(Self::Ask),
+            "tray" => Some(Self::Tray),
+            _ => None,
+        }
+    }
+}
+
+impl Default for Gui {
+    fn default() -> Self {
+        Self {
+            theme: "system".to_string(),
+            density: "compact".to_string(),
+            on_close: "exit".to_string(),
+            font_family: String::new(),
+            font_size: DEFAULT_FONT_SIZE,
+            log_font_family: String::new(),
+            log_font_size: DEFAULT_FONT_SIZE,
+        }
+    }
+}
+
+impl Gui {
+    pub fn theme(&self) -> ThemeChoice {
+        ThemeChoice::parse(&self.theme).unwrap_or(ThemeChoice::System)
+    }
+
+    pub fn density(&self) -> Density {
+        Density::parse(&self.density).unwrap_or(Density::Compact)
+    }
+
+    pub fn on_close(&self) -> OnClose {
+        OnClose::parse(&self.on_close).unwrap_or(OnClose::Exit)
+    }
+
+    /// The size of normal text, within 8 to 32.
+    pub fn font_size(&self) -> f32 {
+        clamp_size(self.font_size)
+    }
+
+    /// The size of the rows of the log, within 8 to 32.
+    pub fn log_font_size(&self) -> f32 {
+        clamp_size(self.log_font_size)
+    }
+
+    /// What differs from what the accessors use, one line per setting, for the
+    /// log when the file is read.
+    fn problems(&self) -> Vec<String> {
+        let mut found = Vec::new();
+        let choices = [
+            (
+                "theme",
+                &self.theme,
+                ThemeChoice::parse(&self.theme).is_some(),
+            ),
+            (
+                "density",
+                &self.density,
+                Density::parse(&self.density).is_some(),
+            ),
+            (
+                "on_close",
+                &self.on_close,
+                OnClose::parse(&self.on_close).is_some(),
+            ),
+        ];
+        for (key, value, known) in choices {
+            if !known {
+                found.push(format!(
+                    "gui.{key} = {value:?} is unknown; the default is used"
+                ));
+            }
+        }
+        for (key, size) in [
+            ("font_size", self.font_size),
+            ("log_font_size", self.log_font_size),
+        ] {
+            if !FONT_SIZES.contains(&size) {
+                found.push(format!(
+                    "gui.{key} = {size} is outside {} to {}; the nearest size is used",
+                    FONT_SIZES.start(),
+                    FONT_SIZES.end()
+                ));
+            }
+        }
+        found
+    }
+}
+
+fn clamp_size(size: u32) -> f32 {
+    size.clamp(*FONT_SIZES.start(), *FONT_SIZES.end()) as f32
+}
+
+/// Reads a number, a boolean or a text as text, so that `density = 3` is an
+/// unknown choice with a warning and not a file that dwso refuses to start on.
+fn text_from_scalar<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<String, D::Error> {
+    struct Scalar;
+    impl serde::de::Visitor<'_> for Scalar {
+        type Value = String;
+
+        fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            f.write_str("a text, a number or a boolean")
+        }
+
+        fn visit_str<E>(self, value: &str) -> Result<String, E> {
+            Ok(value.to_string())
+        }
+
+        fn visit_i64<E>(self, value: i64) -> Result<String, E> {
+            Ok(value.to_string())
+        }
+
+        fn visit_u64<E>(self, value: u64) -> Result<String, E> {
+            Ok(value.to_string())
+        }
+
+        fn visit_f64<E>(self, value: f64) -> Result<String, E> {
+            Ok(value.to_string())
+        }
+
+        fn visit_bool<E>(self, value: bool) -> Result<String, E> {
+            Ok(value.to_string())
+        }
+    }
+    deserializer.deserialize_any(Scalar)
+}
+
+/// Reads a size. A negative number, one beyond `u32` and a text that is no
+/// number do not fail the load: they become 0, `u32::MAX` and the default.
+fn size_from_scalar<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<u32, D::Error> {
+    struct Size;
+    impl serde::de::Visitor<'_> for Size {
+        type Value = u32;
+
+        fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            f.write_str("a whole number")
+        }
+
+        fn visit_i64<E>(self, value: i64) -> Result<u32, E> {
+            Ok(u32::try_from(value.max(0)).unwrap_or(u32::MAX))
+        }
+
+        fn visit_u64<E>(self, value: u64) -> Result<u32, E> {
+            Ok(u32::try_from(value).unwrap_or(u32::MAX))
+        }
+
+        // Float to integer casts saturate, and NaN becomes 0.
+        fn visit_f64<E>(self, value: f64) -> Result<u32, E> {
+            Ok(value as u32)
+        }
+
+        fn visit_str<E>(self, value: &str) -> Result<u32, E> {
+            Ok(value.trim().parse().unwrap_or(DEFAULT_FONT_SIZE))
+        }
+
+        fn visit_bool<E>(self, _: bool) -> Result<u32, E> {
+            Ok(DEFAULT_FONT_SIZE)
+        }
+    }
+    deserializer.deserialize_any(Size)
 }
 
 /// One download folder. Fields left unset inherit the application-wide value.
@@ -288,6 +538,9 @@ impl Config {
         };
         match read {
             Ok(mut cfg) => {
+                for problem in cfg.gui.problems() {
+                    tracing::warn!("config.toml: {problem}");
+                }
                 if cfg.ensure_default_folder()
                     && let Err(e) = cfg.save(dir)
                 {
@@ -566,6 +819,15 @@ mod tests {
             ])
         );
 
+        let g = &cfg.gui;
+        assert_eq!(
+            (g.theme(), g.density(), g.on_close()),
+            (ThemeChoice::Dark, Density::Comfortable, OnClose::Tray)
+        );
+        assert_eq!(g.font_family, "Segoe UI");
+        assert_eq!((g.font_size(), g.log_font_size()), (14.0, 10.0));
+        assert_eq!(g.log_font_family, "Cascadia Mono");
+
         assert_eq!(cfg.folders.len(), 1);
         let f = &cfg.folders[FIXTURE_FOLDER];
         assert_eq!(f.name, "Images");
@@ -618,6 +880,53 @@ mod tests {
         assert_eq!(cfg.download.claim_wait_ms, 2000);
         assert_eq!(cfg.network, Network::default());
         assert_eq!(cfg.scripts, Scripts::default());
+    }
+
+    #[test]
+    fn gui_values_that_do_not_fit_still_load() {
+        let defaults = Gui::default();
+        assert_eq!(Config::parse("", "test").unwrap().gui, defaults);
+        assert_eq!(
+            (
+                defaults.theme(),
+                defaults.density(),
+                defaults.on_close(),
+                defaults.font_size()
+            ),
+            (ThemeChoice::System, Density::Compact, OnClose::Exit, 12.0)
+        );
+
+        // A value of the wrong kind or out of range must not stop dwso from
+        // starting, so it is read as what it is and corrected when it is used.
+        let (_tmp, dir) = env();
+        write_config(
+            &dir,
+            "[gui]\ntheme = \"blue\"\ndensity = 3\non_close = true\nfont_size = 99\nlog_font_size = -4\n",
+        );
+        let cfg = Config::load(&dir);
+        assert_eq!(cfg.load_error(), None);
+        assert_eq!(cfg.gui.density, "3");
+        assert_eq!(
+            (cfg.gui.theme(), cfg.gui.density(), cfg.gui.on_close()),
+            (ThemeChoice::System, Density::Compact, OnClose::Exit)
+        );
+        assert_eq!((cfg.gui.font_size(), cfg.gui.log_font_size()), (32.0, 8.0));
+        assert_eq!(cfg.gui.problems().len(), 5);
+
+        // A size that is no number gives the default size.
+        let cfg = Config::parse("[gui]\nfont_size = \"big\"\n", "test").unwrap();
+        assert_eq!(cfg.gui.font_size(), 12.0);
+
+        for (names, parse) in [
+            (
+                &ThemeChoice::NAMES[..],
+                (|t| ThemeChoice::parse(t).is_some()) as fn(&str) -> bool,
+            ),
+            (&Density::NAMES[..], |t| Density::parse(t).is_some()),
+            (&OnClose::NAMES[..], |t| OnClose::parse(t).is_some()),
+        ] {
+            assert!(names.iter().all(|name| parse(name)), "{names:?}");
+        }
     }
 
     #[test]
@@ -939,6 +1248,15 @@ mod tests {
                 timeout_secs: 60,
                 heap_limit_factor: None,
                 files: BTreeMap::from([("a.js".into(), false), ("b.js".into(), true)]),
+            },
+            gui: Gui {
+                theme: "light".into(),
+                density: "comfortable".into(),
+                on_close: "ask".into(),
+                font_family: "Segoe UI".into(),
+                font_size: 15,
+                log_font_family: "Consolas".into(),
+                log_font_size: 9,
             },
             keybindings: BTreeMap::from([
                 ("move_down".into(), vec!["j".into(), "Down".into()]),
