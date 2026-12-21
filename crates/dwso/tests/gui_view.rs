@@ -4310,3 +4310,103 @@ fn screens() {
         }
     }
 }
+
+/// How a menu is opened for the cases of the test below.
+#[derive(Clone, Copy)]
+enum Opened {
+    /// A menu of the bar, by its name.
+    Bar(&'static str),
+    /// The menu of the row that is selected.
+    Row,
+    /// The menu of the folder Music in the tree.
+    Folder,
+}
+
+#[test]
+fn one_enter_on_a_menu_item_opens_its_dialog_and_the_next_enter_answers_it() {
+    use Opened::{Bar, Folder, Row};
+    // The menu, the item, and what the second Enter does: an intent, or the
+    // dialog closing.
+    #[allow(clippy::type_complexity)]
+    let cases: [(Opened, &str, fn(&World) -> bool); 8] = [
+        (Bar("File"), "Add download", |world| {
+            // An empty URL is a problem and keeps the dialog open.
+            world.state.dialog.is_some() && intents(world).is_empty()
+        }),
+        (Bar("Edit"), "Edit", |world| {
+            matches!(intents(world)[..], [Intent::EditItems(_)])
+        }),
+        (Bar("Edit"), "Delete", |world| {
+            matches!(intents(world)[..], [Intent::Delete(_)])
+        }),
+        (Bar("Help"), "Keyboard shortcuts", |world| {
+            world.state.dialog.is_none()
+        }),
+        (Bar("Help"), "About dwso", |world| {
+            world.state.dialog.is_none()
+        }),
+        (Row, "Edit", |world| {
+            matches!(intents(world)[..], [Intent::EditItems(_)])
+        }),
+        (Row, "Delete", |world| {
+            matches!(intents(world)[..], [Intent::Delete(_)])
+        }),
+        (Folder, "Delete all items\u{2026}", |world| {
+            matches!(intents(world)[..], [Intent::DeleteFolderTasks(_)])
+        }),
+    ];
+    for (opened, item, second) in cases {
+        let mut world = World::new(mock());
+        world.state.show(QueueView::Folder("k1".to_string()));
+        world.select(gui_fixture::ERROR_ROW);
+        world.out.clear();
+        let mut harness = harness(world, PAGE, None);
+        harness.run();
+        match opened {
+            Bar(name) => open_menu(&mut harness, name),
+            Row => {
+                harness
+                    .get_by_role_and_label(Role::ListBoxOption, gui_fixture::ERROR_ROW)
+                    .click_secondary();
+                harness.run();
+            }
+            Folder => {
+                harness
+                    .get_by_role_and_label(Role::TreeItem, "Music")
+                    .click_secondary();
+                harness.run();
+            }
+        }
+        // The item is under the pointer, so it is the one that Enter runs.
+        // A command that opens a dialog has an ellipsis in its label.
+        {
+            let mut nodes = harness.query_all_by_role(Role::MenuItem);
+            let node = nodes
+                .rfind(|node| {
+                    node.accesskit_node().label().is_some_and(|label| {
+                        label.trim_end_matches('\u{2026}') == item.trim_end_matches('\u{2026}')
+                    })
+                })
+                .unwrap_or_else(|| panic!("no menu item {item}"));
+            node.hover();
+        }
+        harness.run();
+        harness.state_mut().out.clear();
+        harness.key_press(Key::Enter);
+        harness.run();
+        let world = harness.state();
+        assert!(world.state.menu.is_none(), "{item}: the menu stays");
+        assert!(
+            world.state.dialog.is_some(),
+            "{item}: the dialog was answered by the Enter that opened it"
+        );
+        assert!(
+            intents(world).is_empty(),
+            "{item}: the Enter that opened the dialog answered it: {:?}",
+            world.out
+        );
+        harness.key_press(Key::Enter);
+        harness.run();
+        assert!(second(harness.state()), "{item}: the next Enter");
+    }
+}

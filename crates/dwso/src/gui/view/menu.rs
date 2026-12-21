@@ -16,8 +16,8 @@ use crate::gui::style::tokens::{HAIRLINE, ICON_SIZE, RADIUS_LG, RADIUS_MD, Sizes
 use crate::ui::queue_view::QueueView;
 use crate::ui::snapshot::{Row, Snapshot};
 use egui::{
-    Align, Area, Context, CornerRadius, FontFamily, FontId, Id, Key, Order, Pos2, Rect, Role,
-    Sense, Stroke, StrokeKind, Ui, WidgetInfo, pos2, vec2,
+    Align, Area, Context, CornerRadius, FontFamily, FontId, Id, Key, Modifiers, Order, Pos2, Rect,
+    Role, Sense, Stroke, StrokeKind, Ui, WidgetInfo, pos2, vec2,
 };
 use uuid::Uuid;
 
@@ -853,6 +853,20 @@ pub(super) fn keys(
     presses: &[Press],
     tapped: bool,
 ) {
+    // The menu uses these keys, so nobody else may see them again in this
+    // frame: a dialog that an item opens reads Enter and Escape in the same
+    // frame, and would take the key that opened it for its own answer.
+    ctx.input_mut(|input| {
+        for press in presses {
+            let modifiers = Modifiers {
+                alt: press.alt,
+                ctrl: press.ctrl,
+                shift: press.shift,
+                ..Modifiers::NONE
+            };
+            input.consume_key(modifiers, press.key);
+        }
+    });
     for press in presses {
         let Some(mut menu) = state.menu.take() else {
             return;
