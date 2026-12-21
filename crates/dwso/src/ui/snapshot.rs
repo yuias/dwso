@@ -132,6 +132,12 @@ pub async fn collect(session: &Session, focus: Option<Uuid>) -> Snapshot {
     };
 
     let manager = &session.manager;
+    // Read before the rows. The engine reports a download as Failed or
+    // Completed before it releases its active entry, so rows read first and
+    // `active` last could show a download as in flight with `active` false,
+    // and nothing would rebuild after that. In this order such a snapshot is
+    // `active`, and the periodic rebuild that follows corrects it.
+    let active = manager.has_active_downloads().await;
     let now = Utc::now();
     let mut entries = Vec::with_capacity(folders.len());
     for (id, name, save_path, is_default) in folders {
@@ -166,7 +172,7 @@ pub async fn collect(session: &Session, focus: Option<Uuid>) -> Snapshot {
         folders: entries,
         history,
         limit: manager.limits().total,
-        active: manager.has_active_downloads().await,
+        active,
         undo_batches: session.undo_len(),
         skip_preview,
         focused: focused.map(Arc::new),

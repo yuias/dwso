@@ -11,6 +11,7 @@ use crate::ui::settings_diff::SettingsError;
 use crate::ui::settings_fields::ApplicationSettingsField;
 use crate::ui::snapshot::Snapshot;
 use crate::ui::url_source::UrlInput;
+use std::path::PathBuf;
 use std::sync::Arc;
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
 use uuid::Uuid;
@@ -227,6 +228,11 @@ pub enum Notice {
         /// The display name of the folder.
         folder: String,
         summary: AddSummary,
+        /// Dropped files that were not read: other kinds, unreadable ones and
+        /// those beyond the limit of the drop.
+        skipped_files: usize,
+        /// Formats and files that were left out because they were too large.
+        too_large: usize,
     },
     NoUrl {
         skipped_files: usize,
@@ -239,8 +245,16 @@ pub enum Notice {
     /// This many downloads did not start because the circuit breaker of their
     /// server is open.
     NotStarted(usize),
-    /// Undo: this many tasks came back.
-    Restored(usize),
+    /// Undo: `restored` tasks came back; `refused` did not, because the queue
+    /// holds the same URL.
+    Restored {
+        restored: usize,
+        refused: usize,
+    },
+    /// Moving to another folder failed for this many tasks.
+    NotMoved(usize),
+    /// The folder does not exist, or the file manager could not be started.
+    OpenFailed(PathBuf),
     /// Includes "folder not found".
     Failed(CommandError),
     SaveFailed(String),
@@ -256,8 +270,15 @@ impl Notice {
     /// as an error.
     pub fn is_error(&self) -> bool {
         match self {
-            Notice::Added { summary, .. } => {
-                summary.duplicates > 0
+            Notice::Added {
+                summary,
+                skipped_files,
+                too_large,
+                ..
+            } => {
+                *skipped_files > 0
+                    || *too_large > 0
+                    || summary.duplicates > 0
                     || summary.invalid_ranges > 0
                     || !summary.start_errors.is_empty()
                     || summary.truncated
@@ -266,13 +287,13 @@ impl Notice {
             | Notice::Busy(_)
             | Notice::Skipped(_)
             | Notice::NotStarted(_)
+            | Notice::NotMoved(_)
+            | Notice::OpenFailed(_)
             | Notice::Failed(_)
             | Notice::SaveFailed(_)
             | Notice::FontMissing(_) => true,
-            Notice::Restored(_)
-            | Notice::ConfigReloaded
-            | Notice::ScriptsReloaded
-            | Notice::RestartRequired(_) => false,
+            Notice::Restored { refused, .. } => *refused > 0,
+            Notice::ConfigReloaded | Notice::ScriptsReloaded | Notice::RestartRequired(_) => false,
         }
     }
 }
@@ -359,6 +380,8 @@ mod tests {
         let added = |summary| Notice::Added {
             folder: "default".to_string(),
             summary,
+            skipped_files: 0,
+            too_large: 0,
         };
         assert!(!added(clean.clone()).is_error());
         assert!(
@@ -371,7 +394,7 @@ mod tests {
         assert!(
             added(AddSummary {
                 truncated: true,
-                ..clean
+                ..clean.clone()
             })
             .is_error()
         );
@@ -382,6 +405,28 @@ mod tests {
             }
             .is_error()
         );
-        assert!(!Notice::Restored(1).is_error());
+        assert!(
+            Notice::Added {
+                folder: "default".to_string(),
+                summary: clean.clone(),
+                skipped_files: 1,
+                too_large: 0
+            }
+            .is_error()
+        );
+        assert!(
+            !Notice::Restored {
+                restored: 1,
+                refused: 0
+            }
+            .is_error()
+        );
+        assert!(
+            Notice::Restored {
+                restored: 1,
+                refused: 1
+            }
+            .is_error()
+        );
     }
 }

@@ -19,6 +19,9 @@ pub struct OpReport {
     pub busy: usize,
     /// Targets whose start was refused (circuit breaker, ...).
     pub failed: usize,
+    /// Targets that were not added again (undo), because the queue holds the
+    /// same URL.
+    pub refused: usize,
 }
 
 /// Start or pause `targets`, decided by `reference` (the focused row).
@@ -186,7 +189,7 @@ pub async fn restore_tasks(
         let folder_id = task.folder_id.clone();
         task.status = restored_status(task.status);
         match enqueue(manager, state, task, false, true).await {
-            EnqueueOutcome::Duplicate => {}
+            EnqueueOutcome::Duplicate => report.refused += 1,
             EnqueueOutcome::Added {
                 started,
                 start_error,
@@ -292,27 +295,20 @@ pub async fn add_urls(manager: &DownloadManager, state: &AppState, req: AddReque
 }
 
 /// Open `path` in the platform file manager. Spawns and returns; the child is
-/// not waited for.
-pub fn open_in_file_manager(path: &std::path::Path) {
+/// not waited for. The caller checks that `path` is a folder: Explorer opens
+/// another folder for a path that does not exist.
+pub fn open_in_file_manager(path: &std::path::Path) -> std::io::Result<()> {
     #[cfg(target_os = "windows")]
-    {
-        let _ = std::process::Command::new("explorer")
-            .arg(path.to_string_lossy().to_string())
-            .spawn();
-    }
+    let program = "explorer";
     #[cfg(target_os = "macos")]
-    {
-        let _ = std::process::Command::new("open")
-            .arg(path.to_string_lossy().to_string())
-            .spawn();
-    }
+    let program = "open";
     #[cfg(target_os = "linux")]
-    {
-        let _ = std::process::Command::new("xdg-open")
-            .arg(path.to_string_lossy().to_string())
-            .spawn();
-    }
+    let program = "xdg-open";
+    std::process::Command::new(program)
+        .arg(path.to_string_lossy().to_string())
+        .spawn()?;
     tracing::info!("Opening folder: {}", path.display());
+    Ok(())
 }
 
 #[cfg(test)]

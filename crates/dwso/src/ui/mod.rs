@@ -1,5 +1,6 @@
 pub mod command_i18n;
 pub mod commands;
+pub mod controller;
 pub mod intent;
 pub mod item_edit;
 pub mod queue_ops;

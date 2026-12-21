@@ -45,6 +45,15 @@ impl Drop for ProbeGuard {
     }
 }
 
+/// What a batch start did.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub struct StartCounts {
+    pub started: usize,
+    /// Starts that failed, for example because the circuit breaker of the
+    /// server is open. The task stays queued.
+    pub refused: usize,
+}
+
 impl DownloadManager {
     /// Starts a download for `id`. Concurrent calls for the same id collapse
     /// into a single start: only the first caller to claim `id` proceeds, and
@@ -412,40 +421,42 @@ impl DownloadManager {
     /// Starts `tasks`, which are given folder by folder in queue order, in the
     /// order they stand in the line (see [`line_order`]). Starting folder by
     /// folder would let the first folder take every free slot, whatever the
-    /// other folders added earlier. A start that fails is logged and skipped.
-    /// Returns the number of tasks started.
+    /// other folders added earlier. A start that fails is logged, counted as
+    /// refused and skipped.
     pub async fn start_in_line_order(
         &self,
         tasks: Vec<DownloadTask>,
         script_sender: Option<mpsc::Sender<ScriptRequest>>,
         config: Arc<tokio::sync::RwLock<Config>>,
-    ) -> usize {
+    ) -> StartCounts {
         let entries: Vec<_> = tasks
             .iter()
             .map(|t| (t.folder_id.clone(), t.id, t.created_at))
             .collect();
 
-        let mut started = 0;
+        let mut counts = StartCounts::default();
         for id in line_order(&entries) {
             match self
                 .start_download(id, script_sender.clone(), config.clone())
                 .await
             {
-                Ok(StartOutcome::Started) => started += 1,
+                Ok(StartOutcome::Started) => counts.started += 1,
                 Ok(_) => {}
-                Err(e) => tracing::warn!("Failed to start download {id}: {e:#}"),
+                Err(e) => {
+                    tracing::warn!("Failed to start download {id}: {e:#}");
+                    counts.refused += 1;
+                }
             }
         }
-        started
+        counts
     }
 
     /// Resume all paused and error downloads
-    /// Returns the number of downloads resumed
     pub async fn resume_all(
         &self,
         script_sender: Option<mpsc::Sender<ScriptRequest>>,
         config: Arc<tokio::sync::RwLock<Config>>,
-    ) -> usize {
+    ) -> StartCounts {
         let resumable: Vec<DownloadTask> = self
             .get_all_downloads()
             .await
@@ -459,15 +470,14 @@ impl DownloadManager {
     // ========== Batch Operations ==========
 
     /// Start all pending tasks in a specific folder
-    /// Returns the number of tasks started
     pub async fn start_folder_tasks(
         &self,
         folder_id: &str,
         script_sender: Option<mpsc::Sender<ScriptRequest>>,
         config: Arc<tokio::sync::RwLock<Config>>,
-    ) -> usize {
+    ) -> StartCounts {
         let Some(queue) = self.get_folder_queue(folder_id).await else {
-            return 0;
+            return StartCounts::default();
         };
         let pending = queue.get_pending_tasks().await;
         self.start_in_line_order(pending, script_sender, config)
@@ -1450,7 +1460,7 @@ mod tests {
         let config = Arc::new(tokio::sync::RwLock::new(Config::default()));
         let resumed = manager.resume_all(None, config).await;
         assert_eq!(
-            resumed, 0,
+            resumed.started, 0,
             "a task with a live handle must not be counted as resumed"
         );
 

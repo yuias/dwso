@@ -2367,8 +2367,10 @@ impl TuiApp {
             }
             ContextMenuAction::OpenFolder => {
                 // Open download folder in file explorer
-                if let Some(task) = self.state.get_selected_download() {
-                    queue_ops::open_in_file_manager(&task.save_path);
+                if let Some(task) = self.state.get_selected_download()
+                    && let Err(e) = queue_ops::open_in_file_manager(&task.save_path)
+                {
+                    tracing::warn!("Failed to open {}: {e}", task.save_path.display());
                 }
                 self.state.ui_mode = UiMode::Normal;
             }
@@ -2656,9 +2658,8 @@ impl TuiApp {
     /// the caller (the confirm dialog's Yes handler) already took ownership
     /// of the target via `take_delete_target`.
     async fn delete_selected_folder(&mut self, folder_id: &str) -> Result<()> {
-        match self.session.delete_folder(folder_id).await {
-            Ok(outcome) => {
-                log_failed_save(outcome);
+        match log_failed_save(self.session.delete_folder(folder_id).await) {
+            Ok(_) => {
                 self.state.validation_error = None;
             }
             Err(err) => {

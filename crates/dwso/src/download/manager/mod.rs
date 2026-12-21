@@ -61,6 +61,8 @@ const EVENT_CHANNEL_CAPACITY: usize = 256;
 
 /// Per-folder task counts for O(1) folder status checks.
 pub use super::folder_queue::FolderTaskCounts;
+pub use edit::PauseCounts;
+pub use start::StartCounts;
 
 /// Failure modes for [`DownloadManager::edit_task_headers`].
 #[derive(Debug, thiserror::Error)]

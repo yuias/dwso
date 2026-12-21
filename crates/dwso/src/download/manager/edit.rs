@@ -9,6 +9,14 @@ use crate::download::task::{DownloadStatus, DownloadTask};
 use anyhow::Result;
 use uuid::Uuid;
 
+/// What a batch pause did.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub struct PauseCounts {
+    pub paused: usize,
+    /// Tasks whose claim stayed busy, so the pause gave up on them.
+    pub gave_up: usize,
+}
+
 impl DownloadManager {
     /// Removes `id`: stops its live handle (downloading or retry backoff)
     /// and removes it from its folder queue. A caller already holding the
@@ -521,17 +529,16 @@ impl DownloadManager {
     /// slot, in retry backoff, or mid-start).
     /// Returns the number of downloads paused
     pub async fn pause_all(&self) -> usize {
-        self.pause_in_flight(None).await
+        self.pause_in_flight(None).await.paused
     }
 
-    /// Pauses every in-flight task, optionally limited to one folder.
-    /// Returns how many pauses succeeded; a task whose claim stays busy is
-    /// logged and skipped.
-    async fn pause_in_flight(&self, folder_id: Option<&str>) -> usize {
+    /// Pauses every in-flight task, optionally limited to one folder. A task
+    /// whose claim stays busy is logged, counted as `gave_up` and skipped.
+    pub async fn pause_in_flight(&self, folder_id: Option<&str>) -> PauseCounts {
         let candidates = match folder_id {
             Some(folder_id) => match self.get_folder_queue(folder_id).await {
                 Some(queue) => queue.get_all().await,
-                None => return 0,
+                None => return PauseCounts::default(),
             },
             None => self.get_all_downloads().await,
         };
@@ -552,15 +559,18 @@ impl DownloadManager {
         )
         .await;
 
-        let mut paused = 0;
+        let mut counts = PauseCounts::default();
         for result in results {
             match result {
-                Ok(true) => paused += 1,
+                Ok(true) => counts.paused += 1,
                 Ok(false) => {}
-                Err(e) => tracing::warn!("skipped during a batch pause: {e}"),
+                Err(e) => {
+                    tracing::warn!("skipped during a batch pause: {e}");
+                    counts.gave_up += 1;
+                }
             }
         }
-        paused
+        counts
     }
 
     /// Arms `change_folder`'s test-only hook: `fut` runs once, right after
@@ -637,14 +647,14 @@ impl DownloadManager {
     /// waiting for a slot, in retry backoff, or mid-start).
     /// Returns the number of tasks stopped
     pub async fn stop_folder_tasks(&self, folder_id: &str) -> usize {
-        self.pause_in_flight(Some(folder_id)).await
+        self.pause_in_flight(Some(folder_id)).await.paused
     }
 
     /// Stop every in-flight task across all folders (downloading, waiting
     /// for a slot, in retry backoff, or mid-start).
     /// Returns the number of tasks stopped
     pub async fn stop_all_tasks(&self) -> usize {
-        self.pause_in_flight(None).await
+        self.pause_in_flight(None).await.paused
     }
 }
 

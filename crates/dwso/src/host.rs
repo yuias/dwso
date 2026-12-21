@@ -581,7 +581,8 @@ async fn dispatch_start_all(folder: Option<String>, host: &Host) -> ControlRespo
             host.state.script_sender.clone(),
             host.state.config.clone(),
         )
-        .await;
+        .await
+        .started;
     ok(format!("Started {started} download(s)"))
 }
 

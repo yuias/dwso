@@ -231,6 +231,8 @@ impl Session {
     }
 
     /// Restores the newest deleted batch. `None`: there was nothing to undo.
+    /// `affected` counts the tasks added again and `refused` those that were
+    /// not, because the queue holds the same URL.
     /// The batch is off the stack before it is restored, so a task refused as
     /// a duplicate, or a failed save, does not bring it back.
     pub async fn undo_delete(&self) -> Outcome<Option<OpReport>> {
@@ -305,9 +307,10 @@ impl Session {
     }
 
     /// Starts every waiting task of `folder_id`. `affected` counts the started
-    /// ones. Saves always, like [`Session::toggle`].
+    /// ones and `failed` the refused starts. Saves always, like
+    /// [`Session::toggle`].
     pub async fn start_folder(&self, folder_id: &str) -> Outcome<OpReport> {
-        let affected = self
+        let counts = self
             .manager
             .start_folder_tasks(
                 folder_id,
@@ -319,21 +322,24 @@ impl Session {
         self.changed();
         Outcome {
             report: OpReport {
-                affected,
+                affected: counts.started,
+                failed: counts.refused,
                 ..OpReport::default()
             },
             saved,
         }
     }
 
-    /// Pauses every in-flight task of `folder_id`. Saves always.
+    /// Pauses every in-flight task of `folder_id`. `busy` counts the tasks
+    /// that could not be paused in time. Saves always.
     pub async fn stop_folder(&self, folder_id: &str) -> Outcome<OpReport> {
-        let affected = self.manager.stop_folder_tasks(folder_id).await;
+        let counts = self.manager.pause_in_flight(Some(folder_id)).await;
         let saved = self.manager.save_to_store().await;
         self.changed();
         Outcome {
             report: OpReport {
-                affected,
+                affected: counts.paused,
+                busy: counts.gave_up,
                 ..OpReport::default()
             },
             saved,
@@ -356,17 +362,26 @@ impl Session {
     /// follows. The default folder and an unknown one are refused before
     /// anything is touched. A download that cannot be removed because another
     /// operation holds it keeps the folder (`FolderBusy`); the others are
-    /// already deleted and can be undone.
-    pub async fn delete_folder(&self, folder_id: &str) -> Result<Outcome<OpReport>, CommandError> {
+    /// already deleted and can be undone. The report is the error in those
+    /// cases, and `saved` is the result of the save that followed whatever
+    /// was deleted.
+    pub async fn delete_folder(&self, folder_id: &str) -> Outcome<Result<OpReport, CommandError>> {
         {
             let config = self.state.config.read().await;
-            if config.is_default_folder(folder_id) {
-                return Err(CommandError::DefaultFolderDelete);
-            }
-            if !config.folders.contains_key(folder_id) {
-                return Err(CommandError::FolderNotFound {
+            let refusal = if config.is_default_folder(folder_id) {
+                Some(CommandError::DefaultFolderDelete)
+            } else if !config.folders.contains_key(folder_id) {
+                Some(CommandError::FolderNotFound {
                     folder: folder_id.to_string(),
-                });
+                })
+            } else {
+                None
+            };
+            if let Some(error) = refusal {
+                return Outcome {
+                    report: Err(error),
+                    saved: Ok(()),
+                };
             }
         }
 
@@ -407,48 +422,47 @@ impl Session {
         let saved = self.save_if(report.affected > 0).await;
         // Also when the folder was refused: its tasks may be deleted already.
         self.changed();
-        match result {
-            Ok(()) => Ok(Outcome { report, saved }),
-            Err(e) => {
-                if let Err(save_error) = saved {
-                    tracing::error!("Failed to save the queue: {save_error:#}");
-                }
-                Err(e)
-            }
+        Outcome {
+            report: result.map(|()| report),
+            saved,
         }
     }
 
-    /// Starts every Paused and Error task. Saves always.
+    /// Starts every Paused and Error task. `failed` counts the refused starts.
+    /// Saves always.
     pub async fn resume_all(&self) -> Outcome<OpReport> {
-        let affected = self
+        let counts = self
             .manager
             .resume_all(self.state.script_sender.clone(), self.state.config.clone())
             .await;
-        if affected > 0 {
-            tracing::info!("Resumed {} downloads", affected);
+        if counts.started > 0 {
+            tracing::info!("Resumed {} downloads", counts.started);
         }
         let saved = self.manager.save_to_store().await;
         self.changed();
         Outcome {
             report: OpReport {
-                affected,
+                affected: counts.started,
+                failed: counts.refused,
                 ..OpReport::default()
             },
             saved,
         }
     }
 
-    /// Pauses every in-flight task. Saves always.
+    /// Pauses every in-flight task. `busy` counts the tasks that could not be
+    /// paused in time. Saves always.
     pub async fn pause_all(&self) -> Outcome<OpReport> {
-        let affected = self.manager.pause_all().await;
-        if affected > 0 {
-            tracing::info!("Paused {} downloads", affected);
+        let counts = self.manager.pause_in_flight(None).await;
+        if counts.paused > 0 {
+            tracing::info!("Paused {} downloads", counts.paused);
         }
         let saved = self.manager.save_to_store().await;
         self.changed();
         Outcome {
             report: OpReport {
-                affected,
+                affected: counts.paused,
+                busy: counts.gave_up,
                 ..OpReport::default()
             },
             saved,
@@ -723,9 +737,9 @@ mod tests {
             session.manager.add_download(task).await;
         }
 
-        let outcome = session.delete_folder(FOLDER).await.unwrap();
+        let outcome = session.delete_folder(FOLDER).await;
 
-        assert_eq!(outcome.report.affected, 2);
+        assert_eq!(outcome.report.unwrap().affected, 2);
         outcome.saved.unwrap();
         assert!(
             session
@@ -777,7 +791,7 @@ mod tests {
         drop(claim);
 
         assert!(matches!(
-            result.err(),
+            result.report.err(),
             Some(CommandError::FolderBusy { count: 1 })
         ));
         assert!(
@@ -797,14 +811,30 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_failed_save_comes_with_the_result_of_a_folder_delete() {
+        let env = TestEnv::new();
+        let session = session(&env).await;
+        let task = tasks(&session, 1).await.remove(0);
+        session.manager.add_download(task).await;
+        // A queue file that cannot be read is never overwritten.
+        std::fs::write(env.dir.queue_file(), "not json").unwrap();
+        assert!(store::load(&env.dir).is_err());
+
+        let outcome = session.delete_folder(FOLDER).await;
+
+        assert_eq!(outcome.report.unwrap().affected, 1);
+        assert!(outcome.saved.is_err());
+    }
+
+    #[tokio::test]
     async fn the_default_and_an_unknown_folder_are_refused_before_any_task_is_removed() {
         let env = TestEnv::new();
         let session = session(&env).await;
         let task = tasks(&session, 1).await.remove(0);
         session.manager.add_download(task).await;
 
-        let default = session.delete_folder(DEFAULT_KEY).await.err();
-        let unknown = session.delete_folder("nope").await.err();
+        let default = session.delete_folder(DEFAULT_KEY).await.report.err();
+        let unknown = session.delete_folder("nope").await.report.err();
 
         assert!(matches!(default, Some(CommandError::DefaultFolderDelete)));
         assert!(matches!(unknown, Some(CommandError::FolderNotFound { .. })));
