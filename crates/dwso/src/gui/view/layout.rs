@@ -48,6 +48,33 @@ impl Default for Panes {
     }
 }
 
+/// `value` within `lo..=hi`, or `default` where it is no number.
+pub fn within(value: f32, lo: f32, hi: f32, default: f32) -> f32 {
+    if value.is_finite() {
+        value.clamp(lo, hi)
+    } else {
+        default
+    }
+}
+
+impl Panes {
+    /// The sizes moved into what a window can show, at most `max` points. A
+    /// size that is no number gets its default. Every layout clamps again to
+    /// the room it has, so this only keeps a value that was read from a file
+    /// within reason.
+    pub fn clamped(self, max: f32) -> Self {
+        let defaults = Self::default();
+        Self {
+            tree_width: within(self.tree_width, TREE_MIN_WIDTH, max, defaults.tree_width),
+            lower_height: self
+                .lower_height
+                .map(|height| within(height, 0.0, max, 0.0)),
+            details_share: within(self.details_share, 0.0, 1.0, defaults.details_share),
+            ..self
+        }
+    }
+}
+
 /// The rectangles of the window. A splitter is the hairline between its two
 /// neighbours; its hit area is wider and is made by the part that draws it.
 #[derive(Debug, Clone, PartialEq)]

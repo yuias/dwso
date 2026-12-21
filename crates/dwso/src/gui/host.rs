@@ -7,13 +7,15 @@ use crate::gui::drop_target::{DragEvent, DropHooks, DropRegistration, screen_to_
 use crate::gui::fonts::FontState;
 use crate::gui::icons::{self, Icon};
 use crate::gui::style::LookState;
-use crate::gui::style::tokens::{PAGE_HEIGHT, PAGE_WIDTH, WINDOW_MIN_HEIGHT, WINDOW_MIN_WIDTH};
+use crate::gui::style::tokens::{WINDOW_MIN_HEIGHT, WINDOW_MIN_WIDTH};
 use crate::gui::surface::{Starter, Surface, resize_target};
 use crate::gui::view::{self, AboutInfo, Frame, Output, ViewState};
+use crate::gui::view_state::{self, SavedState};
 use crate::ui::intent::{IntentSender, Notice, UiEvent, UiSink};
 use crate::ui::snapshot::Snapshot;
 use egui::ViewportId;
 use std::cell::Cell;
+use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -72,6 +74,17 @@ pub struct Options {
     /// The window is never shown, frames are drawn without waiting for the
     /// window system, and the loop ends after this many frames or after 20 s.
     pub exit_after_frames: Option<u32>,
+}
+
+/// What the window is started with besides the channels to the engine.
+pub struct Setup {
+    pub options: Options,
+    pub about: AboutInfo,
+    /// What was read from the state file, and where it is written again.
+    pub saved: SavedState,
+    pub state_file: PathBuf,
+    /// Runs once the window and its painter exist.
+    pub on_window: Box<dyn FnOnce()>,
 }
 
 /// What `about_to_wait` has to do.
@@ -219,6 +232,11 @@ pub struct Host {
     options: Options,
     /// Runs once the window and its painter exist.
     on_window: Option<Box<dyn FnOnce()>>,
+    state_file: PathBuf,
+    /// The size of the window in points while it is neither maximised nor
+    /// minimised: what the state file keeps.
+    normal_size: (f32, f32),
+    maximised: bool,
     live: Option<Live>,
     snapshot: Option<Arc<Snapshot>>,
     /// The `[gui]` settings that the look was last made from.
@@ -246,10 +264,15 @@ impl Host {
         proxy: EventLoopProxy<HostEvent>,
         intents: IntentSender,
         starter: Starter,
-        options: Options,
-        about: AboutInfo,
-        on_window: Box<dyn FnOnce()>,
+        setup: Setup,
     ) -> Self {
+        let Setup {
+            options,
+            about,
+            saved,
+            state_file,
+            on_window,
+        } = setup;
         let started = Instant::now();
         let gui = Gui::default();
         // The default fonts, before the first frame. The first snapshot
@@ -265,6 +288,9 @@ impl Host {
             starter,
             options,
             on_window: Some(on_window),
+            state_file,
+            normal_size: (saved.width, saved.height),
+            maximised: saved.maximised,
             live: None,
             snapshot: None,
             gui,
@@ -273,6 +299,8 @@ impl Host {
             look,
             view: ViewState {
                 about,
+                panes: saved.panes(),
+                columns: saved.columns(),
                 ..ViewState::default()
             },
             pacer: Pacer::new(),
@@ -297,9 +325,19 @@ impl Host {
     }
 
     fn open(&mut self, event_loop: &ActiveEventLoop) -> Result<Live, String> {
+        // A new window opens on the primary monitor.
+        let monitor = event_loop
+            .primary_monitor()
+            .or_else(|| event_loop.available_monitors().next())
+            .map(|monitor| {
+                let size = monitor.size().to_logical::<f32>(monitor.scale_factor());
+                (size.width, size.height)
+            });
+        self.normal_size = view_state::fit_to_monitor(self.normal_size, monitor);
         let attributes = Window::default_attributes()
             .with_title("dwso")
-            .with_inner_size(LogicalSize::new(PAGE_WIDTH, PAGE_HEIGHT))
+            .with_inner_size(LogicalSize::new(self.normal_size.0, self.normal_size.1))
+            .with_maximized(self.maximised)
             .with_min_inner_size(LogicalSize::new(WINDOW_MIN_WIDTH, WINDOW_MIN_HEIGHT))
             // Shown after the first frame, so that no empty window flashes.
             .with_visible(false)
@@ -583,6 +621,12 @@ impl ApplicationHandler<HostEvent> for Host {
             WindowEvent::CloseRequested => event_loop.exit(),
             WindowEvent::Resized(size) => {
                 live.surface.resized(size);
+                // Neither a minimised window (no area) nor a maximised one
+                // says what size the window has when it is restored.
+                if resize_target(size).is_some() && !live.window.is_maximized() {
+                    let size = size.to_logical::<f32>(live.window.scale_factor());
+                    self.normal_size = (size.width, size.height);
+                }
                 self.pacer.forget_request();
                 if resize_target(size).is_some() {
                     self.pacer.want();
@@ -663,6 +707,21 @@ impl ApplicationHandler<HostEvent> for Host {
         // so it would stay on the screen, dead, until the last save is done.
         if let Some(live) = &self.live {
             live.window.set_visible(false);
+        }
+        // Only a window that was opened and did not fail leaves a state: a
+        // refused start must not replace a good file with the defaults.
+        if let Some(live) = &self.live
+            && self.failure.is_none()
+        {
+            let state = SavedState::of(
+                self.normal_size,
+                live.window.is_maximized(),
+                &self.view.panes,
+                &self.view.columns,
+            );
+            if let Err(error) = view_state::save(&self.state_file, &state) {
+                tracing::warn!("cannot write the window state: {error:#}");
+            }
         }
         // The painter goes before the window.
         self.live = None;

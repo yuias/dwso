@@ -9,6 +9,7 @@ found.
 |-------------------------------------|---------|
 | `config.toml`                       | Settings and folders |
 | `queue.json`                        | Downloads that are not finished |
+| `gui-state.json`                    | What the window remembers, see [The window](#the-window) |
 | `logs/app-YYYY-MM-DD.jsonl`         | Application log, one file per UTC day |
 | `logs/completed-YYYYMMDD.jsonl`     | One line per completed or failed download |
 | `scripts/*.js`                      | [Scripts](Script.md) |
@@ -47,6 +48,14 @@ the file and after `dwso config set gui.<key> <value>`. A value in the file that
 is not one of the choices gives the default, and a size outside the range gives
 the nearest size; both are logged as warnings and neither stops dwso from
 starting. `dwso config set` refuses such values.
+
+The window remembers its size (but not its position), whether it was maximised,
+the sizes of the panes and columns, and which of the details and the log are
+shown. It writes them to `gui-state.json` when it ends normally, and reads them
+at the next start. A file that cannot be read gives the defaults and a warning in
+the log, and a size that is too large for the screen gives a smaller window.
+Delete the file to get the default layout. The file is not part of
+`config.toml`, and the TUI ignores it.
 
 A dwso that predates this table does not keep it: it drops `[gui]` the next time
 it saves `config.toml`.

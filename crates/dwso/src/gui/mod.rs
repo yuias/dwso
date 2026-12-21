@@ -6,7 +6,8 @@
 //! `font_files`, which read font files at the start, when a font setting
 //! changes and when a character first needs a font that is not installed.
 //! `font_files` also lists the installed families once, when the settings
-//! open.
+//! open. `view_state` reads the state file before the window opens and writes
+//! it when the loop ends.
 
 pub mod clipboard;
 pub mod command;
@@ -25,3 +26,4 @@ pub mod settings;
 pub mod style;
 pub mod surface;
 pub mod view;
+pub mod view_state;

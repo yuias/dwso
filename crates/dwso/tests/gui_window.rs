@@ -201,6 +201,85 @@ fn three_frames_end_the_window_and_the_queue_is_saved() {
     assert!(logged(&env, "first frame drawn"));
 }
 
+fn state_file(env: &TestEnv) -> std::path::PathBuf {
+    env.config.path().join("gui-state.json")
+}
+
+fn state(env: &TestEnv) -> serde_json::Value {
+    let text = std::fs::read_to_string(state_file(env)).expect("gui-state.json exists");
+    serde_json::from_str(&text).expect("gui-state.json is JSON")
+}
+
+#[test]
+fn the_window_state_is_read_at_the_start_and_written_at_the_exit() {
+    let env = TestEnv::new();
+    write_config(&env);
+    assert!(!state_file(&env).exists());
+
+    // A run with nothing saved leaves the defaults, and a readable file.
+    let output = run(gui(&env, "3"));
+    assert_eq!(output.status.code(), Some(0), "{}", text(&output.stderr));
+    assert_eq!(state(&env)["width"], 1120.0);
+    assert_eq!(state(&env)["tree_width"], 200.0);
+
+    // The next run opens as the file says and writes it again. The size comes
+    // from the window itself, so the window was created with it; a pane that
+    // is hidden stays hidden.
+    std::fs::write(
+        state_file(&env),
+        r#"{"width": 900, "height": 600, "tree_width": 250, "details": false,
+            "columns": [91, 92, 93, 94, 95, 96, 97], "from_a_later_version": 1}"#,
+    )
+    .unwrap();
+    let output = run(gui(&env, "3"));
+    assert_eq!(output.status.code(), Some(0), "{}", text(&output.stderr));
+    let saved = state(&env);
+    assert!(
+        (saved["width"].as_f64().unwrap() - 900.0).abs() < 1.0,
+        "{saved}"
+    );
+    assert!(
+        (saved["height"].as_f64().unwrap() - 600.0).abs() < 1.0,
+        "{saved}"
+    );
+    assert_eq!(saved["tree_width"], 250.0);
+    assert_eq!(saved["details"], false);
+    assert_eq!(saved["log"], true);
+    assert_eq!(
+        saved["columns"],
+        serde_json::json!([91.0, 92.0, 93.0, 94.0, 95.0, 96.0, 97.0])
+    );
+    assert!(saved.get("from_a_later_version").is_none());
+}
+
+#[test]
+fn a_broken_state_file_is_logged_and_replaced_and_a_refused_start_leaves_it_alone() {
+    let env = TestEnv::new();
+    write_config(&env);
+    std::fs::write(state_file(&env), "{not json").unwrap();
+
+    let output = run(gui(&env, "3"));
+
+    assert_eq!(output.status.code(), Some(0), "{}", text(&output.stderr));
+    assert!(
+        log(&env).iter().any(|(_, line)| line["msg"]
+            .as_str()
+            .is_some_and(|msg| msg.contains("gui-state.json") && msg.contains("defaults"))),
+        "no log line about the broken file"
+    );
+    assert_eq!(state(&env)["width"], 1120.0);
+
+    // A window that could not be started has no state to keep.
+    std::fs::write(state_file(&env), r#"{"width": 900}"#).unwrap();
+    let output = run({
+        let mut command = gui(&env, "3");
+        command.env("DWSO_GUI_REFUSE_START", "1");
+        command
+    });
+    assert_eq!(output.status.code(), Some(1));
+    assert_eq!(state(&env), serde_json::json!({"width": 900}));
+}
+
 #[test]
 fn bad_input_ends_the_start_with_exit_1_and_names_the_cause() {
     let env = TestEnv::new();

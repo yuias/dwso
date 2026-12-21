@@ -3,9 +3,10 @@
 
 use crate::app::console::{self, ErrorSink};
 use crate::app::hosted::{self, HostedCore, Start};
-use crate::gui::host::{Host, HostEvent, Options, ProxySink};
+use crate::gui::host::{Host, HostEvent, Options, ProxySink, Setup};
 use crate::gui::surface::Starter;
 use crate::gui::view::AboutInfo;
+use crate::gui::view_state;
 use crate::paths::ConfigDir;
 use crate::ui::controller;
 use anyhow::{Context, Result};
@@ -82,7 +83,7 @@ pub fn run(
     };
 
     let sink = Rc::new(Cell::new(sink));
-    let failure = drive(runtime, &core, options, refuse_start, &sink);
+    let failure = drive(runtime, dir, &core, options, refuse_start, &sink);
     // Stops the pipe server first, then saves once: on every way out of the
     // window, including a window that could not be opened.
     let saved = runtime.block_on((*core).finish());
@@ -103,6 +104,7 @@ pub fn run(
 /// could not be opened or kept, if it could not.
 fn drive(
     runtime: &Runtime,
+    dir: &ConfigDir,
     core: &HostedCore,
     options: Options,
     refuse_start: bool,
@@ -122,17 +124,23 @@ fn drive(
         let sink = sink.clone();
         Box::new(move || sink.set(console::detach(sink.get())))
     };
+    // Read before the window exists, so that it opens as it was left.
+    let state_file = dir.path().join(view_state::FILE_NAME);
     let mut host = Host::new(
         egui::Context::default(),
         proxy,
         controller.intents(),
         Starter::new(runtime.handle().clone(), refuse_start),
-        options,
-        AboutInfo {
-            version: format!("{} ({})", env!("CARGO_PKG_VERSION"), env!("GIT_HASH")),
-            pipe: core.pipe_name.clone(),
+        Setup {
+            options,
+            about: AboutInfo {
+                version: format!("{} ({})", env!("CARGO_PKG_VERSION"), env!("GIT_HASH")),
+                pipe: core.pipe_name.clone(),
+            },
+            saved: view_state::load(&state_file),
+            state_file,
+            on_window,
         },
-        on_window,
     );
     let result = event_loop.run_app(&mut host);
     runtime.block_on(controller.stop());
