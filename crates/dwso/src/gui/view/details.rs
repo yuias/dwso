@@ -13,7 +13,11 @@ use crate::gui::style::tokens::{ICON_SIZE, PROGRESS_HEIGHT, RADIUS_MD, SPACE_1, 
 use crate::ui::item_edit::{find_header, masked_headers};
 use crate::util::format::format_size;
 use crate::util::i18n::Translator;
-use egui::{Align, CornerRadius, Id, Rect, ScrollArea, Ui, UiBuilder, pos2, vec2};
+use egui::text::{ByteIndex, LayoutJob, LayoutSection, TextFormat, TextWrapping};
+use egui::{
+    Align, CornerRadius, FontId, Galley, Id, Painter, Rect, ScrollArea, Ui, UiBuilder, pos2, vec2,
+};
+use std::sync::Arc;
 
 /// The width of the bar of the Progress row.
 const BAR_WIDTH: f32 = 160.0;
@@ -101,6 +105,93 @@ pub fn show(ui: &mut Ui, rect: Rect, frame: &mut Frame<'_>) {
     });
 }
 
+/// The error box as it is laid out: the title, and the text that wraps in the
+/// width that is left of the box.
+struct ErrorLayout {
+    title: Option<Arc<Galley>>,
+    text: Arc<Galley>,
+    /// The height of the box: a row, or more where the text takes more lines.
+    height: f32,
+    /// Where the title and the text start, from the top of the box.
+    title_top: f32,
+    text_top: f32,
+}
+
+/// Lays out the error box for a text column of `column` points. The text
+/// starts after the title, and the lines that follow start under it, as the
+/// mock's inline text does; where not even its first word fits after the
+/// title, it starts on the next line.
+fn error_layout(
+    painter: &Painter,
+    error: &ErrorBox,
+    fonts: (FontId, FontId),
+    look: &Look,
+    column: f32,
+) -> ErrorLayout {
+    let (body, strong) = fonts;
+    let p = look.palette;
+    let colour = if error.title.is_some() {
+        p.muted
+    } else {
+        p.text
+    };
+    let title = error
+        .title
+        .as_ref()
+        .map(|title| parts::elided(painter, title, strong, p.text.to_color32(), column));
+    let wrapped = |lead: f32| {
+        let mut section = LayoutSection::new(
+            ByteIndex(0)..ByteIndex(error.text.len()),
+            TextFormat::simple(body.clone(), colour.to_color32()),
+        );
+        section.leading_space = lead;
+        let job = LayoutJob {
+            text: error.text.clone(),
+            sections: vec![section],
+            wrap: TextWrapping::wrap_at_width(column.max(0.0)),
+            ..LayoutJob::default()
+        };
+        painter.layout_job(job)
+    };
+    let mut inline = title.is_some();
+    let mut text = wrapped(title.as_ref().map_or(0.0, |title| title.size().x + SPACE_3));
+    // A first word that does not fit after the title leaves the first row of
+    // the text empty and wraps to the next.
+    if inline && text.rows.first().is_none_or(|row| row.glyphs.is_empty()) {
+        inline = false;
+        text = wrapped(0.0);
+    }
+    let title_height = title.as_ref().map_or(0.0, |title| title.size().y);
+    let first = text.rows.first().map_or(0.0, |row| row.height());
+    // The first line of the box: the title, with the text after it when it
+    // fits there. A single line fills a row, with the same space above and
+    // below it, and each part is in the middle of the line.
+    let line = if inline {
+        title_height.max(first)
+    } else if title.is_some() {
+        title_height
+    } else {
+        first
+    };
+    let block = if inline {
+        text.size().y - first + line
+    } else {
+        title_height + text.size().y
+    };
+    let space = ((look.sizes.row_height - line) / 2.0).max(0.0);
+    ErrorLayout {
+        height: block + 2.0 * space,
+        title_top: space + (line - title_height) / 2.0,
+        text_top: if inline {
+            space + (line - first) / 2.0
+        } else {
+            space + title_height
+        },
+        title,
+        text,
+    }
+}
+
 fn paint(ui: &mut Ui, task: &DownloadTask, look: &Look, t: &Translator) {
     let p = look.palette;
     let sizes = &look.sizes;
@@ -111,17 +202,31 @@ fn paint(ui: &mut Ui, task: &DownloadTask, look: &Look, t: &Translator) {
     let width = ui.max_rect().width();
     let error = error_box(task);
     let headers = header_lines(task);
+    let painter = ui.painter().clone();
+
+    // The error box takes what its text needs, so its height is known before
+    // the rows below it are placed.
+    let left = origin.x + pane_padding;
+    let inner = (width - 2.0 * pane_padding).max(0.0);
+    let text_start = pane_padding + ICON_SIZE + SPACE_3;
+    let error = error.map(|error| {
+        let column = inner - text_start - pane_padding;
+        error_layout(
+            &painter,
+            &error,
+            (font.clone(), parts::strong_font(ui)),
+            look,
+            column,
+        )
+    });
 
     let lines = 5 + headers.len();
     let height = 2.0 * sizes.detail_padding_y
         + row * lines as f32
-        + if error.is_some() {
-            row + 2.0 * SPACE_1
-        } else {
-            0.0
-        };
+        + error
+            .as_ref()
+            .map_or(0.0, |layout| layout.height + 2.0 * SPACE_1);
     ui.expand_to_include_rect(Rect::from_min_size(origin, vec2(width, height)));
-    let painter = ui.painter().clone();
 
     // The grid of the mock: two label columns that are as wide as their
     // labels, and two value columns that share the rest.
@@ -145,8 +250,6 @@ fn paint(ui: &mut Ui, task: &DownloadTask, look: &Look, t: &Translator) {
         .map(|label| measure(label))
         .fold(0.0, f32::max);
     let second = measure(&size_label);
-    let left = origin.x + pane_padding;
-    let inner = (width - 2.0 * pane_padding).max(0.0);
     let value_1 = left + first + column_gap;
     let share = ((inner - first - second - 3.0 * column_gap) / 2.0).max(0.0);
     let label_2 = value_1 + share + column_gap;
@@ -225,49 +328,39 @@ fn paint(ui: &mut Ui, task: &DownloadTask, look: &Look, t: &Translator) {
     y += row;
 
     // The error box spans the width, with a margin above and below.
-    if let Some(error) = &error {
+    if let Some(layout) = &error {
         y += SPACE_1;
-        let at = Rect::from_min_size(pos2(left, y), vec2(inner, row));
+        let at = Rect::from_min_size(pos2(left, y), vec2(inner, layout.height));
         painter.rect_filled(
             at,
             CornerRadius::same(RADIUS_MD as u8),
             p.error_soft.to_color32(),
         );
+        // The icon is in the middle of the first row, and the text starts as
+        // high as a single line would.
         icons::paint(
             &painter,
             Icon::Error,
             parts::icon_rect(pos2(
                 at.left() + pane_padding + ICON_SIZE / 2.0,
-                at.center().y,
+                at.top() + row / 2.0,
             )),
             p.status_error.to_color32(),
         );
-        let mut x = at.left() + pane_padding + ICON_SIZE + SPACE_3;
-        let end = at.right() - pane_padding;
-        let strong = parts::strong_font(ui);
-        if let Some(title) = &error.title {
-            let galley = parts::elided(&painter, title, strong, p.text.to_color32(), end - x);
-            let shown = parts::paint_text(
+        let x = at.left() + text_start;
+        let put = |galley: &Arc<Galley>, top: f32| {
+            parts::paint_text(
                 &painter,
-                galley,
-                Rect::from_min_max(pos2(x, at.top()), pos2(end, at.bottom())),
+                galley.clone(),
+                Rect::from_min_size(pos2(x, at.top() + top), galley.size()),
                 Align::Min,
             );
-            x = shown.right() + SPACE_3;
-        }
-        let colour = if error.title.is_some() {
-            p.muted
-        } else {
-            p.text
         };
-        value(
-            ui,
-            tip_id(),
-            &error.text,
-            colour.to_color32(),
-            Rect::from_min_max(pos2(x, at.top()), pos2(end.max(x), at.bottom())),
-        );
-        y += row + SPACE_1;
+        if let Some(title) = &layout.title {
+            put(title, layout.title_top);
+        }
+        put(&layout.text, layout.text_top);
+        y += layout.height + SPACE_1;
     }
 
     // Progress: the bar, then the share and what is downloaded.

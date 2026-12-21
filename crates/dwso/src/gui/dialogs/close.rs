@@ -17,7 +17,12 @@ impl Close {
     pub fn show(&mut self, env: &mut Env<'_>) -> bool {
         let t = &*env.snapshot.translator;
         let title = t.t("gui-quit-title");
-        let note = t.t_args("gui-quit-note", &[("count", &in_flight(env.snapshot))]);
+        let running = in_flight(env.snapshot);
+        let note = if running == 1 {
+            t.t("gui-quit-note-single")
+        } else {
+            t.t_args("gui-quit-note-multiple", &[("count", &running)])
+        };
         let (cancel, quit, close) = (
             t.t("dialog-choice-cancel"),
             t.t("gui-cmd-quit"),

@@ -175,7 +175,7 @@ sizes! {
     line dialog_button_height "dialog-button-height" comfortable 32.0, compact 28.0;
     fixed col_size "col-size" comfortable 88.0, compact 80.0;
     fixed col_downloaded "col-downloaded" comfortable 120.0, compact 80.0;
-    fixed col_progress "col-progress" comfortable 136.0, compact 120.0;
+    fixed col_progress "col-progress" comfortable 124.0, compact 120.0;
     fixed col_elapsed "col-elapsed" comfortable 80.0, compact 72.0;
     fixed col_remaining "col-remaining" comfortable 84.0, compact 72.0;
     fixed col_speed "col-speed" comfortable 88.0, compact 80.0;

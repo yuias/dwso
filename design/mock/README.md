@@ -220,6 +220,12 @@ The sample data is what the program would show, so a number can be checked:
   `log_warn` and `log_error` of the download manager, `HttpErrorInfo` for the
   error and its advice. Response headers are never logged. Masked header values
   read `<redacted>`.
+- The log fills whole rows: the box of its lines is a whole number of rows high, and
+  a log that fills it hangs from the bottom of the pane with what is left, less than a
+  row, above it. A shorter log starts under the title. The sample shows the last 12 of
+  its 14 lines in the default density and the last 9 in the compact one, and its scrollbar
+  thumb is that share, in the height of the box of the lines. The error text of the details wraps in a box that grows with it, and the pane
+  scrolls when it is too low.
 - The summary line, the tree and the status bar agree with the rows. The undo count
   is the number of deletions that can be undone; deleting several items at once
   counts as one.

@@ -96,7 +96,7 @@
   --dialog-button-height: 32px; /* a dialog button; the same height as a field so they line up in one row */
   --col-size: 88px; /* the columns of the list after Name: a size such as 412.70 MB, with the cell padding on both sides */
   --col-downloaded: 120px; /* the longest header: Downloaded in Japanese is eight full-width characters, 96 px, with the cell padding */
-  --col-progress: 136px; /* the bar and a percentage in a box of five digits */
+  --col-progress: 124px; /* the bar and a percentage in a box of five digits */
   --col-elapsed: 80px; /* h:mm:ss */
   --col-remaining: 84px; /* the header Remaining is the longest word */
   --col-speed: 88px; /* a speed such as 1.7 MB/s */

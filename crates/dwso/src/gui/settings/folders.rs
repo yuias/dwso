@@ -214,6 +214,8 @@ impl Settings {
         let right = Rect::from_min_max(pos2(left.right() + SPACE_6, area.top()), area.max);
         form::at(ui, left, |ui| self.folder_side(ui, look, t));
         form::at(ui, right, |ui| {
+            // The controls keep clear of the bar while it shows.
+            ui.spacing_mut().scroll.bar_inner_margin = SPACE_3;
             ScrollArea::vertical()
                 .id_salt("settingseditor")
                 .auto_shrink(false)

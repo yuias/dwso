@@ -12,7 +12,8 @@ use dwso::gui::command::{self, UiCommand};
 use dwso::gui::icons::Icon;
 use dwso::gui::parts;
 use dwso::gui::style::LookState;
-use dwso::gui::style::tokens::{DARK, Sizes};
+use dwso::gui::style::tokens::{DARK, LOG_PADDING, SCROLLBAR_WIDTH, SPACE_1, SPACE_3, Sizes};
+use dwso::gui::view::details::error_box;
 use dwso::gui::view::layout::{Panes, Regions, regions};
 use dwso::gui::view::list::{self, Columns};
 use dwso::gui::view::{Output, ViewState, rows_of};
@@ -745,12 +746,31 @@ fn numbers_end_at_the_edge_of_their_column_and_the_columns_do_not_move_with_them
 }
 
 #[test]
+fn the_japanese_header_of_the_downloaded_column_is_whole_in_both_densities() {
+    for density in ["comfortable", "compact"] {
+        let mut world = World::new(mock()).with_gui(Gui {
+            density: density.to_string(),
+            ..Gui::default()
+        });
+        world.snapshot.translator = Arc::new(Translator::new("ja", None));
+        world.state.show(QueueView::Folder("k1".to_string()));
+        let mut harness = harness(world, PAGE, None);
+        harness.run();
+        let header = painted_text(&harness)
+            .into_iter()
+            .find(|painted| painted.text == "取得済み")
+            .unwrap_or_else(|| panic!("{density}: the header is not painted"));
+        assert!(!header.elided, "{density}: {}", header.shown);
+    }
+}
+
+#[test]
 fn the_edge_of_a_column_is_dragged_and_the_name_keeps_its_minimum() {
     // The name takes what the others leave, and not less than 160.
     let comfortable = sizes("comfortable");
     let columns = Columns::default();
     let wide = columns.layout(903.0, &comfortable);
-    assert_eq!(wide, [239.0, 88.0, 120.0, 136.0, 80.0, 84.0, 88.0, 68.0]);
+    assert_eq!(wide, [251.0, 88.0, 120.0, 124.0, 80.0, 84.0, 88.0, 68.0]);
     // A column that was not dragged follows the density.
     assert_eq!(
         columns.layout(919.0, &sizes("compact"))[1..],
@@ -792,7 +812,7 @@ fn the_edge_of_a_column_is_dragged_and_the_name_keeps_its_minimum() {
     drag(&mut harness, "Name", -30.0);
     assert_eq!(
         harness.state().state.columns.name,
-        Some(239.0 - 20.0 - 30.0)
+        Some(251.0 - 20.0 - 30.0)
     );
     // The other columns did not move.
     let moved = harness.state().state.columns.layout(903.0, &comfortable);
@@ -842,6 +862,38 @@ fn at_the_smallest_window_the_list_scrolls_sideways_and_the_header_goes_with_the
     );
     // The edge of the tree and the rows stay where they are.
     assert_eq!(left(&harness, "Folders"), 12.0);
+}
+
+#[test]
+fn at_the_smallest_window_the_progress_column_is_whole_before_the_bar() {
+    // Name at its least, Size, Downloaded and Progress fill the list; the share
+    // of the first row ends before the lane of the vertical bar.
+    for density in ["comfortable", "compact"] {
+        let mut world = World::new(mock()).with_gui(Gui {
+            density: density.to_string(),
+            ..Gui::default()
+        });
+        world.state.show(QueueView::Folder("k1".to_string()));
+        let screen = Screen {
+            width: 720.0,
+            height: 480.0,
+            scale: 1.0,
+        };
+        let mut harness = harness(world, screen, None);
+        harness.run();
+        let list = regions(window(720.0, 480.0), &Panes::default(), &sizes(density)).list;
+        let share = painted_text(&harness)
+            .into_iter()
+            .find(|painted| painted.text == "17%")
+            .expect("the share of the first row is painted")
+            .rect;
+        assert!(
+            share.right() <= list.right() - SCROLLBAR_WIDTH,
+            "{density}: the share ends at {} and the bar begins at {}",
+            share.right(),
+            list.right() - SCROLLBAR_WIDTH
+        );
+    }
 }
 
 #[test]
@@ -1026,6 +1078,148 @@ fn the_error_box_explains_the_last_error_status_and_otherwise_shows_the_error_te
         task.error_message = None;
     });
     assert!(shown.contains(&"Waiting for a free slot".to_string()));
+}
+
+#[test]
+fn the_error_box_takes_the_height_of_its_wrapped_text_and_the_rows_below_follow() {
+    // The advice of a status, and an error text without one.
+    type Edit = fn(&mut DownloadTask);
+    let cases: [(&str, Edit); 3] = [
+        ("en", |task| task.last_status_code = Some(401)),
+        ("ja", |task| task.last_status_code = Some(403)),
+        ("ja", |task| {
+            task.last_status_code = None;
+            task.error_message = Some("指定されたパスが見つかりません。保存先のフォルダが存在するか、書き込みの権限があるかを確認してください。 (os error 3)".to_string());
+        }),
+    ];
+    let mut beside = 0;
+    let mut below = 0;
+    for (language, edit) in cases {
+        for (width, log, size) in [
+            (1120.0, false, 12),
+            (720.0, false, 12),
+            (720.0, true, 12),
+            (1120.0, true, 24),
+        ] {
+            let mut world = world_with_task(edit).with_gui(Gui {
+                font_size: size,
+                ..Gui::default()
+            });
+            world.snapshot.translator = Arc::new(Translator::new(language, None));
+            world.state.panes.log = log;
+            let screen = Screen {
+                width,
+                height: 700.0,
+                scale: 1.0,
+            };
+            let mut harness = harness(world, screen, None);
+            harness.run();
+            let case = format!("{language} {width} {log} {size}");
+            let (row, pane_padding) = {
+                let sizes = &harness.state().look.look().sizes;
+                (sizes.row_height, sizes.pane_padding)
+            };
+            let details = regions(
+                window(width, 700.0),
+                &harness.state().state.panes,
+                &harness.state().look.look().sizes,
+            )
+            .details
+            .expect("the details are shown");
+            let error = error_box(harness.state().snapshot.focused.as_ref().unwrap())
+                .expect("the task has an error");
+            let texts = painted_text(&harness);
+            let find = |text: &str| texts.iter().find(|painted| painted.text == text);
+            let advice = find(&error.text).unwrap_or_else(|| panic!("{case}: no text"));
+            // The whole text is there, wrapped, and inside the box.
+            let squeezed = |text: &str| text.split_whitespace().collect::<String>();
+            assert!(!advice.elided, "{case}");
+            assert_eq!(squeezed(&advice.shown), squeezed(&error.text), "{case}");
+            assert!(
+                advice.rect.right() <= details.right() - pane_padding + 0.5,
+                "{case}"
+            );
+            // The row after the box is one margin below it, whatever the
+            // number of lines, and a one-line text leaves the box a row high.
+            // The header of the list has the same word.
+            let label = harness.state().snapshot.translator.t("gui-column-progress");
+            let progress = texts
+                .iter()
+                .find(|painted| painted.text == label && painted.rect.top() > details.top())
+                .unwrap_or_else(|| panic!("{case}: no Progress label"));
+            let line = progress.rect.height();
+            let gap = progress.rect.top() - advice.rect.bottom();
+            assert!(
+                (gap - ((row - line) + SPACE_1)).abs() <= 1.0,
+                "{case}: {gap}"
+            );
+            let wrapped = advice.rect.height() > line * 1.5;
+            if let Some(title) = error.title.as_deref().and_then(find) {
+                if (advice.rect.top() - title.rect.top()).abs() < 1.0 {
+                    // In the line of the title, and after it: the rectangle of
+                    // the text begins at its first row, so only its end tells.
+                    if !wrapped {
+                        assert!(advice.rect.right() > title.rect.right() + SPACE_3, "{case}");
+                    }
+                    beside += 1;
+                } else {
+                    // Under the title, from its left edge.
+                    assert!(
+                        (advice.rect.left() - title.rect.left()).abs() <= 1.0,
+                        "{case}"
+                    );
+                    below += 1;
+                }
+            }
+            if width < 800.0 || size > 12 {
+                assert!(wrapped, "{case}: the text is on one line");
+            }
+        }
+    }
+    // Both ways to start the text are drawn.
+    assert!(
+        beside > 0 && below > 0,
+        "{beside} beside the title, {below} below it"
+    );
+
+    // The one-line text of the mock is as high as a row, and the pane scrolls
+    // when its rows are lower than the pane: the last header is reached.
+    let mut world = world_with_task(|task| task.last_status_code = Some(401));
+    world.state.panes.log = false;
+    world.state.panes.lower_height = Some(160.0);
+    let mut harness = harness(world, PAGE, None);
+    harness.run();
+    let details = regions(
+        window(1120.0, 700.0),
+        &harness.state().state.panes,
+        &harness.state().look.look().sizes,
+    )
+    .details
+    .expect("the details are shown");
+    let last = "Cookie: <redacted>";
+    let find = |harness: &Harness<'_, World>| {
+        painted_text(harness)
+            .into_iter()
+            .find(|painted| painted.text == last)
+            .expect("the header is painted")
+            .rect
+    };
+    assert!(
+        find(&harness).bottom() > details.bottom(),
+        "the pane is high enough without scrolling"
+    );
+    harness.hover_at(pos2(600.0, details.center().y));
+    for _ in 0..3 {
+        harness.event(egui::Event::MouseWheel {
+            unit: egui::MouseWheelUnit::Point,
+            delta: vec2(0.0, -400.0),
+            phase: egui::TouchPhase::Move,
+            source: egui::MouseWheelSource::Wheel,
+            modifiers: Modifiers::NONE,
+        });
+        harness.run();
+    }
+    assert!(find(&harness).bottom() <= details.bottom() + 0.5);
 }
 
 #[test]
@@ -1239,6 +1433,144 @@ fn a_log_of_thousands_of_lines_draws_the_visible_ones_and_follows_its_end() {
     harness.run();
     let lines = painted(&harness);
     assert!(lines.contains(&"line 299".to_string()), "{lines:?}");
+}
+
+/// The lines `line N` that the log painted, by number, with their text.
+fn log_lines<S>(harness: &Harness<'_, S>) -> Vec<(usize, Rect)> {
+    let mut lines: Vec<_> = painted_text(harness)
+        .into_iter()
+        .filter_map(|text| Some((text.text.strip_prefix("line ")?.parse().ok()?, text.rect)))
+        .collect();
+    lines.sort_by_key(|(number, _)| *number);
+    lines
+}
+
+fn set_lower_height(harness: &mut Harness<'_, World>, height: f32) {
+    harness.state_mut().state.panes.lower_height = Some(height);
+    harness.run();
+}
+
+#[test]
+fn the_log_fills_whole_rows_and_its_lines_stay_where_they_are_while_the_pane_is_resized() {
+    let mut row_of = Vec::new();
+    for (density, size) in [("comfortable", 12), ("compact", 12), ("comfortable", 18)] {
+        let gui = Gui {
+            density: density.to_string(),
+            log_font_size: size,
+            ..Gui::default()
+        };
+        let mut harness = harness(world_with_task(long_log(2000)).with_gui(gui), PAGE, None);
+        harness.run();
+        let (row, header) = {
+            let sizes = &harness.state().look.look().sizes;
+            (sizes.log_row_height, sizes.header_height)
+        };
+        row_of.push(row);
+        let base = sizes(density).lower_height;
+        let steps = row as i32 + 20;
+        let log_of = |harness: &Harness<'_, World>| {
+            regions(
+                window(1120.0, 700.0),
+                &harness.state().state.panes,
+                &harness.state().look.look().sizes,
+            )
+            .log
+            .expect("the log is shown")
+        };
+
+        // Following its end, the log shows a whole number of rows, the last
+        // line stays at the bottom whatever the height, and no line is cut.
+        let mut bottom = None;
+        for step in 0..steps {
+            set_lower_height(&mut harness, base - 14.0 + step as f32);
+            let log = log_of(&harness);
+            let rows = ((log.height() - header - 2.0 * LOG_PADDING) / row).floor() as usize;
+            let lines = log_lines(&harness);
+            assert_eq!(
+                lines.len(),
+                rows,
+                "{density} {size}: pane of {}",
+                log.height()
+            );
+            assert_eq!(lines.last().map(|(number, _)| *number), Some(1999));
+            for pair in lines.windows(2) {
+                let spacing = pair[1].1.min.y - pair[0].1.min.y;
+                assert!((spacing - row).abs() < 0.01, "{density} {size}: {spacing}");
+            }
+            let end = lines.last().unwrap().1.max.y;
+            assert!(
+                (end - *bottom.get_or_insert(end)).abs() < 0.01,
+                "{density} {size}: the last line moved at {}",
+                log.height()
+            );
+            // The last row ends a padding above the pane, and the rest of the
+            // height, less than a row, is above the first row.
+            let inside = lines.last().unwrap().1.min.y - (log.bottom() - LOG_PADDING - row);
+            let free = lines[0].1.min.y - inside - (log.top() + header + LOG_PADDING);
+            assert!((-0.01..row).contains(&free), "{density} {size}: {free}");
+        }
+
+        // The user scrolled up: no line moves while the height changes, in
+        // either direction, and the log does not return to its end.
+        set_lower_height(&mut harness, base);
+        harness.hover_at(pos2(900.0, 600.0));
+        harness.event(egui::Event::MouseWheel {
+            unit: egui::MouseWheelUnit::Point,
+            delta: vec2(0.0, 300.0),
+            phase: egui::TouchPhase::Move,
+            source: egui::MouseWheelSource::Wheel,
+            modifiers: Modifiers::NONE,
+        });
+        harness.run();
+        let before = log_lines(&harness);
+        assert!(before.iter().all(|(number, _)| *number != 1999));
+        let heights = (0..steps)
+            .chain((0..steps).rev())
+            .map(|step| base + step as f32);
+        for height in heights {
+            set_lower_height(&mut harness, height);
+            let mut common = 0;
+            for (number, rect) in log_lines(&harness) {
+                if let Some((_, was)) = before.iter().find(|(old, _)| *old == number) {
+                    common += 1;
+                    assert!(
+                        (rect.min.y - was.min.y).abs() < 0.01,
+                        "{density} {size}: line {number} moved at {height}"
+                    );
+                }
+            }
+            assert!(
+                common >= 3,
+                "{density} {size}: {common} lines are left at {height}"
+            );
+        }
+    }
+    // The rows follow the size of the log font, and the density does not change them.
+    assert_eq!(row_of[0], row_of[1]);
+    assert!(row_of[2] > row_of[0], "{row_of:?}");
+
+    // A log that is shorter than its pane starts under the title, whatever the height.
+    let mut harness = harness(world_with_task(long_log(5)), PAGE, None);
+    harness.run();
+    let mut first = None;
+    for step in 0..20 {
+        set_lower_height(&mut harness, 250.0 + step as f32);
+        let lines = log_lines(&harness);
+        assert_eq!(lines.len(), 5);
+        let top = lines[0].1.min.y
+            - regions(
+                window(1120.0, 700.0),
+                &harness.state().state.panes,
+                &harness.state().look.look().sizes,
+            )
+            .log
+            .expect("the log is shown")
+            .top();
+        assert!(
+            (top - *first.get_or_insert(top)).abs() < 0.01,
+            "the first line moved"
+        );
+    }
 }
 
 /// The commands of `UiCommand::ALL` that cannot run, in that order.
@@ -1690,6 +2022,44 @@ fn the_summary_adds_up_and_the_search_of_history_narrows_the_list() {
     let world = harness.state();
     let rows = world.state.shown_rows(&world.snapshot);
     assert_eq!(world.state.selection.targets(&rows).len(), 1);
+}
+
+#[test]
+fn the_hint_and_the_text_of_the_history_search_are_in_the_middle_of_the_field() {
+    for density in ["comfortable", "compact"] {
+        let mut world = World::new(mock()).with_gui(Gui {
+            density: density.to_string(),
+            ..Gui::default()
+        });
+        world.state.show(QueueView::History);
+        let mut harness = harness(world, PAGE, None);
+        harness.run();
+        let middle = |harness: &Harness<'_, World>, text: &str| {
+            let field = harness.get_by_label("Search history").rect().center().y;
+            let text = painted_text(harness)
+                .into_iter()
+                .find(|painted| painted.text == text)
+                .unwrap_or_else(|| panic!("{text} is not painted"))
+                .rect
+                .center()
+                .y;
+            text - field
+        };
+        let hint = middle(&harness, "Search history");
+        assert!(
+            hint.abs() <= 0.5,
+            "{density}: the hint is {hint} points off"
+        );
+        harness.get_by_label("Search history").click();
+        harness.run();
+        harness.get_by_label("Search history").type_text("Firefox");
+        harness.run();
+        let typed = middle(&harness, "Firefox");
+        assert!(
+            typed.abs() <= 0.5,
+            "{density}: the text is {typed} points off"
+        );
+    }
 }
 
 #[test]
@@ -3206,6 +3576,15 @@ fn close_request(harness: &mut Harness<'_, World>, source: CloseSource) -> Close
 
 #[test]
 fn closing_with_ask_asks_while_downloads_run_and_cancel_is_the_default() {
+    // One download has a text of its own.
+    let mut one = harness(ask_world(1), PAGE, None);
+    one.run();
+    close_request(&mut one, CloseSource::WindowButton);
+    assert!(is_text_painted(
+        &one,
+        "1 download is running. It stops, and is paused at the next start."
+    ));
+
     let mut harness = harness(ask_world(2), PAGE, None);
     harness.run();
 
@@ -3216,7 +3595,7 @@ fn closing_with_ask_asks_while_downloads_run_and_cancel_is_the_default() {
     assert!(is_text_painted(&harness, "Quit dwso?"));
     assert!(is_text_painted(
         &harness,
-        "2 download(s) are running. They stop, and are paused at the next start."
+        "2 downloads are running. They stop, and are paused at the next start."
     ));
     assert!(!harness.state().state.accepts_drops());
     // A second click on the close button, or File > Quit, answers nothing.
@@ -3484,6 +3863,22 @@ fn screens() {
                     Add::prefilled(folder, name, url, "")
                 };
                 world.state.dialog = Some(Dialog::Add(add));
+            }
+            // An error whose advice wraps in the details, and a Japanese error
+            // text without a status.
+            "error-401" | "error-ja" | "small-error-401" | "small-error-ja" => {
+                let mut task = (**world.snapshot.focused.as_ref().unwrap()).clone();
+                if extra.ends_with("401") {
+                    task.last_status_code = Some(401);
+                } else {
+                    world.snapshot.translator = Arc::new(Translator::new("ja", None));
+                    task.last_status_code = None;
+                    task.error_message = Some(
+                        "指定されたパスが見つかりません。保存先のフォルダが存在するか、書き込みの権限があるかを確認してください。 (os error 3)"
+                            .to_string(),
+                    );
+                }
+                world.snapshot.focused = Some(Arc::new(task));
             }
             "small-ja" | "page-ja" => {
                 world.snapshot.translator = Arc::new(Translator::new("ja", None));
@@ -3830,6 +4225,48 @@ fn screens() {
                 "folder",
                 "shown",
                 "page-ja",
+            ),
+            (
+                format!("theme-{theme}_view-history_density-compact"),
+                "compact",
+                "history",
+                "shown",
+                "",
+            ),
+            (
+                format!("theme-{theme}_error-401"),
+                "comfortable",
+                "folder",
+                "shown",
+                "error-401",
+            ),
+            (
+                format!("theme-{theme}_error-401_density-compact"),
+                "compact",
+                "folder",
+                "shown",
+                "error-401",
+            ),
+            (
+                format!("theme-{theme}_error-ja"),
+                "comfortable",
+                "folder",
+                "shown",
+                "error-ja",
+            ),
+            (
+                format!("theme-{theme}_size-720x480_error-401"),
+                "comfortable",
+                "folder",
+                "shown",
+                "small-error-401",
+            ),
+            (
+                format!("theme-{theme}_size-720x480_error-ja_density-compact"),
+                "compact",
+                "folder",
+                "shown",
+                "small-error-ja",
             ),
             // The denser density, in the states that its paddings change most.
             (

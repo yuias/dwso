@@ -13,7 +13,7 @@ use crate::ui::queue_view::QueueView;
 use crate::ui::snapshot::{Row, Snapshot};
 use crate::util::format::format_speed;
 use egui::{
-    Align, CornerRadius, Id, Margin, Rect, Role, Sense, Stroke, StrokeKind, TextEdit, Ui,
+    Align, Align2, CornerRadius, Id, Rect, Role, Sense, Stroke, StrokeKind, TextEdit, Ui,
     WidgetInfo, pos2, vec2,
 };
 
@@ -95,12 +95,8 @@ pub fn summary(ui: &mut Ui, rect: Rect, frame: &mut Frame<'_>) {
         pos2(right - width, rect.center().y - height / 2.0),
         vec2(width, height),
     );
-    // The icon sits in the padding of the field, 2 points further out. The
-    // text of the mock's input is lower than egui puts it.
-    let margin = Margin {
-        top: 2,
-        ..parts::field_margin(ICON_SIZE + SPACE_3 - 2.0)
-    };
+    // The icon sits in the padding of the field, 2 points further out.
+    let margin = parts::field_margin(ICON_SIZE + SPACE_3 - 2.0);
     // The height of a field is the least that the style gives a control; this
     // one is lower than the others.
     let hint = t.t("gui-search-history");
@@ -113,6 +109,10 @@ pub fn summary(ui: &mut Ui, rect: Rect, frame: &mut Frame<'_>) {
                     .id(Id::unique("historysearch"))
                     .font(font)
                     .margin(margin)
+                    // The style aligns the text to the top of a control; this
+                    // field is lower than the others, so the text is centred,
+                    // as a browser centres it.
+                    .align(Align2::LEFT_CENTER)
                     .hint_text(&hint)
                     .desired_width(width),
             )

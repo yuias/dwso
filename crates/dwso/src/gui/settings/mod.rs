@@ -629,6 +629,8 @@ impl Settings {
                             self.folders_tab(ui, look, t);
                             return;
                         }
+                        // The controls keep clear of the bar while it shows.
+                        ui.spacing_mut().scroll.bar_inner_margin = SPACE_3;
                         ScrollArea::vertical()
                             .id_salt(("settingspanel", self.tab as u8))
                             .auto_shrink(false)

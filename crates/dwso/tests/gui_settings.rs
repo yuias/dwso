@@ -681,6 +681,40 @@ fn no_label_or_button_is_cut_in_japanese_and_the_footer_stays_when_the_panel_scr
     }
 }
 
+#[test]
+fn the_controls_keep_clear_of_the_bar_of_a_panel_that_scrolls() {
+    // The right edge of the widest text field, from the right edge of the footer
+    // that ends at the edge of the dialog's content.
+    let from_edge = |screen: Screen, tab: &str| {
+        // Larger text, so that the panel is too low for its rows in the small window.
+        let gui = Gui {
+            font_size: 20,
+            ..Gui::default()
+        };
+        let mut harness = harness(open_world("en").with_gui(gui), screen, None);
+        harness.run();
+        click_tab(&mut harness, tab);
+        let ok = harness.get_by_role_and_label(Role::Button, "OK").rect();
+        let field = harness
+            .query_all_by_role(Role::TextInput)
+            .map(|node| node.rect().right())
+            .fold(f32::MIN, f32::max);
+        ok.right() - field
+    };
+    let small = Screen {
+        width: 720.0,
+        height: 480.0,
+        ..PAGE
+    };
+    // Where the panel fits, the controls reach the edge; where it scrolls, the bar
+    // takes its lane and the controls stay 6 points from it.
+    let fits = from_edge(PAGE, "Downloads");
+    assert!(fits.abs() <= 1.0, "{fits}");
+    let scrolls = from_edge(small, "Downloads");
+    let bar = dwso::gui::style::tokens::SCROLLBAR_WIDTH + dwso::gui::style::tokens::SPACE_3;
+    assert!((scrolls - bar).abs() <= 1.0, "{scrolls}");
+}
+
 fn gui_is_big(harness: &Harness<'_, World>) -> bool {
     harness.state().snapshot.gui.font_size > 20
 }

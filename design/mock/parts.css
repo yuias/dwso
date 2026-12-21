@@ -856,7 +856,10 @@
   grid-template-columns: auto minmax(0, 1fr) auto minmax(0, 1fr);
   column-gap: var(--detail-column-gap);
   align-items: center;
+  min-height: 0;
   padding: var(--detail-padding-y) var(--pane-padding);
+  /* The pane scrolls when the rows, with an error text of several lines, are taller than it */
+  overflow-y: auto;
 }
 .detail-label {
   color: var(--muted);
@@ -885,37 +888,58 @@
 .detail-masked {
   color: var(--muted);
 }
+/* The text flows round the icon and wraps. One line of it fills a row, with
+   the same space above and below; more lines make the box taller. */
 .error-box {
   grid-column: 1 / -1;
-  display: flex;
-  align-items: center;
-  gap: var(--space-3);
-  height: var(--row-height);
+  position: relative;
+  min-height: var(--row-height);
   margin: var(--space-1) 0;
-  padding: 0 var(--pane-padding);
+  padding: calc((var(--row-height) - var(--leading-md)) / 2) var(--pane-padding);
+  padding-left: calc(var(--pane-padding) + var(--icon-size) + var(--space-3));
   background: var(--error-soft);
   border-radius: var(--radius-md);
   color: var(--muted);
 }
 .error-box .icon {
+  position: absolute;
+  left: var(--pane-padding);
+  top: calc((var(--row-height) - var(--icon-size)) / 2);
   color: var(--status-error);
 }
+.error-box .detail-text {
+  overflow: visible;
+  white-space: normal;
+}
 .error-title {
-  flex: none;
+  margin-right: var(--space-3);
   color: var(--text);
   font-weight: var(--weight-strong);
+  white-space: nowrap;
 }
 
+/* The lines of the log fill whole rows, so that none is cut at the top or the
+   bottom. A log that fills the box hangs from the bottom and the rest of the
+   height, less than a row, is above it; a log that is shorter starts under
+   the title. The scrollbar belongs to the box of the lines. */
 .log {
   position: relative;
-  flex: 1;
-  min-height: 0;
-  padding: var(--log-padding) 0;
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  justify-content: flex-end;
+  height: round(down, calc(100% - var(--header-height) - 2 * var(--log-padding)), var(--log-row-height));
+  margin: auto 0 var(--log-padding);
   overflow: hidden;
   font-family: var(--font-log);
 }
+.log:not(:has(> .scrollbar)) {
+  justify-content: flex-start;
+  margin-top: var(--log-padding);
+}
 .log-line {
   display: flex;
+  flex: none;
   align-items: center;
   gap: var(--space-4);
   height: var(--log-row-height);

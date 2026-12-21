@@ -44,55 +44,83 @@ pub fn show(ui: &mut Ui, rect: Rect, frame: &mut Frame<'_>) {
     // part of that padding.
     let pane_end = rect.right() - look.sizes.pane_padding;
     let lines = task.logs.as_slice();
-    ui.scope_builder(UiBuilder::new().max_rect(body), |ui| {
+
+    // The scrolled area is a whole number of rows high, so that no line is cut
+    // at either end when the bar is at the end. A log that fills it hangs from
+    // the bottom of the pane, and the rest of the height, less than a row, is
+    // above it: the lines keep their place while the pane is resized, and only
+    // the one that appears at the top comes and goes. A shorter log starts under
+    // the title.
+    let room = (body.height() - 2.0 * LOG_PADDING).max(0.0);
+    let height = if room >= row {
+        (room / row).floor() * row
+    } else {
+        room
+    };
+    let top = if lines.len() as f32 * row > height {
+        body.bottom() - LOG_PADDING - height
+    } else {
+        body.top() + LOG_PADDING
+    };
+    let view = Rect::from_min_size(pos2(body.left(), top), vec2(body.width(), height));
+
+    // The place of the bar and the height of the area, from the last frame.
+    let memory = Id::unique(("logview", task.id));
+    let before: Option<(f32, f32, bool)> = ui.data(|data| data.get_temp(memory));
+    ui.scope_builder(UiBuilder::new().max_rect(view), |ui| {
         // The state of the bar is kept for each task, and a bar that has not
         // been touched sticks to the end. So the log of a task that comes
         // into focus starts at its end, and one that the user scrolled up
         // keeps its place while lines are added.
-        let mut painted_from = 0.0;
-        let scrolled = ScrollArea::vertical()
+        let mut area = ScrollArea::vertical()
             .id_salt(("logscroll", task.id))
             .auto_shrink(false)
-            .stick_to_bottom(true)
-            .show_viewport(ui, |ui, viewport| {
-                painted_from = viewport.min.y;
-                let origin = ui.max_rect().min;
-                let width = ui.max_rect().width();
-                // The padding is part of the content, so the last line stays clear
-                // of the edge when the bar is at the end.
-                ui.expand_to_include_rect(Rect::from_min_size(
-                    origin,
-                    vec2(width, lines.len() as f32 * row + 2.0 * LOG_PADDING),
-                ));
-                let first = (((viewport.min.y - LOG_PADDING) / row).floor().max(0.0) as usize)
-                    .min(lines.len());
-                let last = (((viewport.max.y - LOG_PADDING) / row).ceil().max(0.0) as usize)
-                    .min(lines.len());
-                for (offset, line) in lines[first..last.max(first)].iter().enumerate() {
-                    let at = Rect::from_min_size(
-                        pos2(
-                            origin.x,
-                            origin.y + LOG_PADDING + (first + offset) as f32 * row,
-                        ),
-                        vec2(width, row),
-                    );
-                    paint_line(
-                        ui,
-                        frame.look,
-                        &font,
-                        line,
-                        at.translate(vec2(0.0, lift)),
-                        pane_end,
-                        first + offset,
-                    );
-                }
-            });
+            .stick_to_bottom(true);
+        // The area hangs from the bottom, so its top moves when its height
+        // changes. A bar that is not at the end keeps the line at the bottom
+        // where it is, and so keeps every line where it is.
+        if let Some((was, offset, at_end)) = before
+            && !at_end
+            && (height - was).abs() > 0.5
+        {
+            area = area.vertical_scroll_offset((offset - (height - was)).max(0.0));
+        }
+        let mut painted_from = 0.0;
+        let scrolled = area.show_viewport(ui, |ui, viewport| {
+            painted_from = viewport.min.y;
+            let origin = ui.max_rect().min;
+            let width = ui.max_rect().width();
+            ui.expand_to_include_rect(Rect::from_min_size(
+                origin,
+                vec2(width, lines.len() as f32 * row),
+            ));
+            let first = ((viewport.min.y / row).floor().max(0.0) as usize).min(lines.len());
+            let last = ((viewport.max.y / row).ceil().max(0.0) as usize).min(lines.len());
+            for (offset, line) in lines[first..last.max(first)].iter().enumerate() {
+                let at = Rect::from_min_size(
+                    pos2(origin.x, origin.y + (first + offset) as f32 * row),
+                    vec2(width, row),
+                );
+                paint_line(
+                    ui,
+                    frame.look,
+                    &font,
+                    line,
+                    at.translate(vec2(0.0, lift)),
+                    pane_end,
+                    first + offset,
+                );
+            }
+        });
         // The bar moves to the end after the rows are laid out, when a line
         // was added or the pointer scrolled, so the rows of this pass are
         // those of the old place. A second pass draws the right ones.
-        if (scrolled.state.clamped_offset().y - painted_from).abs() > 0.5 {
+        let offset = scrolled.state.clamped_offset().y;
+        if (offset - painted_from).abs() > 0.5 {
             ui.ctx().request_discard("the log follows its end");
         }
+        let at_end = offset >= lines.len() as f32 * row - height - 0.5;
+        ui.data_mut(|data| data.insert_temp(memory, (height, offset, at_end)));
     });
 }
 
