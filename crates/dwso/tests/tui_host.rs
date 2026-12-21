@@ -35,7 +35,7 @@ async fn start(env: &TestEnv) -> Box<HostedTui> {
         .expect("start")
     {
         Start::Ready(hosted) => hosted,
-        Start::Exit(code) => panic!("start-up ended with exit code {code}"),
+        Start::Refused(refused) => panic!("start-up refused: {refused:?}"),
     }
 }
 
@@ -137,5 +137,5 @@ async fn a_second_instance_for_the_same_pipe_exits_4() {
     let second = start_hosted(&env.config, Some(&env.pipe))
         .await
         .expect("start");
-    assert!(matches!(second, Start::Exit(4)));
+    assert!(matches!(second, Start::Refused(refused) if refused.code == 4));
 }

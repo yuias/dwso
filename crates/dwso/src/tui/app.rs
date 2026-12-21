@@ -1,16 +1,18 @@
 use super::events::TuiEvent;
 use super::state::{DeleteTarget, DetailsPosition, FocusPane, TuiState, UiMode};
+use crate::app::console;
 use crate::app::hosted::{self, HostedCore};
 use crate::app::keybindings::{KeyAction, KeyContext};
 use crate::cli;
 use crate::download::task::DownloadStatus;
+use crate::host::Refused;
 use crate::paths::ConfigDir;
 use crate::ui::command_i18n::localize_command_error;
 use crate::ui::item_edit;
 use crate::ui::queue_ops;
 use crate::ui::session::{Outcome, Session};
 use crate::util::i18n;
-use anyhow::Result;
+use anyhow::{Context, Result};
 use crossterm::ExecutableCommand;
 use crossterm::event::{DisableBracketedPaste, EnableBracketedPaste};
 use crossterm::event::{DisableMouseCapture, EnableMouseCapture};
@@ -2914,9 +2916,8 @@ pub struct HostedTui {
 /// What [`start_hosted`] produced.
 pub enum Start {
     Ready(Box<HostedTui>),
-    /// Start-up ended with a message already on stderr; this is the process
-    /// exit code.
-    Exit(i32),
+    /// Start-up ended before the app existed; the caller shows the message.
+    Refused(Refused),
 }
 
 /// Starts the host (see [`hosted::start`]) and builds the app around it. Needs
@@ -2924,10 +2925,7 @@ pub enum Start {
 pub async fn start_hosted(dir: &ConfigDir, pipe_env: Option<&str>) -> Result<Start> {
     let core = match hosted::start(dir, pipe_env).await? {
         hosted::Start::Ready(core) => *core,
-        hosted::Start::Refused(refused) => {
-            eprintln!("{}", refused.message);
-            return Ok(Start::Exit(refused.code));
-        }
+        hosted::Start::Refused(refused) => return Ok(Start::Refused(refused)),
     };
     let keybindings = core.session.state.config.read().await.keybindings.clone();
     let mut app = TuiApp::from_core(&core, &keybindings);
@@ -2943,13 +2941,26 @@ impl HostedTui {
     }
 }
 
-/// Main TUI entry point. Returns the process exit code.
-pub async fn run_tui(dir: &ConfigDir, pipe_env: Option<&str>) -> Result<i32> {
+/// Main TUI entry point. Returns the process exit code; `report` shows the
+/// message of a refused start.
+pub async fn run_tui(
+    dir: &ConfigDir,
+    pipe_env: Option<&str>,
+    report: &dyn Fn(&str),
+) -> Result<i32> {
     let mut hosted = match start_hosted(dir, pipe_env).await? {
         Start::Ready(hosted) => hosted,
-        Start::Exit(code) => return Ok(code),
+        Start::Refused(refused) => {
+            report(&refused.message);
+            return Ok(refused.code);
+        }
     };
     let app = &mut hosted.app;
+
+    // After the host has started, so that a refused start opens no console;
+    // before the terminal is set up, which needs one. tokio's Ctrl+C handler
+    // must not be used before this.
+    console::ensure_terminal().context("open a console for the terminal")?;
 
     // Setup terminal. The guard undoes it on every exit path, including an
     // error from the loop below, so the shell is never left in raw mode on the

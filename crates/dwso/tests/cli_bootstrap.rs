@@ -75,6 +75,7 @@ fn usage_errors_exit_with_2() {
         &["add"],
         &["move", "abc", "--to-top", "--to-bottom"],
         &["bridge", "install"],
+        &["--tui", "--headless"],
     ] {
         let output = run({
             let mut command = env.command();
@@ -110,16 +111,28 @@ fn empty_config_path_is_a_usage_error_not_a_crash() {
 #[test]
 fn tui_refuses_to_start_on_a_broken_file() {
     // The error comes before the terminal is touched, so no TTY is needed.
-    for file in ["config.toml", "queue.json"] {
-        let env = TestEnv::new();
-        std::fs::write(env.config.path().join(file), "{ not valid").expect("write broken file");
-        let output = run(env.command());
-        assert_eq!(output.status.code(), Some(1), "{file}: {}", stderr(&output));
-        assert!(
-            stderr(&output).contains(file),
-            "{file}: {}",
-            stderr(&output)
-        );
+    // Plain `dwso` and `dwso --tui` are the same start.
+    for args in [&[][..], &["--tui"]] {
+        for file in ["config.toml", "queue.json"] {
+            let env = TestEnv::new();
+            std::fs::write(env.config.path().join(file), "{ not valid").expect("write broken file");
+            let output = run({
+                let mut command = env.command();
+                command.args(args);
+                command
+            });
+            assert_eq!(
+                output.status.code(),
+                Some(1),
+                "{args:?} {file}: {}",
+                stderr(&output)
+            );
+            assert!(
+                stderr(&output).contains(file),
+                "{args:?} {file}: {}",
+                stderr(&output)
+            );
+        }
     }
 }
 

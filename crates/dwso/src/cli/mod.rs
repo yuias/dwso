@@ -83,6 +83,12 @@ pub struct Cli {
     #[arg(long, global = true)]
     pub headless: bool,
 
+    /// Launch the TUI. This is what runs when no subcommand and no other mode
+    /// is given; the flag names it explicitly. Ignored when a subcommand is
+    /// given.
+    #[arg(long, global = true, conflicts_with = "headless")]
+    pub tui: bool,
+
     /// Enable verbose logging (TRACE level)
     #[arg(short, long, global = true)]
     pub verbose: bool,
