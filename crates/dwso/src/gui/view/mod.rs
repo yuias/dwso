@@ -8,20 +8,23 @@ pub mod details;
 pub mod layout;
 pub mod list;
 pub mod log;
+pub mod menu;
 mod toolbar;
 mod tree;
 
 use crate::gui::command::{self, Effect, UiCommand};
+use crate::gui::keys::{self, AltTap, MENU_KEY, Nav};
 use crate::gui::parts::{self, Axis};
-use crate::gui::selection::Selection;
+use crate::gui::selection::{Selection, Step};
 use crate::gui::style::Look;
 use crate::gui::style::tokens::HAIRLINE;
 use crate::ui::intent::{Intent, Notice, UiEvent};
 use crate::ui::queue_view::{QueueView, matches_search};
 use crate::ui::snapshot::{Row, Snapshot};
-use egui::{Id, Rect, Ui, pos2, vec2};
+use egui::{Event, Id, Pos2, Rect, Ui, pos2, vec2};
 use layout::Panes;
 use list::Columns;
+use menu::Menu;
 use std::borrow::Cow;
 
 /// What a frame asks of the window that owns it.
@@ -32,7 +35,19 @@ pub enum Output {
     /// A command that asks in a dialog. The part of the window that has the
     /// dialogs opens it.
     Dialog(UiCommand),
+    /// The same for a command of the menu of a folder, which carries the
+    /// folder that was right-clicked.
+    FolderDialog(UiCommand, String),
     CloseRequested,
+}
+
+/// The parts of the window that a key can be sent to by Tab.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Zone {
+    Tree,
+    List,
+    Details,
+    Log,
 }
 
 /// The number box of the toolbar: the text that is typed, and the value that
@@ -56,6 +71,29 @@ pub struct ViewState {
     /// The search of History; the other views have none.
     pub search: String,
     pub limit: LimitBox,
+    /// The open menu, if any.
+    pub menu: Option<Menu>,
+    /// Where the keys of the list and the tree act, and whether a ring shows
+    /// it: the ring appears when a key moved the zone, not for a click.
+    pub zone: Zone,
+    pub zone_ring: bool,
+    /// A text field had the keyboard focus at the end of the last frame. A key
+    /// goes to the field then; the window runs no command for it.
+    pub text_focused: bool,
+    /// How many rows the list shows, for the Page keys.
+    pub page_rows: usize,
+    /// The list is to scroll to the focused row, after a key moved it.
+    pub reveal_focus: bool,
+    /// A tap on Alt in progress, which opens the first menu.
+    pub alt: AltTap,
+    /// Where the pointer was in the last frame, and whether it moved.
+    pub pointer: Option<Pos2>,
+    pub pointer_moved: bool,
+    /// Where the items of the menu bar were drawn in the last frame.
+    pub bar_rects: [Rect; 5],
+    /// The folder that was selected last, for what goes to a folder while
+    /// History is shown.
+    pub last_folder: String,
 }
 
 impl Default for ViewState {
@@ -69,6 +107,17 @@ impl Default for ViewState {
             selection: Selection::new(QueueView::Folder(String::new())),
             search: String::new(),
             limit: LimitBox::default(),
+            menu: None,
+            zone: Zone::List,
+            zone_ring: false,
+            text_focused: false,
+            page_rows: 1,
+            reveal_focus: false,
+            alt: AltTap::default(),
+            pointer: None,
+            pointer_moved: false,
+            bar_rects: [Rect::NOTHING; 5],
+            last_folder: String::new(),
         }
     }
 }
@@ -85,6 +134,7 @@ impl ViewState {
     pub fn show(&mut self, view: QueueView) {
         self.selection.set_view(view.clone());
         self.view = view;
+        self.remember_folder();
     }
 
     /// The rows of the list that is shown: the folder's, or those of History
@@ -115,6 +165,34 @@ impl ViewState {
     ) {
         let rows = self.shown_rows(snapshot);
         let effect = command::effect(cmd, snapshot, &rows, &self.selection);
+        self.carry_out(effect, &rows, None, ctx, out);
+    }
+
+    /// Runs a command of the menu of `folder`, which acts on that folder and
+    /// not on the one that is shown.
+    pub fn run_in_folder(
+        &mut self,
+        cmd: UiCommand,
+        snapshot: &Snapshot,
+        folder: &str,
+        ctx: &egui::Context,
+        out: &mut Vec<Output>,
+    ) {
+        let rows = self.shown_rows(snapshot);
+        let effect = command::folder_effect(cmd, snapshot, folder);
+        self.carry_out(effect, &rows, Some(folder), ctx, out);
+    }
+
+    /// Does what a command decided. `rows` are those of the list that is
+    /// shown; `folder` is the one that a folder command was for.
+    fn carry_out(
+        &mut self,
+        effect: Effect,
+        rows: &[Row],
+        folder: Option<&str>,
+        ctx: &egui::Context,
+        out: &mut Vec<Output>,
+    ) {
         if matches!(effect, Effect::None) {
             return;
         }
@@ -123,12 +201,229 @@ impl ViewState {
             Effect::None => {}
             Effect::Intent(intent) => out.push(Output::Intent(intent)),
             Effect::Paste => out.push(Output::Paste),
-            Effect::Dialog(cmd) => out.push(Output::Dialog(cmd)),
-            Effect::SelectAll => self.selection.select_all(&rows),
+            Effect::Dialog(cmd) => out.push(match folder {
+                Some(folder) => Output::FolderDialog(cmd, folder.to_string()),
+                None => Output::Dialog(cmd),
+            }),
+            Effect::SelectAll => self.selection.select_all(rows),
             Effect::ClearSelection => self.selection.clear(),
             Effect::ToggleDetails => self.panes.details = !self.panes.details,
             Effect::ToggleLog => self.panes.log = !self.panes.log,
             Effect::Copy(text) => ctx.copy_text(text),
+        }
+        self.report_focus(out);
+    }
+
+    /// Closes the open menu, if any.
+    pub fn close_menu(&mut self) {
+        self.menu = None;
+    }
+
+    /// The folder that new downloads go to when they come from outside the
+    /// list: the selected one, or in History the one that was selected before.
+    pub fn target_folder(&self) -> &str {
+        match &self.view {
+            QueueView::Folder(id) => id,
+            QueueView::History => &self.last_folder,
+        }
+    }
+
+    fn remember_folder(&mut self) {
+        if let QueueView::Folder(id) = &self.view
+            && *id != self.last_folder
+        {
+            self.last_folder.clone_from(id);
+        }
+    }
+
+    /// Reads the keys and the pointer of the frame before anything is drawn,
+    /// so that a key's effect shows in the same frame. A key goes to one
+    /// place: a text field that has the focus, else an open dialog, else an
+    /// open menu, else the window.
+    fn begin_frame(&mut self, ctx: &egui::Context, snapshot: &Snapshot, out: &mut Vec<Output>) {
+        let (events, pointer) =
+            ctx.input(|input| (input.events.clone(), input.pointer.hover_pos()));
+        self.pointer_moved = pointer != self.pointer;
+        self.pointer = pointer;
+        let tapped = self.alt.feed(&events);
+        if events
+            .iter()
+            .any(|event| matches!(event, Event::WindowFocused(false)))
+        {
+            self.menu = None;
+        }
+        if self.text_focused {
+            return;
+        }
+        let presses: Vec<_> = events
+            .iter()
+            .filter_map(|event| match event {
+                Event::Key {
+                    key,
+                    pressed: true,
+                    repeat,
+                    modifiers,
+                    ..
+                } => Some((*key, *modifiers, *repeat)),
+                _ => None,
+            })
+            .collect();
+
+        if self.menu.is_some() {
+            let presses: Vec<_> = presses
+                .iter()
+                .map(|(key, modifiers, _)| menu::Press {
+                    key: *key,
+                    alt: modifiers.alt,
+                    ctrl: modifiers.ctrl || modifiers.command,
+                    shift: modifiers.shift,
+                })
+                .collect();
+            menu::keys(self, snapshot, out, ctx, &presses, tapped);
+            return;
+        }
+
+        if tapped {
+            menu::open_by_key(self, snapshot, menu::Bar::File);
+            return;
+        }
+        for (key, modifiers, repeat) in presses {
+            if key == MENU_KEY && !modifiers.any() {
+                menu::open_by_key(self, snapshot, menu::Bar::File);
+                return;
+            }
+            if let Some(cmd) = keys::command_for(key, modifiers) {
+                if !repeat {
+                    self.run(cmd, snapshot, ctx, out);
+                }
+            } else if let Some((nav, extend)) = keys::nav_for(key, modifiers) {
+                self.navigate(nav, extend, snapshot, out);
+            }
+            if self.menu.is_some() {
+                return;
+            }
+        }
+    }
+
+    /// A click in a zone makes it the zone of the keys, without a ring.
+    fn pick_zone(&mut self, ui: &Ui, regions: &layout::Regions) {
+        let Some(at) = ui.input(|input| {
+            input
+                .pointer
+                .any_pressed()
+                .then(|| input.pointer.interact_pos())
+                .flatten()
+        }) else {
+            return;
+        };
+        let zones = [
+            (Zone::Tree, Some(regions.tree)),
+            (Zone::List, Some(regions.list)),
+            (Zone::Details, regions.details),
+            (Zone::Log, regions.log),
+        ];
+        if let Some((zone, _)) = zones
+            .iter()
+            .find(|(_, rect)| rect.is_some_and(|rect| rect.contains(at)))
+        {
+            self.zone = *zone;
+            self.zone_ring = false;
+        }
+    }
+
+    fn paint_zone_ring(&self, ui: &Ui, regions: &layout::Regions, look: &Look) {
+        if !self.zone_ring {
+            return;
+        }
+        let rect = match self.zone {
+            Zone::Tree => Some(regions.tree),
+            Zone::List => Some(regions.list),
+            Zone::Details => regions.details,
+            Zone::Log => regions.log,
+        };
+        if let Some(rect) = rect {
+            parts::focus_ring(ui.painter(), rect, look);
+        }
+    }
+
+    /// A key that moves within the window: Tab between the zones, the other
+    /// keys in the zone that has them.
+    fn navigate(&mut self, nav: Nav, extend: bool, snapshot: &Snapshot, out: &mut Vec<Output>) {
+        let zones = [
+            (Zone::Tree, true),
+            (Zone::List, true),
+            (Zone::Details, self.panes.details),
+            (Zone::Log, self.panes.log),
+        ];
+        match nav {
+            Nav::NextZone | Nav::PreviousZone => {
+                let shown: Vec<Zone> = zones
+                    .iter()
+                    .filter(|(_, shown)| *shown)
+                    .map(|(zone, _)| *zone)
+                    .collect();
+                let at = shown
+                    .iter()
+                    .position(|zone| *zone == self.zone)
+                    .unwrap_or(0);
+                let to = if nav == Nav::NextZone {
+                    (at + 1) % shown.len()
+                } else {
+                    (at + shown.len() - 1) % shown.len()
+                };
+                self.zone = shown[to];
+                self.zone_ring = true;
+            }
+            _ => {
+                let step = match nav {
+                    Nav::Up => Step::Rows(-1),
+                    Nav::Down => Step::Rows(1),
+                    Nav::Home => Step::First,
+                    Nav::End => Step::Last,
+                    Nav::PageUp => Step::Rows(-(self.page_rows as isize)),
+                    Nav::PageDown => Step::Rows(self.page_rows as isize),
+                    Nav::NextZone | Nav::PreviousZone => return,
+                };
+                match self.zone {
+                    Zone::List => {
+                        let rows = self.shown_rows(snapshot);
+                        self.selection.step(&rows, step, extend);
+                        self.reveal_focus = true;
+                        self.notice = None;
+                        self.report_focus(out);
+                    }
+                    Zone::Tree => self.step_tree(step, snapshot, out),
+                    // The panes below scroll with the pointer.
+                    Zone::Details | Zone::Log => {}
+                }
+            }
+        }
+    }
+
+    /// Shows the next or previous node of the tree: the folders, then History.
+    fn step_tree(&mut self, step: Step, snapshot: &Snapshot, out: &mut Vec<Output>) {
+        let mut views: Vec<QueueView> = snapshot
+            .folders
+            .iter()
+            .map(|folder| QueueView::Folder(folder.id.clone()))
+            .collect();
+        views.push(QueueView::History);
+        let at = views
+            .iter()
+            .position(|view| *view == self.view)
+            .unwrap_or(0);
+        let last = views.len() - 1;
+        let to = match step {
+            Step::First => 0,
+            Step::Last => last,
+            Step::Rows(n) => at.saturating_add_signed(n).min(last),
+        };
+        if to == at {
+            return;
+        }
+        self.show(views[to].clone());
+        if let QueueView::Folder(id) = &self.view {
+            out.push(Output::Intent(Intent::SelectFolder(id.clone())));
         }
         self.report_focus(out);
     }
@@ -226,6 +521,8 @@ pub fn window(ui: &mut Ui, frame: &mut Frame<'_>) {
     let p = look.palette;
     let window = ui.max_rect();
     let regions = layout::regions(window, &frame.state.panes, &look.sizes);
+    frame.state.begin_frame(ui.ctx(), frame.snapshot, frame.out);
+    frame.state.pick_zone(ui, &regions);
 
     ui.painter().rect_filled(window, 0.0, p.frame.to_color32());
     bar(ui, regions.menu_bar, look, Line::None);
@@ -252,9 +549,13 @@ pub fn window(ui: &mut Ui, frame: &mut Frame<'_>) {
     toolbar::show(ui, regions.toolbar, frame);
     bars::summary(ui, regions.summary, frame);
     bars::status(ui, regions.status_bar, frame);
+    menu::bar(ui, regions.menu_bar, frame);
 
     splitters(ui, frame, &regions);
+    frame.state.paint_zone_ring(ui, &regions, look);
     frame.state.report_focus(frame.out);
+    menu::overlay(ui.ctx(), frame);
+    frame.state.text_focused = ui.ctx().text_edit_focused();
 }
 
 /// The splitters come after the regions, so that their hit areas are above

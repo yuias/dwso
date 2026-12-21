@@ -12,6 +12,7 @@ pub mod font_files;
 pub mod fonts;
 pub mod host;
 pub mod icons;
+pub mod keys;
 pub mod notice;
 pub mod parts;
 pub mod run;

@@ -1,12 +1,13 @@
 //! The folder tree: one row for each folder, then History.
 
+use super::menu::Menu;
 use super::{Frame, Output};
 use crate::gui::icons::Icon;
 use crate::gui::parts;
 use crate::gui::style::tokens::{ICON_SIZE, SPACE_3};
 use crate::ui::intent::Intent;
 use crate::ui::queue_view::QueueView;
-use egui::{Align, Id, Rect, Role, ScrollArea, Sense, Ui, UiBuilder, WidgetInfo, pos2, vec2};
+use egui::{Align, Id, Pos2, Rect, Role, ScrollArea, Sense, Ui, UiBuilder, WidgetInfo, pos2, vec2};
 use std::path::Path;
 
 /// The id of a folder's row. It follows the folder, not its place, so a
@@ -62,7 +63,7 @@ pub fn show(ui: &mut Ui, rect: Rect, frame: &mut Frame<'_>) {
                 for folder in &frame.snapshot.folders {
                     let selected =
                         matches!(&frame.state.view, QueueView::Folder(id) if id == &folder.id);
-                    let clicked = row(
+                    let (clicked, context) = row(
                         ui,
                         next(),
                         frame,
@@ -75,6 +76,10 @@ pub fn show(ui: &mut Ui, rect: Rect, frame: &mut Frame<'_>) {
                             tooltip: Some(&folder.save_path),
                         },
                     );
+                    // The menu acts on this folder; the click does not select it.
+                    if let Some(at) = context {
+                        frame.state.menu = Some(Menu::folder(at, &folder.id));
+                    }
                     if clicked && !selected {
                         frame.state.show(QueueView::Folder(folder.id.clone()));
                         frame
@@ -84,7 +89,7 @@ pub fn show(ui: &mut Ui, rect: Rect, frame: &mut Frame<'_>) {
                 }
 
                 let selected = frame.state.view == QueueView::History;
-                let clicked = row(
+                let (clicked, context) = row(
                     ui,
                     next(),
                     frame,
@@ -97,6 +102,9 @@ pub fn show(ui: &mut Ui, rect: Rect, frame: &mut Frame<'_>) {
                         tooltip: None,
                     },
                 );
+                if let Some(at) = context {
+                    frame.state.menu = Some(Menu::history(at));
+                }
                 if clicked && !selected {
                     frame.state.show(QueueView::History);
                 }
@@ -113,11 +121,13 @@ struct Row<'a> {
     tooltip: Option<&'a Path>,
 }
 
-/// Draws one row and tells whether it was clicked.
-fn row(ui: &mut Ui, rect: Rect, frame: &Frame<'_>, row: &Row<'_>) -> bool {
+/// Draws one row and tells whether it was clicked, and where it was
+/// right-clicked. The row takes no keyboard focus: the keys of the tree are
+/// the window's, not egui's.
+fn row(ui: &mut Ui, rect: Rect, frame: &Frame<'_>, row: &Row<'_>) -> (bool, Option<Pos2>) {
     let look = frame.look;
     let p = look.palette;
-    let response = ui.interact(rect, row.id, Sense::click());
+    let response = ui.interact(rect, row.id, Sense::CLICK);
     response.widget_info(|| WidgetInfo::selected(Role::TreeItem, true, row.selected, row.name));
     let painter = ui.painter_at(rect);
     parts::row_background(&painter, rect, look, row.selected, &response);
@@ -160,10 +170,14 @@ fn row(ui: &mut Ui, rect: Rect, frame: &Frame<'_>, row: &Row<'_>) -> bool {
     );
 
     let clicked = response.clicked();
+    let context = response
+        .secondary_clicked()
+        .then(|| response.interact_pointer_pos())
+        .flatten();
     if let Some(path) = row.tooltip {
         response.on_hover_ui(|ui| {
             ui.label(path.display().to_string());
         });
     }
-    clicked
+    (clicked, context)
 }

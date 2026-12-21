@@ -4,6 +4,7 @@
 //! more than one that fits the window.
 
 use super::Frame;
+use super::menu::Menu;
 use crate::download::task::format_duration;
 use crate::gui::icons;
 use crate::gui::parts;
@@ -189,7 +190,7 @@ pub fn show(ui: &mut Ui, rect: Rect, frame: &mut Frame<'_>) {
                         vec2(SPLITTER_SIZE, header.height()),
                     );
                     let response =
-                        ui.interact(edge, Id::unique(("columnedge", column)), Sense::drag());
+                        ui.interact(edge, Id::unique(("columnedge", column)), Sense::DRAG);
                     response.widget_info(|| {
                         WidgetInfo::labeled(Role::Splitter, true, t.t(LABELS[column]))
                     });
@@ -243,12 +244,16 @@ pub fn show(ui: &mut Ui, rect: Rect, frame: &mut Frame<'_>) {
                         pos2(row_rect.left(), row_rect.top().max(body_top)),
                         row_rect.max,
                     );
-                    let response = ui.interact(hit, row_id(row.id), Sense::click());
+                    // No keyboard focus: the keys of the list are the window's.
+                    let response = ui.interact(hit, row_id(row.id), Sense::CLICK);
                     let selection = &mut frame.state.selection;
                     if response.clicked() || response.secondary_clicked() {
                         let modifiers = ui.input(|input| input.modifiers);
                         if response.secondary_clicked() {
                             selection.right_click(rows, row.id);
+                            if let Some(at) = response.interact_pointer_pos() {
+                                frame.state.menu = Some(Menu::row(at, row.id));
+                            }
                         } else if modifiers.shift {
                             selection.extend_to(rows, row.id);
                         } else if modifiers.command {
@@ -278,6 +283,24 @@ pub fn show(ui: &mut Ui, rect: Rect, frame: &mut Frame<'_>) {
                     {
                         response.on_hover_text(&row.name);
                     }
+                }
+
+                // A key moved the focus: bring its row into view. Rows scroll
+                // under the header, so the room above the row counts as well.
+                frame.state.page_rows = (((viewport.height() - sizes.header_height)
+                    / sizes.row_height)
+                    .floor()
+                    .max(1.0)) as usize;
+                if std::mem::take(&mut frame.state.reveal_focus)
+                    && let Some(focus) = frame.state.selection.focus()
+                    && let Some(index) = rows.iter().position(|row| row.id == focus)
+                {
+                    let top = origin.y + sizes.header_height + index as f32 * sizes.row_height;
+                    let at = pos2(origin.x + viewport.min.x, top - sizes.header_height);
+                    ui.scroll_to_rect(
+                        Rect::from_min_max(at, pos2(at.x + 1.0, top + sizes.row_height)),
+                        None,
+                    );
                 }
 
                 paint_header(ui.painter(), look, &font, t, header, &edges, states);

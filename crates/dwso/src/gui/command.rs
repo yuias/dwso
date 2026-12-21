@@ -111,7 +111,9 @@ impl UiCommand {
         }
     }
 
-    /// Whether the command asks something in a dialog before it acts.
+    /// Whether the command asks something in a dialog before it acts. The
+    /// list of shortcuts and the information about the program only tell, so
+    /// their labels have no ellipsis.
     pub const fn opens_dialog(self) -> bool {
         matches!(
             self,
@@ -119,8 +121,6 @@ impl UiCommand {
                 | Self::OpenSettings
                 | Self::Edit
                 | Self::Delete
-                | Self::Shortcuts
-                | Self::About
                 | Self::DeleteFolderTasks
         )
     }
@@ -153,6 +153,10 @@ pub enum Effect {
     /// Puts this text on the clipboard.
     Copy(String),
 }
+
+/// The id of the label of the submenu that moves the selected downloads to
+/// another folder. It is no command: its target is one of the folders.
+pub const CHANGE_FOLDER_LABEL: &str = "gui-change-folder";
 
 /// The row with `id`, if the list shows it.
 fn find(rows: &[Row], id: Option<Uuid>) -> Option<&Row> {
@@ -321,5 +325,67 @@ pub fn effect(cmd: UiCommand, snapshot: &Snapshot, rows: &[Row], selection: &Sel
         UiCommand::MoveUp | UiCommand::MoveDown | UiCommand::MoveTop | UiCommand::MoveBottom => {
             Effect::None
         }
+    }
+}
+
+/// Whether "Change folder" can offer folders for `selection`: only a folder
+/// holds downloads that can move, and there must be another folder to go to.
+/// Moving needs rows, as `Session::change_folder` moves the targets.
+pub fn change_folder_enabled(snapshot: &Snapshot, rows: &[Row], selection: &Selection) -> bool {
+    matches!(selection.view(), QueueView::Folder(_))
+        && snapshot.folders.len() > 1
+        && rows.iter().any(|row| selection.contains(row.id))
+}
+
+/// Moves the selected downloads to `folder`. Nothing happens for the folder
+/// they are in, for a folder that is gone, or for a selection that cannot move.
+pub fn change_folder(
+    snapshot: &Snapshot,
+    rows: &[Row],
+    selection: &Selection,
+    folder: &str,
+) -> Effect {
+    let current = matches!(selection.view(), QueueView::Folder(id) if id == folder);
+    if current
+        || !snapshot.folders.iter().any(|f| f.id == folder)
+        || !change_folder_enabled(snapshot, rows, selection)
+    {
+        return Effect::None;
+    }
+    Effect::Intent(Intent::ChangeFolder {
+        targets: selection.targets(rows),
+        folder: folder.to_string(),
+    })
+}
+
+/// The rows of `folder`, if it exists.
+fn folder_rows<'a>(snapshot: &'a Snapshot, folder: &str) -> Option<&'a [Row]> {
+    snapshot
+        .folders
+        .iter()
+        .find(|f| f.id == folder)
+        .map(|f| f.rows.as_slice())
+}
+
+/// [`enabled_for`] for a command of the menu of `folder`, which is not the
+/// folder that is shown. The rules are the same ones, applied to its rows.
+pub fn folder_enabled(cmd: UiCommand, snapshot: &Snapshot, folder: &str) -> bool {
+    folder_rows(snapshot, folder).is_some_and(|rows| {
+        let selection = Selection::new(QueueView::Folder(folder.to_string()));
+        enabled_for(cmd, snapshot, rows, &selection)
+    })
+}
+
+/// [`effect`] for a command of the menu of `folder`. A folder that is gone
+/// gives nothing.
+pub fn folder_effect(cmd: UiCommand, snapshot: &Snapshot, folder: &str) -> Effect {
+    match folder_rows(snapshot, folder) {
+        Some(rows) => effect(
+            cmd,
+            snapshot,
+            rows,
+            &Selection::new(QueueView::Folder(folder.to_string())),
+        ),
+        None => Effect::None,
     }
 }

@@ -833,6 +833,60 @@ fn at_the_smallest_window_the_list_scrolls_sideways_and_the_header_goes_with_the
 }
 
 #[test]
+fn at_the_smallest_window_the_last_row_can_be_scrolled_above_the_horizontal_scroll_bar() {
+    // Movies has seven rows, which do not fit; History has five, which fit
+    // in the comfortable density only until the bar takes its lane.
+    for (density, view, last) in [
+        (
+            "compact",
+            QueueView::Folder("k1".to_string()),
+            gui_fixture::ERROR_ROW,
+        ),
+        ("comfortable", QueueView::History, "holiday-photos-2025.zip"),
+        (
+            "comfortable",
+            QueueView::Folder("k1".to_string()),
+            gui_fixture::ERROR_ROW,
+        ),
+    ] {
+        let mut world = World::new(mock()).with_gui(Gui {
+            density: density.to_string(),
+            ..Gui::default()
+        });
+        world.state.show(view);
+        let screen = Screen {
+            width: 720.0,
+            height: 480.0,
+            scale: 1.0,
+        };
+        let mut harness = harness(world, screen, None);
+        harness.run();
+        let list = regions(window(720.0, 480.0), &Panes::default(), &sizes(density)).list;
+        harness.hover_at(pos2(500.0, 150.0));
+        for _ in 0..3 {
+            harness.event(egui::Event::MouseWheel {
+                unit: egui::MouseWheelUnit::Point,
+                delta: vec2(0.0, -400.0),
+                phase: egui::TouchPhase::Move,
+                source: egui::MouseWheelSource::Wheel,
+                modifiers: Modifiers::NONE,
+            });
+            harness.run();
+        }
+        // The lane of the horizontal bar is the bottom of the list.
+        let bar = list.bottom() - dwso::gui::style::tokens::SCROLLBAR_WIDTH;
+        let end = harness
+            .get_by_role_and_label(Role::ListBoxOption, last)
+            .rect()
+            .bottom();
+        assert!(
+            end <= bar + 0.5,
+            "{density}: the last row ends at {end} and the bar begins at {bar}"
+        );
+    }
+}
+
+#[test]
 fn the_ids_of_rows_follow_the_downloads_not_their_places() {
     let mut world = World::new(mock());
     world.state.show(QueueView::Folder("k1".to_string()));
@@ -1765,6 +1819,426 @@ fn the_bars_fit_the_smallest_window_and_the_search_field_shrinks_to_the_room() {
     }
 }
 
+fn menu_item<'a>(harness: &'a Harness<'_, World>, name: &'a str) -> egui_kittest::Node<'a> {
+    harness.get_by_role_and_label(Role::MenuItem, name)
+}
+
+fn open_menu(harness: &mut Harness<'_, World>, name: &str) {
+    menu_item(harness, name).click();
+    harness.run();
+}
+
+fn is_disabled(node: &egui_kittest::Node<'_>) -> bool {
+    node.accesskit_node().is_disabled()
+}
+
+/// The URLs that a frame put on the clipboard.
+fn copied<S>(harness: &Harness<'_, S>) -> Vec<String> {
+    harness
+        .output()
+        .platform_output
+        .commands
+        .iter()
+        .filter_map(|command| match command {
+            egui::OutputCommand::CopyText(text) => Some(text.clone()),
+            _ => None,
+        })
+        .collect()
+}
+
+fn selected_count(harness: &Harness<'_, World>) -> usize {
+    let world = harness.state();
+    let rows = world.state.shown_rows(&world.snapshot);
+    world.state.selection.targets(&rows).len()
+}
+
+#[test]
+fn a_key_runs_its_command_and_a_text_field_gets_the_key_first() {
+    let mut world = World::new(mock());
+    world.state.show(QueueView::Folder("k1".to_string()));
+    world.select("lecture-recording-2026-11.mp4");
+    world.out.clear();
+    let mut harness = harness(world, PAGE, None);
+    harness.run();
+
+    harness.key_press_modifiers(Modifiers::COMMAND, Key::A);
+    harness.run();
+    assert_eq!(selected_count(&harness), 7);
+
+    // One frame for each event: the last one is the one that copies.
+    harness.event(egui::Event::ModifiersChanged(Modifiers::COMMAND));
+    harness.event(egui::Event::Key {
+        key: Key::C,
+        physical_key: None,
+        pressed: true,
+        repeat: false,
+        modifiers: Modifiers::COMMAND,
+    });
+    harness.step();
+    let world = harness.state();
+    let rows = world.state.shown_rows(&world.snapshot);
+    let urls: Vec<_> = rows.iter().map(|row| row.url.as_str()).collect();
+    assert_eq!(copied(&harness), [urls.join("\n")]);
+
+    // Alt+Down moves the selected rows down by one.
+    harness.key_press(Key::Escape);
+    harness.run();
+    assert_eq!(selected_count(&harness), 0);
+    harness.state_mut().select("lecture-recording-2026-11.mp4");
+    harness.state_mut().out.clear();
+    harness.key_press_modifiers(Modifiers::ALT, Key::ArrowDown);
+    harness.run();
+    let world = harness.state();
+    let [Intent::Reorder { targets, to }] = intents(world)[..] else {
+        panic!("{:?}", world.out);
+    };
+    assert_eq!(*to, dwso::ui::intent::Reorder::Down);
+    assert_eq!(*targets, [id_of(102)]);
+
+    // A key moves the selection in the list, and Tab moves the keys to the tree.
+    harness.state_mut().out.clear();
+    harness.key_press(Key::ArrowDown);
+    harness.run();
+    assert_eq!(harness.state().state.selection.focus(), Some(id_of(103)));
+    harness.key_press(Key::End);
+    harness.run();
+    assert_eq!(harness.state().state.selection.focus(), Some(id_of(106)));
+    harness.key_press(Key::Tab);
+    harness.run();
+    assert_eq!(harness.state().state.zone, dwso::gui::view::Zone::Details);
+}
+
+#[test]
+fn delete_in_a_text_field_edits_the_text_and_asks_nothing() {
+    let mut world = World::new(mock());
+    world.state.show(QueueView::Folder("k1".to_string()));
+    world.select("lecture-recording-2026-11.mp4");
+    world.out.clear();
+    let mut harness = harness(world, PAGE, None);
+    harness.run();
+
+    // The box of the limit is in the folder view, where Delete is enabled.
+    harness.get_by_label("Simultaneous downloads").click();
+    harness.run();
+    harness.key_press(Key::Delete);
+    harness.run();
+    let world = harness.state();
+    assert_eq!(world.state.limit.text, "");
+    assert!(
+        world
+            .out
+            .iter()
+            .all(|output| !matches!(output, Output::Dialog(_))),
+        "{:?}",
+        world.out
+    );
+    harness.key_press(Key::Escape);
+    harness.run();
+
+    // The search of History is a text field too.
+    harness
+        .get_by_role_and_label(Role::TreeItem, "History")
+        .click();
+    harness.run();
+    harness.get_by_label("Search history").click();
+    harness.run();
+    harness.get_by_label("Search history").type_text("abc");
+    harness.run();
+    harness.key_press(Key::Home);
+    harness.key_press(Key::Delete);
+    harness.run();
+    assert_eq!(harness.state().state.search, "bc");
+    assert!(
+        harness
+            .state()
+            .out
+            .iter()
+            .all(|output| !matches!(output, Output::Dialog(_)))
+    );
+}
+
+#[test]
+fn a_menu_closes_without_acting_on_what_is_below_and_a_disabled_item_sends_nothing() {
+    let mut world = World::new(mock());
+    world.state.show(QueueView::Folder("k1".to_string()));
+    world.select(gui_fixture::ERROR_ROW);
+    world.out.clear();
+    let mut harness = harness(world, PAGE, None);
+    harness.run();
+
+    // The last row cannot move down: the item is drawn disabled and does nothing.
+    open_menu(&mut harness, "Edit");
+    assert!(harness.state().state.menu.is_some());
+    assert!(is_disabled(&menu_item(&harness, "Move down")));
+    assert!(!is_disabled(&menu_item(&harness, "Move up")));
+    menu_item(&harness, "Move down").click();
+    harness.run();
+    assert!(intents(harness.state()).is_empty());
+    assert!(harness.state().state.menu.is_some());
+    // Keys go to the menu: Ctrl+A selects nothing while it is open.
+    harness.key_press_modifiers(Modifiers::COMMAND, Key::A);
+    harness.run();
+    assert_eq!(selected_count(&harness), 1);
+
+    // A click beside the menu closes it and does not select the row under it.
+    harness
+        .get_by_role_and_label(Role::ListBoxOption, "documentary-s01e03-2160p.mkv")
+        .click();
+    harness.run();
+    assert!(harness.state().state.menu.is_none());
+    assert_eq!(
+        harness.state().state.selection.focus(),
+        Some(id_of(106)),
+        "the click went to the menu layer"
+    );
+
+    // Escape, the loss of the window's focus and the item itself close it.
+    open_menu(&mut harness, "Run");
+    harness.key_press(Key::Escape);
+    harness.run();
+    assert!(harness.state().state.menu.is_none());
+    assert_eq!(selected_count(&harness), 1, "Escape closed the menu only");
+    open_menu(&mut harness, "Run");
+    harness.event(egui::Event::WindowFocused(false));
+    harness.run();
+    assert!(harness.state().state.menu.is_none());
+    open_menu(&mut harness, "Run");
+    menu_item(&harness, "Resume all").click();
+    harness.run();
+    assert!(harness.state().state.menu.is_none());
+    assert!(matches!(intents(harness.state())[..], [Intent::ResumeAll]));
+
+    // The keys of a menu: F10 opens File, the arrows move, Enter runs.
+    harness.state_mut().out.clear();
+    harness.key_press(Key::F10);
+    harness.run();
+    assert!(matches!(
+        harness.state().state.menu.as_ref().map(|menu| &menu.kind),
+        Some(dwso::gui::view::menu::Kind::Bar(
+            dwso::gui::view::menu::Bar::File
+        ))
+    ));
+    harness.key_press(Key::ArrowRight);
+    harness.key_press(Key::ArrowRight);
+    harness.run();
+    // The View menu has two items, both on; the first is under the keys.
+    harness.key_press(Key::Enter);
+    harness.run();
+    assert!(harness.state().state.menu.is_none());
+    assert!(!harness.state().state.panes.details);
+}
+
+#[test]
+fn a_context_menu_acts_on_what_was_right_clicked_even_after_the_rows_change() {
+    let mut world = World::new(mock());
+    world.state.show(QueueView::Folder("k1".to_string()));
+    world.select(gui_fixture::ERROR_ROW);
+    world.out.clear();
+    let mut harness = harness(world, PAGE, None);
+    harness.run();
+
+    let right_click = |harness: &mut Harness<'_, World>, name: &str| {
+        harness
+            .get_by_role_and_label(Role::ListBoxOption, name)
+            .click_secondary();
+        harness.run();
+    };
+    right_click(&mut harness, "family-trip-2025.mov");
+    // The row under the pointer is selected alone, and the menu is for it.
+    assert_eq!(
+        harness
+            .state()
+            .state
+            .selection
+            .targets(&harness.state().snapshot.folders[0].rows),
+        [id_of(105)]
+    );
+    // Two rows above it leave, and a new one comes in: the row is in another place.
+    let world = harness.state_mut();
+    world.out.clear();
+    world.snapshot.folders[0].rows.drain(..2);
+    let mut event = Vec::new();
+    world.state.on_event(
+        UiEvent::Snapshot(Arc::new(world.snapshot.clone())),
+        &mut event,
+    );
+    harness.run();
+    menu_item(&harness, "Start or pause").click();
+    harness.run();
+    let world = harness.state();
+    let [Intent::Toggle { reference, targets }] = intents(world)[..] else {
+        panic!("{:?}", world.out);
+    };
+    assert_eq!(
+        (*reference, targets.as_slice()),
+        (Some(id_of(105)), &[id_of(105)][..])
+    );
+    assert!(world.state.menu.is_none());
+
+    // The row that the menu was opened for is gone: nothing runs, the menu
+    // stays, and a click beside it closes it.
+    right_click(&mut harness, "family-trip-2025.mov");
+    let world = harness.state_mut();
+    world.out.clear();
+    world.snapshot.folders[0]
+        .rows
+        .retain(|row| row.id != id_of(105));
+    world.state.on_event(
+        UiEvent::Snapshot(Arc::new(world.snapshot.clone())),
+        &mut event,
+    );
+    harness.run();
+    assert!(is_disabled(&menu_item(&harness, "Start or pause")));
+    assert!(is_disabled(&menu_item(&harness, "Copy URL")));
+    menu_item(&harness, "Copy URL").click();
+    harness.run();
+    assert!(intents(harness.state()).is_empty());
+    assert!(harness.state().state.menu.is_some());
+    harness.hover_at(pos2(600.0, 600.0));
+    harness.drag_at(pos2(600.0, 600.0));
+    harness.drop_at(pos2(600.0, 600.0));
+    harness.run();
+    assert!(harness.state().state.menu.is_none());
+}
+
+#[test]
+fn the_menu_of_a_folder_acts_on_that_folder_and_does_not_select_it() {
+    let mut world = World::new(mock());
+    world.state.show(QueueView::Folder("k1".to_string()));
+    world.out.clear();
+    let mut harness = harness(world, PAGE, None);
+    harness.run();
+
+    harness
+        .get_by_role_and_label(Role::TreeItem, "Music")
+        .click_secondary();
+    harness.run();
+    // Music has a pending download and none that runs.
+    assert!(!is_disabled(&menu_item(&harness, "Start pending")));
+    assert!(is_disabled(&menu_item(&harness, "Stop all")));
+    menu_item(&harness, "Start pending").click();
+    harness.run();
+    let world = harness.state();
+    assert!(matches!(intents(world)[..], [Intent::StartFolder(id)] if id == "k2"));
+    assert_eq!(world.state.view, QueueView::Folder("k1".to_string()));
+    assert!(selected_folder(&world.out).is_empty());
+
+    // New folder is in this menu too, and History has its own.
+    harness
+        .get_by_role_and_label(Role::TreeItem, "Movies")
+        .click_secondary();
+    harness.run();
+    assert!(!is_disabled(&menu_item(&harness, "Stop all")));
+    harness.state_mut().out.clear();
+    menu_item(&harness, "Stop all").click();
+    harness.run();
+    assert!(matches!(intents(harness.state())[..], [Intent::StopFolder(id)] if id == "k1"));
+    harness
+        .get_by_role_and_label(Role::TreeItem, "History")
+        .click_secondary();
+    harness.run();
+    harness.state_mut().out.clear();
+    menu_item(&harness, "Clear history").click();
+    harness.run();
+    assert!(matches!(
+        intents(harness.state())[..],
+        [Intent::ClearHistory]
+    ));
+}
+
+#[test]
+fn change_folder_offers_the_folders_with_the_current_one_checked_and_moves_the_rows() {
+    let mut world = World::new(mock());
+    world.state.show(QueueView::Folder("k1".to_string()));
+    world.select("family-trip-2025.mov");
+    world.toggle("concert-2025-live-1080p.mp4");
+    world.out.clear();
+    let mut harness = harness(world, PAGE, None);
+    harness.run();
+
+    harness
+        .get_by_role_and_label(Role::ListBoxOption, "family-trip-2025.mov")
+        .click_secondary();
+    harness.run();
+    menu_item(&harness, "Change folder").click();
+    harness.run();
+    let checked = |harness: &Harness<'_, World>, name: &str| {
+        harness
+            .get_by_role_and_label(Role::MenuItemRadio, name)
+            .accesskit_node()
+            .toggled()
+    };
+    use egui::accesskit::Toggled;
+    assert_eq!(checked(&harness, "Movies"), Some(Toggled::True));
+    assert_eq!(checked(&harness, "Music"), Some(Toggled::False));
+    harness.state_mut().out.clear();
+    harness
+        .get_by_role_and_label(Role::MenuItemRadio, "Music")
+        .click();
+    harness.run();
+    let world = harness.state();
+    let [Intent::ChangeFolder { targets, folder }] = intents(world)[..] else {
+        panic!("{:?}", world.out);
+    };
+    assert_eq!(folder, "k2");
+    // Both selected rows, in the order of the queue.
+    assert_eq!(*targets, [id_of(103), id_of(105)]);
+    assert!(world.state.menu.is_none());
+}
+
+#[test]
+fn a_menu_near_the_edge_of_the_smallest_window_stays_inside_it() {
+    let screen = Screen {
+        width: 720.0,
+        height: 480.0,
+        scale: 1.0,
+    };
+    let mut world = World::new(mock());
+    world.state.show(QueueView::Folder("k1".to_string()));
+    world.select(gui_fixture::ERROR_ROW);
+    world.out.clear();
+    let window = Rect::from_min_size(Pos2::ZERO, vec2(720.0, 480.0));
+    for at in [pos2(715.0, 475.0), pos2(5.0, 475.0), pos2(715.0, 5.0)] {
+        let mut world = World::new(mock());
+        world.state.show(QueueView::Folder("k1".to_string()));
+        world.select(gui_fixture::ERROR_ROW);
+        let id = id_of(106);
+        world.state.menu = Some(dwso::gui::view::menu::Menu::row(at, id).with_submenu());
+        let mut harness = harness(world, screen, None);
+        harness.run();
+        for role in [Role::MenuItem, Role::MenuItemRadio] {
+            let nodes: Vec<_> = harness.query_all_by_role(role).collect();
+            assert!(!nodes.is_empty(), "{role:?} at {at:?}");
+            for node in nodes {
+                assert!(
+                    window.contains_rect(node.rect()),
+                    "{at:?}: {:?}",
+                    node.rect()
+                );
+            }
+        }
+    }
+    // The bar menu at the right end of a narrow window moves in too.
+    let mut world = World::new(mock());
+    world.state.menu = Some(dwso::gui::view::menu::Menu::bar(
+        dwso::gui::view::menu::Bar::Help,
+    ));
+    let narrow = Screen {
+        width: 300.0,
+        ..screen
+    };
+    let mut harness = harness(world, narrow, None);
+    harness.run();
+    for node in harness.query_all_by_role(Role::MenuItem) {
+        assert!(
+            node.rect().right() <= 300.0,
+            "{} {:?}",
+            node.accesskit_node().label().unwrap_or_default(),
+            node.rect()
+        );
+    }
+}
+
 /// Renders the states of `main.html` that the view draws to
 /// `target/gui-shots/<name of the mock's image>.png`, at the mock's size and
 /// at two pixels per point, for a person to put next to `target/mock-shots`.
@@ -1777,6 +2251,10 @@ fn screens() {
     let screen = Screen { scale: 2.0, ..PAGE };
 
     let shoot = |name: &str, theme: &str, density: &str, view: &str, lower: &str, extra: &str| {
+        // `DWSO_SHOTS=menu` draws only the states whose name has that text.
+        if std::env::var("DWSO_SHOTS").is_ok_and(|only| !name.contains(&only)) {
+            return;
+        }
         let snapshot = if view == "empty" {
             mock_empty()
         } else {
@@ -1817,6 +2295,21 @@ fn screens() {
                 });
             }
             "notice-error" => world.state.notice = Some(Notice::Skipped(2)),
+            // The menus, opened where the mock opens them: the context menus at
+            // the pointer of its page.
+            menu if menu.starts_with("menu-") => {
+                use dwso::gui::view::menu::{Bar, Menu};
+                world.state.menu = Some(match menu {
+                    "menu-file" => Menu::bar(Bar::File),
+                    "menu-edit" => Menu::bar(Bar::Edit),
+                    "menu-view" => Menu::bar(Bar::View),
+                    "menu-run" => Menu::bar(Bar::Run),
+                    "menu-help" => Menu::bar(Bar::Help),
+                    "menu-row" => Menu::row(pos2(296.0, 255.0), id_of(106)).with_submenu(),
+                    "menu-folder" => Menu::folder(pos2(64.0, 99.0), "k1"),
+                    _ => Menu::history(pos2(64.0, 187.0)),
+                });
+            }
             "small-ja" => {
                 world.snapshot.translator = Arc::new(Translator::new("ja", None));
                 world.state.notice = Some(Notice::Failed(CommandError::FolderNotFound {
@@ -1918,6 +2411,62 @@ fn screens() {
                 "folder",
                 "shown",
                 "notice-error",
+            ),
+            (
+                format!("theme-{theme}_menu-file"),
+                "compact",
+                "folder",
+                "shown",
+                "menu-file",
+            ),
+            (
+                format!("theme-{theme}_menu-edit"),
+                "compact",
+                "folder",
+                "shown",
+                "menu-edit",
+            ),
+            (
+                format!("theme-{theme}_menu-view"),
+                "compact",
+                "folder",
+                "shown",
+                "menu-view",
+            ),
+            (
+                format!("theme-{theme}_menu-run"),
+                "compact",
+                "folder",
+                "shown",
+                "menu-run",
+            ),
+            (
+                format!("theme-{theme}_menu-help"),
+                "compact",
+                "folder",
+                "shown",
+                "menu-help",
+            ),
+            (
+                format!("theme-{theme}_menu-row"),
+                "compact",
+                "folder",
+                "shown",
+                "menu-row",
+            ),
+            (
+                format!("theme-{theme}_menu-folder"),
+                "compact",
+                "folder",
+                "shown",
+                "menu-folder",
+            ),
+            (
+                format!("theme-{theme}_menu-history"),
+                "compact",
+                "folder",
+                "shown",
+                "menu-history",
             ),
             // Not images of the mock: three rows selected, a row under the pointer
             // and pressed, and the smallest window.

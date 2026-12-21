@@ -192,7 +192,7 @@ pub fn status(ui: &mut Ui, rect: Rect, frame: &mut Frame<'_>) {
         if undo && index == 0 {
             // The button is two points shorter than the bar on each side.
             let button = Rect::from_center_size(at.center(), vec2(width, rect.height() - SPACE_2));
-            let response = ui.interact(button, Id::unique("statusundo"), Sense::click());
+            let response = ui.interact(button, Id::unique("statusundo"), Sense::CLICK);
             response.widget_info(|| WidgetInfo::labeled(Role::Button, true, &items[0].0));
             let radius = CornerRadius::same(RADIUS_MD as u8);
             if response.is_pointer_button_down_on() {

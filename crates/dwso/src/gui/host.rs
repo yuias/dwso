@@ -10,7 +10,6 @@ use crate::gui::style::tokens::{PAGE_HEIGHT, PAGE_WIDTH, WINDOW_MIN_HEIGHT, WIND
 use crate::gui::surface::{Starter, Surface, resize_target};
 use crate::gui::view::{self, Frame, Output, ViewState};
 use crate::ui::intent::{Intent, IntentSender, Notice, UiEvent, UiSink};
-use crate::ui::queue_view::QueueView;
 use crate::ui::snapshot::Snapshot;
 use crate::ui::url_source::UrlInput;
 use egui::ViewportId;
@@ -227,8 +226,6 @@ pub struct Host {
     fonts: FontState,
     look: LookState,
     view: ViewState,
-    /// The folder that was selected last, for a drop while History is shown.
-    last_folder: String,
     pacer: Pacer,
     /// The window is shown. Until then, and always in a test, frames are drawn
     /// without waiting for the window system, which sends none for a hidden
@@ -272,7 +269,6 @@ impl Host {
             fonts,
             look,
             view: ViewState::default(),
-            last_folder: String::new(),
             pacer: Pacer::new(),
             visible: false,
             frames: 0,
@@ -355,21 +351,6 @@ impl Host {
         })
     }
 
-    /// The folder that a drop goes to: the selected one, or in History the one
-    /// that was selected before.
-    fn drop_folder(&self) -> String {
-        match &self.view.view {
-            QueueView::Folder(id) => id.clone(),
-            QueueView::History => self.last_folder.clone(),
-        }
-    }
-
-    fn remember_folder(&mut self) {
-        if let QueueView::Folder(id) = &self.view.view {
-            self.last_folder.clone_from(id);
-        }
-    }
-
     /// Gives the look of the current settings and system theme to egui, and
     /// the window the icon in its accent colour. Frames are asked for by the
     /// caller's event.
@@ -409,7 +390,7 @@ impl Host {
                 // Nothing reads the clipboard yet.
                 Output::Paste => {}
                 // No dialog exists yet, so a command that opens one does nothing.
-                Output::Dialog(_) => {}
+                Output::Dialog(_) | Output::FolderDialog(..) => {}
                 Output::CloseRequested => event_loop.exit(),
             }
         }
@@ -473,7 +454,9 @@ impl Host {
             live.window.set_visible(true);
             self.visible = true;
         }
-        self.remember_folder();
+        // A key that no text field wants is a command of the window, so the
+        // keys of the clipboard must reach the view as keys outside a field.
+        live.input.set_clipboard_shortcuts(self.view.text_focused);
         self.pacer.drawn(Instant::now(), delay, presented);
         // The first frame was drawn while the window was hidden; the next one
         // is the one the user sees.
@@ -527,7 +510,6 @@ impl ApplicationHandler<HostEvent> for Host {
                 }
                 let mut outputs = Vec::new();
                 self.view.on_event(event, &mut outputs);
-                self.remember_folder();
                 self.apply(outputs, event_loop);
                 self.ask_for_frame();
             }
@@ -536,12 +518,20 @@ impl ApplicationHandler<HostEvent> for Host {
                 // onto a window in the background must reach the engine.
                 self.intents.send(Intent::Register {
                     input: UrlInput::Dropped(data),
-                    folder: self.drop_folder(),
+                    folder: self.view.target_folder().to_string(),
                 });
                 self.ask_for_frame();
             }
+            HostEvent::Drag(DragEvent::Over(_)) => {
+                // A drag from another program closes a menu, and the drop
+                // is not blocked by it.
+                if self.view.menu.is_some() {
+                    self.view.close_menu();
+                    self.ask_for_frame();
+                }
+            }
             // The row under the pointer is not marked yet.
-            HostEvent::Drag(DragEvent::Over(_) | DragEvent::Leave) => {}
+            HostEvent::Drag(DragEvent::Leave) => {}
             HostEvent::GraphicsLost(message) => {
                 self.fail(
                     event_loop,
@@ -577,6 +567,13 @@ impl ApplicationHandler<HostEvent> for Host {
             }
             WindowEvent::ScaleFactorChanged { scale_factor, .. } => {
                 live.scale.set(scale_factor as f32);
+            }
+            WindowEvent::Focused(false) => {
+                // A menu does not stay open in a window that is not in use.
+                if self.view.menu.is_some() {
+                    self.view.close_menu();
+                    self.pacer.want();
+                }
             }
             WindowEvent::ThemeChanged(theme) => {
                 self.system_theme = Some(egui_theme(theme));

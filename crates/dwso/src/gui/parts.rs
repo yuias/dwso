@@ -243,7 +243,7 @@ pub fn splitter(
             CursorIcon::ResizeRow,
         ),
     };
-    let response = ui.interact(area, id, Sense::drag());
+    let response = ui.interact(area, id, Sense::DRAG);
     response.widget_info(|| WidgetInfo::labeled(Role::Splitter, true, name));
     if response.hovered() || response.dragged() {
         ui.ctx().set_cursor_icon(cursor);

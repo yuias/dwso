@@ -159,7 +159,7 @@ impl Default for LookState {
 /// ramp covers half its width on each side.
 const SHADOW_BLUR_SCALE: f32 = 1.6;
 
-fn shadow(token: tokens::Shadow) -> egui::Shadow {
+pub(crate) fn shadow(token: tokens::Shadow) -> egui::Shadow {
     egui::Shadow {
         offset: [token.x, token.y],
         blur: (f32::from(token.blur) * SHADOW_BLUR_SCALE).round() as u8,
