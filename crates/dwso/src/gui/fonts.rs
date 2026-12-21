@@ -159,7 +159,8 @@ fn choose(configured: &str, default: &str, missing: &mut Vec<String>) -> Chosen 
 
 /// Answers for a character that no installed font has: the fonts of the
 /// design in their order, then egui's own, then the font that Windows would
-/// use. Each answer is asked for once per family and character.
+/// use. The bold family is answered with bold faces first. Each answer is
+/// asked for once per family and character.
 struct Fallbacks {
     interface: Vec<String>,
     log: Vec<String>,
@@ -169,20 +170,31 @@ struct Fallbacks {
 impl FontProvider for Fallbacks {
     fn font_for(&self, request: &FallbackRequest<'_>) -> Option<FontInsert> {
         let c = request.cluster.chars().next()?;
-        let (families, builtin) = match request.family {
-            FontFamily::Monospace => (&self.log, &FontFamily::Monospace),
-            FontFamily::Proportional => (&self.interface, &FontFamily::Proportional),
+        let (families, builtin, bold) = match request.family {
+            FontFamily::Monospace => (&self.log, &FontFamily::Monospace, false),
+            FontFamily::Proportional => (&self.interface, &FontFamily::Proportional, false),
             FontFamily::Name(name) if &**name == STRONG => {
-                (&self.interface, &FontFamily::Proportional)
+                (&self.interface, &FontFamily::Proportional, true)
             }
             FontFamily::Name(_) => return None,
         };
         let insert = |name: String, data: FontData| FontInsert::new(&name, data, Vec::new());
 
+        // Each family is tried in its bold face for a bold text (Yu Gothic UI
+        // Semibold on a default Windows), then in its regular one. A family
+        // without a bold face thus gives its regular face, not the bold face
+        // of the next family.
         for family in families {
+            if bold
+                && font_files::has_char(family, true, c)
+                && let Some((name, data)) = font_files::find(family, true).and_then(|f| load(&f))
+                && has_glyph(&data, c)
+            {
+                return Some(insert(name, data));
+            }
             // DirectWrite answers from its tables, so a font without the
             // character is not read.
-            if !font_files::has_char(family, c) {
+            if !font_files::has_char(family, false, c) {
                 continue;
             }
             if let Some((name, data)) = font_files::find(family, false).and_then(|f| load(&f))
@@ -248,8 +260,9 @@ pub fn install(ctx: &egui::Context, gui: &Gui) -> Vec<String> {
     };
     bind(FontFamily::Proportional, interface.regular.iter().collect());
     // A family without a bold face shows its titles in the regular one. The
-    // fonts that cover other scripts come through the provider in their
-    // regular faces, so that no second 10 to 20 MB file is read for them.
+    // fonts that cover other scripts come through the provider: in their bold
+    // face for this family when they have one, read only when a bold text
+    // uses a character of theirs.
     bind(
         FontFamily::Name(STRONG.into()),
         interface

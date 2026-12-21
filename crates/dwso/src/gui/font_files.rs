@@ -202,17 +202,15 @@ fn nearest(family: &IDWriteFontFamily, weight: DWRITE_FONT_WEIGHT) -> Option<IDW
     }
 }
 
-/// The regular face of `family`, or with `bold` its face of weight 600 to 700,
-/// the semibold one where there is one, as `--weight-strong` of the mock is 600.
-/// A family without such a face gives `None` for `bold`, and the caller uses
-/// the regular one: DirectWrite would otherwise answer with the nearest face,
-/// or with the regular one made bold by smearing, which has no file of its own.
-/// `family` may be a name in any language.
-pub fn find(family: &str, bold: bool) -> Option<FontFace> {
-    let system = System::new()?;
-    let family = system.family(family)?;
+/// The face of `family` that `find` and `has_char` use: the regular one, or
+/// with `bold` the one of weight 600 to 700, the semibold one where there is
+/// one, as `--weight-strong` of the mock is 600. A family without such a face
+/// gives `None` for `bold`: DirectWrite would otherwise answer with the nearest
+/// face, or with the regular one made bold by smearing, which has no file of
+/// its own.
+fn face_font(family: &IDWriteFontFamily, bold: bool) -> Option<IDWriteFont> {
     let font = nearest(
-        &family,
+        family,
         if bold {
             DWRITE_FONT_WEIGHT_SEMI_BOLD
         } else {
@@ -228,19 +226,27 @@ pub fn find(family: &str, bold: bool) -> Option<FontFace> {
     {
         return None;
     }
-    face_of(&font)
+    Some(font)
 }
 
-/// Whether the regular face of `family` has a glyph for `c`. It answers from
-/// DirectWrite's tables and does not read the font file, so a long list of
-/// candidates can be tried without loading them.
-pub fn has_char(family: &str, c: char) -> bool {
+/// The regular face of `family`, or with `bold` its bold one (see
+/// `face_font`); the caller uses the regular face when there is none.
+/// `family` may be a name in any language.
+pub fn find(family: &str, bold: bool) -> Option<FontFace> {
+    let system = System::new()?;
+    face_of(&face_font(&system.family(family)?, bold)?)
+}
+
+/// Whether the regular face of `family`, or with `bold` its bold one, has a
+/// glyph for `c`. It answers from DirectWrite's tables and does not read the
+/// font file, so a long list of candidates can be tried without loading them.
+pub fn has_char(family: &str, bold: bool, c: char) -> bool {
     let Some(system) = System::new() else {
         return false;
     };
     let Some(font) = system
         .family(family)
-        .and_then(|family| nearest(&family, DWRITE_FONT_WEIGHT_NORMAL))
+        .and_then(|family| face_font(&family, bold))
     else {
         return false;
     };
@@ -430,6 +436,7 @@ mod tests {
             bold.path != regular.path || bold.index != regular.index,
             "{bold:?}"
         );
+        assert!(has_char("Yu Gothic UI", true, 'ダ'));
         // A family with one face answers `None`, and not with its regular
         // face made bold.
         if let Some(only) = installed("Segoe UI Symbol") {
@@ -443,7 +450,8 @@ mod tests {
         assert_eq!(find("No Such Family 3f9a1c", false), None);
         assert_eq!(find("No Such Family 3f9a1c", true), None);
         assert_eq!(find("", false), None);
-        assert!(!has_char("No Such Family 3f9a1c", 'a'));
+        assert!(!has_char("No Such Family 3f9a1c", false, 'a'));
+        assert!(!has_char("No Such Family 3f9a1c", true, 'a'));
     }
 
     #[test]

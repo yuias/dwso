@@ -62,6 +62,60 @@ fn the_default_fonts_have_latin_at_once_and_japanese_when_it_is_needed() {
 }
 
 #[test]
+fn bold_japanese_uses_the_semibold_face_and_bold_latin_loads_nothing() {
+    let (Some(bold), Some(regular), Some(_)) = (
+        font_files::find("Yu Gothic UI", true),
+        font_files::find("Yu Gothic UI", false),
+        font_files::find("Segoe UI", true),
+    ) else {
+        eprintln!("skipped: Yu Gothic UI or Segoe UI is not installed");
+        return;
+    };
+    let ctx = egui::Context::default();
+    let gui = Gui {
+        font_family: "Segoe UI".to_string(),
+        ..Gui::default()
+    };
+    assert!(fonts::install(&ctx, &gui).is_empty());
+
+    let discovered_names = |ctx: &egui::Context| -> Vec<String> {
+        ctx.fonts(|fonts| {
+            fonts
+                .discovered_fonts()
+                .iter()
+                .map(|f| f.name.clone())
+                .collect()
+        })
+    };
+    // Segoe UI Semibold has Latin: the Japanese files stay unread.
+    assert!(has_glyphs(&ctx, "strong", "Settings 0123"));
+    assert!(discovered_names(&ctx).is_empty());
+
+    assert!(has_glyphs(&ctx, "strong", "設定"));
+    let named = |face: &font_files::FontFace| format!("{}#{}", face.path.display(), face.index);
+    assert_eq!(discovered_names(&ctx), [named(&bold)]);
+    let bytes = std::fs::read(&bold.path).unwrap();
+    let font = skrifa::FontRef::from_index(&bytes, bold.index).unwrap();
+    let weight = skrifa::MetadataProvider::attributes(&font).weight.value();
+    assert_eq!(weight, 600.0, "{bold:?}");
+
+    // The regular family still takes the regular face.
+    assert!(has_glyphs(&ctx, "interface", "設定"));
+    assert_eq!(discovered_names(&ctx), [named(&bold), named(&regular)]);
+
+    // A chosen font that has Japanese in its own bold face keeps it: nothing
+    // is asked for.
+    let own = egui::Context::default();
+    let gui = Gui {
+        font_family: "Yu Gothic UI".to_string(),
+        ..Gui::default()
+    };
+    assert!(fonts::install(&own, &gui).is_empty());
+    assert!(has_glyphs(&own, "strong", "設定"));
+    assert!(discovered_names(&own).is_empty());
+}
+
+#[test]
 fn korean_is_found_through_windows_and_a_missing_glyph_is_a_box_not_a_stop() {
     let ctx = egui::Context::default();
     fonts::install(&ctx, &Gui::default());
