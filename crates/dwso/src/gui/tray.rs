@@ -27,11 +27,12 @@ use windows::Win32::UI::Shell::{
     Shell_NotifyIconW,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    AppendMenuW, CREATESTRUCTW, CreateIcon, CreatePopupMenu, CreateWindowExW, DefWindowProcW,
-    DestroyIcon, DestroyMenu, DestroyWindow, GWLP_USERDATA, GetSystemMetrics, GetWindowLongPtrW,
-    HICON, MF_SEPARATOR, MF_STRING, PostMessageW, RegisterClassExW, RegisterWindowMessageW,
-    SM_CXSMICON, SetForegroundWindow, SetMenuDefaultItem, SetWindowLongPtrW, TPM_BOTTOMALIGN,
-    TPM_RETURNCMD, TPM_RIGHTBUTTON, TrackPopupMenu, UnregisterClassW, WINDOW_EX_STYLE, WM_APP,
+    AppendMenuW, CREATESTRUCTW, ChangeWindowMessageFilterEx, CreateIcon, CreatePopupMenu,
+    CreateWindowExW, DefWindowProcW, DestroyIcon, DestroyMenu, DestroyWindow, GWLP_USERDATA,
+    GetSystemMetrics, GetWindowLongPtrW, HICON, MF_SEPARATOR, MF_STRING, MSGFLT_ALLOW,
+    PostMessageW, RegisterClassExW, RegisterWindowMessageW, SM_CXSMICON, SetForegroundWindow,
+    SetMenuDefaultItem, SetWindowLongPtrW, TPM_BOTTOMALIGN, TPM_RETURNCMD, TPM_RIGHTBUTTON,
+    TrackPopupMenu, UnregisterClassW, WINDOW_EX_STYLE, WM_APP, WM_CANCELMODE, WM_CLOSE,
     WM_CONTEXTMENU, WM_NCCREATE, WM_NCDESTROY, WM_NULL, WNDCLASSEXW, WS_OVERLAPPED,
 };
 use windows::core::{PCWSTR, w};
@@ -110,6 +111,10 @@ struct State {
     taskbar_created: u32,
     /// The icon is in the notification area.
     ready: Cell<bool>,
+    /// The shell was asked to add the icon at least once, so that it may hold
+    /// one even when `ready` is false, as after a failed check. A window that
+    /// never reached the shell (a test) has nothing to remove.
+    shell_used: Cell<bool>,
     icon: Cell<HICON>,
     tip: Cell<[u16; 128]>,
     labels: RefCell<Labels>,
@@ -147,6 +152,7 @@ impl State {
 
     /// Adds the icon, in the version whose messages [`callback`] reads.
     fn add(&self, hwnd: HWND) -> bool {
+        self.shell_used.set(true);
         let flags = NIF_MESSAGE | NIF_ICON | NIF_TIP | NIF_SHOWTIP;
         let added = self.notify(hwnd, NIM_ADD, flags)
             && (self.notify(hwnd, NIM_SETVERSION, flags) || {
@@ -156,6 +162,16 @@ impl State {
             });
         self.ready.set(added);
         added
+    }
+
+    /// Adds the icon after `TaskbarCreated`. The same message comes when the
+    /// scale of the primary display changes, and the icon is still there then,
+    /// so that adding it again would fail; remove it first and ignore the
+    /// answer, which is false when Explorer has none.
+    fn add_again(&self, hwnd: HWND) -> bool {
+        self.ready.set(false);
+        self.notify(hwnd, NIM_DELETE, NIF_MESSAGE | NIF_ICON | NIF_TIP);
+        self.add(hwnd)
     }
 }
 
@@ -315,13 +331,25 @@ unsafe extern "system" fn procedure(
         return LRESULT(0);
     }
     if state.taskbar_created != 0 && message == state.taskbar_created {
-        // Explorer restarted, and its area is empty.
-        if !state.add(hwnd) {
+        // Explorer restarted and its area is empty, or the scale of the primary
+        // display changed and the icon is still there.
+        if !state.add_again(hwnd) {
             (state.post)(TrayCommand::IconGone);
         }
         return LRESULT(0);
     }
+    if message == WM_CLOSE {
+        // The default handling destroys the window, and the icon with it, while
+        // nothing tells the host: a hidden window would have no way back. The
+        // window ends only in `Tray::drop`.
+        return LRESULT(0);
+    }
     if message == WM_NCDESTROY {
+        // Only `Tray::drop` ends the window on purpose, and it clears `ready`
+        // first. Any other end has taken the icon away.
+        if state.ready.replace(false) {
+            (state.post)(TrayCommand::IconGone);
+        }
         // SAFETY: gives back the reference that `Tray::new` put into the window.
         unsafe {
             let pointer = SetWindowLongPtrW(hwnd, GWLP_USERDATA, 0) as *const State;
@@ -379,6 +407,7 @@ impl Tray {
             post,
             taskbar_created,
             ready: Cell::new(false),
+            shell_used: Cell::new(false),
             icon: Cell::new(icon),
             tip: Cell::new(tip_of(tip)),
             labels: RefCell::new(labels),
@@ -403,7 +432,7 @@ impl Tray {
                     );
                 }
                 let reference = Rc::into_raw(state.clone());
-                match CreateWindowExW(
+                let window = CreateWindowExW(
                     WINDOW_EX_STYLE(0),
                     CLASS,
                     PCWSTR::null(),
@@ -416,8 +445,25 @@ impl Tray {
                     None,
                     Some(instance),
                     Some(reference as *const c_void),
-                ) {
-                    Ok(hwnd) => Ok((hwnd, instance)),
+                );
+                match window {
+                    Ok(hwnd) => {
+                        // An elevated process drops messages from Explorer,
+                        // which runs at a lower level, unless they are
+                        // allowed; without this it would never learn that the
+                        // icon has to be added again.
+                        if taskbar_created != 0
+                            && let Err(error) = ChangeWindowMessageFilterEx(
+                                hwnd,
+                                taskbar_created,
+                                MSGFLT_ALLOW,
+                                None,
+                            )
+                        {
+                            tracing::warn!("TaskbarCreated is not allowed through: {error}");
+                        }
+                        Ok((hwnd, instance))
+                    }
                     Err(error) => {
                         // A window that failed after `WM_NCCREATE` gave the
                         // reference back in `WM_NCDESTROY`; one that failed
@@ -446,6 +492,33 @@ impl Tray {
     /// The icon is in the notification area.
     pub fn ready(&self) -> bool {
         self.state.ready.get()
+    }
+
+    /// Asks the notification area whether it still has the icon, which does not
+    /// change how the icon looks or what its tooltip says. `ready` goes stale
+    /// while Explorer is down, because nothing tells the program until it is
+    /// back, so this is asked before the window is hidden.
+    pub fn verify(&self) -> bool {
+        if !self.ready() {
+            return false;
+        }
+        let present = self.state.notify(self.hwnd, NIM_MODIFY, NIF_MESSAGE);
+        if !present {
+            tracing::warn!("the icon is not in the notification area any more");
+            self.state.ready.set(false);
+        }
+        present
+    }
+
+    /// Closes the menu if it is open. `TrackPopupMenu` runs its own message
+    /// loop, in which the loop's handlers still run, so a quit request is seen
+    /// while the menu is up and takes effect only when it has closed.
+    pub fn cancel_menu(&self) {
+        if self.state.in_menu.get() {
+            // SAFETY: a message to the window of this icon, on this thread. The
+            // menu loop dispatches it, and the default handling ends the menu.
+            let _ = unsafe { PostMessageW(Some(self.hwnd), WM_CANCELMODE, WPARAM(0), LPARAM(0)) };
+        }
     }
 
     pub fn set_tip(&self, text: &str) {
@@ -483,11 +556,14 @@ impl Tray {
 
 impl Drop for Tray {
     fn drop(&mut self) {
-        if self.ready() {
+        // Whatever `ready` says: an icon that a failed check marked as gone may
+        // still be there, and it would stay behind after the process ends.
+        if self.state.shell_used.get() {
             self.state
                 .notify(self.hwnd, NIM_DELETE, NIF_MESSAGE | NIF_ICON | NIF_TIP);
-            self.state.ready.set(false);
         }
+        // Before the window goes, so that its end is not taken for a loss.
+        self.state.ready.set(false);
         // SAFETY: handles that `new` made. The window gives up its reference of
         // the state in `WM_NCDESTROY`; one that is running meanwhile has its own.
         unsafe {
@@ -536,7 +612,7 @@ mod tests {
     }
 
     #[test]
-    fn the_window_of_the_icon_posts_what_a_click_means_and_frees_every_handle() {
+    fn the_window_of_the_icon_posts_what_a_click_means_keeps_its_window_and_frees_every_handle() {
         use std::cell::RefCell;
         use windows::Win32::UI::WindowsAndMessaging::{IsWindow, SendMessageW};
         let posted = Rc::new(RefCell::new(Vec::new()));
@@ -579,6 +655,33 @@ mod tests {
         // SAFETY: a query of a handle that may be dead.
         assert!(!unsafe { IsWindow(Some(hwnd)) }.as_bool());
         drop(make());
+
+        // `WM_CLOSE` leaves the window, because its end would take the icon away
+        // without a word to the host. As if the shell had accepted the icon; no
+        // call reaches the notification area, as `Drop` calls it only after an add.
+        posted.borrow_mut().clear();
+        let tray = make();
+        tray.state.ready.set(true);
+        let hwnd = tray.hwnd;
+        // SAFETY: a message to the window that this test just made, on this thread.
+        unsafe { SendMessageW(hwnd, WM_CLOSE, Some(WPARAM(0)), Some(LPARAM(0))) };
+        // SAFETY: a query of a handle that is alive.
+        assert!(unsafe { IsWindow(Some(hwnd)) }.as_bool());
+        assert!(tray.ready());
+        assert!(posted.borrow().is_empty());
+        // An end by other means is reported, so that a hidden window is shown.
+        // SAFETY: the window belongs to this thread.
+        let _ = unsafe { DestroyWindow(hwnd) };
+        assert_eq!(*posted.borrow(), [TrayCommand::IconGone]);
+        assert!(!tray.ready());
+        drop(tray);
+
+        // A window that is dropped on purpose reports nothing.
+        posted.borrow_mut().clear();
+        let tray = make();
+        tray.state.ready.set(true);
+        drop(tray);
+        assert!(posted.borrow().is_empty());
     }
 
     #[test]

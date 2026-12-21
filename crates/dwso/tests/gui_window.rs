@@ -14,8 +14,8 @@ use std::process::{Child, ExitStatus, Stdio};
 use std::time::{Duration, Instant, SystemTime};
 use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
 use windows::Win32::UI::WindowsAndMessaging::{
-    EnumWindows, GetWindowTextW, GetWindowThreadProcessId, PostMessageW, SMTO_ABORTIFHUNG,
-    SendMessageTimeoutW, WM_CLOSE, WM_ENDSESSION, WM_QUERYENDSESSION,
+    EnumWindows, GetWindowTextW, GetWindowThreadProcessId, IsWindowVisible, IsZoomed, PostMessageW,
+    SMTO_ABORTIFHUNG, SendMessageTimeoutW, WM_CLOSE, WM_ENDSESSION, WM_QUERYENDSESSION,
 };
 use windows::core::BOOL;
 
@@ -86,7 +86,11 @@ struct Window {
 
 impl Window {
     fn spawn(env: &TestEnv) -> Self {
-        let mut command = gui(env, MANY);
+        Self::spawn_for(env, MANY)
+    }
+
+    fn spawn_for(env: &TestEnv, frames: &str) -> Self {
+        let mut command = gui(env, frames);
         command
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
@@ -608,4 +612,51 @@ fn a_test_run_with_the_tray_setting_shows_no_icon_and_closing_ends_the_loop() {
         "the run tried to add an icon"
     );
     assert_eq!(final_saves(&env), 1);
+}
+
+#[test]
+fn a_window_that_was_maximised_is_not_shown_in_a_test_run_and_its_state_comes_back() {
+    let env = TestEnv::new();
+    write_config(&env);
+    std::fs::write(
+        state_file(&env),
+        r#"{"width": 900, "height": 600, "maximised": true}"#,
+    )
+    .unwrap();
+
+    // The window is created normal and maximised only when it is first shown,
+    // which a test run never does: a window that is created maximised is shown
+    // by winit for a moment and stays maximised, also while it is hidden.
+    // Looked at as often as possible until the end.
+    let mut window = Window::spawn_for(&env, "3");
+    let (mut polls, mut seen_visible, mut seen_zoomed) = (0, false, false);
+    let deadline = Instant::now() + Duration::from_secs(15);
+    while window.child.try_wait().expect("poll dwso").is_none() {
+        assert!(Instant::now() < deadline, "the run did not end in 15 s");
+        if let Some(hwnd) = window_of(window.child.id()) {
+            polls += 1;
+            // SAFETY: queries of a window handle that may have gone meanwhile.
+            seen_visible |= unsafe { IsWindowVisible(hwnd) }.as_bool();
+            seen_zoomed |= unsafe { IsZoomed(hwnd) }.as_bool();
+        }
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    let (status, stderr) = window.finish(Duration::from_secs(10));
+
+    assert_eq!(status.code(), Some(0), "{stderr}");
+    assert!(polls > 0, "the window was never found");
+    assert!(!seen_visible, "the window was visible during a test run");
+    assert!(!seen_zoomed, "the window was maximised in a test run");
+    // The state file keeps both the saved size to restore to and the wish to
+    // start maximised, although nothing was maximised.
+    let saved = state(&env);
+    assert_eq!(saved["maximised"], true, "{saved}");
+    assert!(
+        (saved["width"].as_f64().unwrap() - 900.0).abs() < 1.0,
+        "{saved}"
+    );
+    assert!(
+        (saved["height"].as_f64().unwrap() - 600.0).abs() < 1.0,
+        "{saved}"
+    );
 }

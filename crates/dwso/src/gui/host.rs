@@ -18,12 +18,14 @@ use crate::ui::snapshot::Snapshot;
 use crate::util::i18n::Translator;
 use egui::ViewportId;
 use std::cell::Cell;
+use std::ffi::c_void;
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
+use windows::Win32::Graphics::Dwm::{DWMWA_CLOAK, DwmSetWindowAttribute};
 use winit::application::ApplicationHandler;
-use winit::dpi::LogicalSize;
+use winit::dpi::{LogicalSize, PhysicalSize};
 use winit::event::WindowEvent;
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoopProxy};
 use winit::platform::windows::{WindowAttributesExtWindows, WindowExtWindows};
@@ -140,6 +142,23 @@ impl Pacer {
         self.requested = true;
     }
 
+    /// A window event after which egui wants a frame. Returns whether the
+    /// window system is to be asked for it. A window that is not shown gets no
+    /// `RedrawRequested`, so a request would stay open for good and block every
+    /// frame, the first one included: it is drawn directly instead, and a window
+    /// that is hidden for the icon draws nothing.
+    fn on_repaint(&mut self, visible: bool, hidden: bool) -> bool {
+        if hidden {
+            return false;
+        }
+        if !visible {
+            self.want();
+            return false;
+        }
+        self.requested_by_system();
+        true
+    }
+
     /// An answer that may never come, as for a minimised window, must not
     /// block the next request.
     fn forget_request(&mut self) {
@@ -234,6 +253,47 @@ fn tray_labels(t: &Translator) -> tray::Labels {
     ]
 }
 
+/// Runs `change` on a window that is not on the screen without the system
+/// showing it for a moment. Winit's `set_maximized` and `set_minimized(false)`
+/// call `ShowWindow`, which shows the window, and hide it again at the end of
+/// the call; cloaked, the window is not composed in between. The window is
+/// never left cloaked.
+fn unseen(window: &Window, change: impl FnOnce(&Window)) {
+    let Ok(hwnd) = hwnd_of(window) else {
+        change(window);
+        return;
+    };
+    let cloak = |on: bool| {
+        let value = i32::from(on);
+        // SAFETY: the window is ours; the value is a 4-byte boolean as the
+        // attribute says.
+        unsafe {
+            DwmSetWindowAttribute(
+                hwnd,
+                DWMWA_CLOAK,
+                (&raw const value).cast::<c_void>(),
+                size_of::<i32>() as u32,
+            )
+        }
+    };
+    let cloaked = cloak(true).is_ok();
+    change(window);
+    if cloaked && let Err(error) = cloak(false) {
+        tracing::error!("the window stays cloaked: {error}");
+    }
+}
+
+/// Whether the window is maximised, as far as the state file is concerned. A
+/// size without an area belongs to a minimised window, which says nothing: a
+/// window that was maximised and then minimised is still a maximised window.
+fn tracked_maximised(size: PhysicalSize<u32>, is_maximized: bool, before: bool) -> bool {
+    if resize_target(size).is_some() {
+        is_maximized
+    } else {
+        before
+    }
+}
+
 /// What exists once the window does. The drop target comes first, so that it
 /// is revoked before anything that it points to goes, and the painter before
 /// the window it draws in.
@@ -267,7 +327,12 @@ pub struct Host {
     /// The size of the window in points while it is neither maximised nor
     /// minimised: what the state file keeps.
     normal_size: (f32, f32),
+    /// The window is maximised, as of its last size with an area.
     maximised: bool,
+    /// The state file says maximised, and the window has not been shown yet.
+    /// It is created normal and maximised when it is first shown, because a
+    /// window that is created maximised is shown by winit for a moment.
+    maximise_pending: bool,
     live: Option<Live>,
     /// The icon in the notification area, while the setting is `tray`.
     tray: Option<Tray>,
@@ -333,7 +398,8 @@ impl Host {
             on_session_end: Some(on_session_end),
             state_file,
             normal_size: (saved.width, saved.height),
-            maximised: saved.maximised,
+            maximised: false,
+            maximise_pending: saved.maximised,
             live: None,
             tray: None,
             tray_tip: None,
@@ -368,7 +434,7 @@ impl Host {
     fn fail(&mut self, event_loop: &ActiveEventLoop, message: String) {
         tracing::error!("{message}");
         self.failure.get_or_insert(message);
-        event_loop.exit();
+        self.exit(event_loop);
     }
 
     fn open(&mut self, event_loop: &ActiveEventLoop) -> Result<Live, String> {
@@ -384,7 +450,6 @@ impl Host {
         let attributes = Window::default_attributes()
             .with_title("dwso")
             .with_inner_size(LogicalSize::new(self.normal_size.0, self.normal_size.1))
-            .with_maximized(self.maximised)
             .with_min_inner_size(LogicalSize::new(WINDOW_MIN_WIDTH, WINDOW_MIN_HEIGHT))
             // Shown after the first frame, so that no empty window flashes.
             .with_visible(false)
@@ -518,13 +583,17 @@ impl Host {
         // Nothing is known before the first snapshot, and the default setting
         // quits.
         let action = match self.snapshot.clone() {
-            Some(snapshot) => self
-                .view
-                .request_close(source, &snapshot, self.tray_ready()),
+            Some(snapshot) => {
+                // Only the window's own button hides it, and the icon may have
+                // gone with Explorer without a word to the program.
+                let tray_ready = source == CloseSource::WindowButton
+                    && self.tray.as_ref().is_some_and(Tray::verify);
+                self.view.request_close(source, &snapshot, tray_ready)
+            }
             None => CloseAction::Quit,
         };
         match action {
-            CloseAction::Quit => event_loop.exit(),
+            CloseAction::Quit => self.exit(event_loop),
             CloseAction::Ask => {
                 // The question must be seen.
                 if self.hidden {
@@ -536,9 +605,13 @@ impl Host {
         }
     }
 
-    /// Whether the window can be hidden and still be reached.
-    fn tray_ready(&self) -> bool {
-        self.tray.as_ref().is_some_and(Tray::ready)
+    /// Ends the loop. A menu of the icon that is open would keep the loop in
+    /// its own message loop until it is closed.
+    fn exit(&self, event_loop: &ActiveEventLoop) {
+        if let Some(tray) = &self.tray {
+            tray.cancel_menu();
+        }
+        event_loop.exit();
     }
 
     fn hide_window(&mut self) {
@@ -559,10 +632,20 @@ impl Host {
         let Some(live) = &self.live else {
             return;
         };
+        let on_screen = self.visible && !self.hidden;
         if live.window.is_minimized() == Some(true) {
-            live.window.set_minimized(false);
+            if on_screen {
+                live.window.set_minimized(false);
+            } else {
+                // The restore shows the window with what it showed last.
+                unseen(&live.window, |window| window.set_minimized(false));
+            }
         }
-        if self.hidden {
+        if on_screen {
+            tray::bring_to_front(&live.window);
+        } else {
+            // Also a window that was never shown, because the first frame has
+            // not been drawn yet: the frame that shows it is drawn directly.
             self.hidden = false;
             // An answer that never came, as a hidden window sends none, must not
             // hold up the first frame.
@@ -576,8 +659,6 @@ impl Host {
                 self.visible = true;
                 tray::bring_to_front(&live.window);
             }
-        } else {
-            tray::bring_to_front(&live.window);
         }
     }
 
@@ -719,7 +800,16 @@ impl Host {
                 "first frame drawn"
             );
         }
-        let shown_now = !self.visible && self.options.exit_after_frames.is_none();
+        let first_show = !self.visible && self.options.exit_after_frames.is_none();
+        // The first frame that was drawn is normal-sized. The window is maximised
+        // before it is shown, and the next frame, at its final size, shows it.
+        let maximise_first = first_show && std::mem::take(&mut self.maximise_pending);
+        if maximise_first {
+            unseen(&live.window, |window| window.set_maximized(true));
+            // `Resized` comes only when this handler has returned.
+            live.surface.resized(live.window.inner_size());
+        }
+        let shown_now = first_show && !maximise_first;
         if shown_now {
             live.window.set_visible(true);
             self.visible = true;
@@ -734,7 +824,7 @@ impl Host {
         self.pacer.drawn(Instant::now(), delay, presented);
         // The first frame, and the first after the window was hidden, was drawn
         // while the window was hidden; the next one is the one the user sees.
-        if self.frames == 1 || shown_now {
+        if self.frames == 1 || shown_now || maximise_first {
             self.pacer.want();
         }
         self.apply(outputs, event_loop);
@@ -849,11 +939,11 @@ impl ApplicationHandler<HostEvent> for Host {
         // Egui reports a repaint for `RedrawRequested` itself; acting on it
         // would draw frames back to back. Its own requests come through the
         // repaint delay of a frame.
-        // A hidden window gets no `RedrawRequested`, so a request now would
-        // never be answered and would block the first frame after it is shown.
-        if response.repaint && !self.hidden && !matches!(event, WindowEvent::RedrawRequested) {
+        if response.repaint
+            && !matches!(event, WindowEvent::RedrawRequested)
+            && self.pacer.on_repaint(self.visible, self.hidden)
+        {
             live.window.request_redraw();
-            self.pacer.requested_by_system();
         }
         match event {
             WindowEvent::CloseRequested => {
@@ -863,10 +953,12 @@ impl ApplicationHandler<HostEvent> for Host {
                 live.surface.resized(size);
                 // Neither a minimised window (no area) nor a maximised one
                 // says what size the window has when it is restored.
-                if resize_target(size).is_some() && !live.window.is_maximized() {
+                let is_maximized = live.window.is_maximized();
+                if resize_target(size).is_some() && !is_maximized {
                     let size = size.to_logical::<f32>(live.window.scale_factor());
                     self.normal_size = (size.width, size.height);
                 }
+                self.maximised = tracked_maximised(size, is_maximized, self.maximised);
                 self.pacer.forget_request();
                 if resize_target(size).is_some() {
                     self.pacer.want();
@@ -953,12 +1045,11 @@ impl ApplicationHandler<HostEvent> for Host {
         self.tray = None;
         // Only a window that was opened and did not fail leaves a state: a
         // refused start must not replace a good file with the defaults.
-        if let Some(live) = &self.live
-            && self.failure.is_none()
-        {
+        if self.live.is_some() && self.failure.is_none() {
             let state = SavedState::of(
                 self.normal_size,
-                live.window.is_maximized(),
+                // A window that has not been shown yet keeps what the file said.
+                self.maximised || self.maximise_pending,
                 &self.view.panes,
                 &self.view.columns,
             );
@@ -1082,6 +1173,50 @@ mod tests {
         pacer.forget_request();
         pacer.want();
         assert_eq!(pacer.poll(at(base, 200), true), Poll::Draw);
+    }
+
+    #[test]
+    fn an_event_before_the_window_is_shown_does_not_block_the_frame_that_shows_it() {
+        let base = Instant::now();
+        // Before the very first frame: the window is neither shown nor hidden.
+        let mut pacer = Pacer::new();
+        assert!(!pacer.on_repaint(false, false));
+        assert_eq!(pacer.poll(base, true), Poll::Draw);
+
+        // Between Open and the frame that shows the window again: `show_window`
+        // asked for the frame, then the restore of the window sent an event.
+        let mut pacer = idle(base);
+        pacer.forget_request();
+        pacer.want();
+        assert!(!pacer.on_repaint(false, false));
+        assert_eq!(pacer.poll(at(base, 100), true), Poll::Draw);
+
+        // A shown window asks the system, which answers with `RedrawRequested`;
+        // a hidden one asks for nothing.
+        let mut pacer = idle(base);
+        assert!(pacer.on_repaint(true, false));
+        assert_eq!(pacer.poll(at(base, 100), true), Poll::Wait(None));
+        let mut pacer = idle(base);
+        assert!(!pacer.on_repaint(true, true));
+        assert_eq!(pacer.poll(at(base, 100), true), Poll::Wait(None));
+    }
+
+    #[test]
+    fn a_window_that_was_maximised_and_then_minimised_is_still_maximised() {
+        let size = |width, height| PhysicalSize::new(width, height);
+        // Maximised, then minimised (no area, and winit reports it as not
+        // maximised), then restored to the maximised state, then to normal.
+        let mut maximised = false;
+        maximised = tracked_maximised(size(3840, 2089), true, maximised);
+        assert!(maximised);
+        maximised = tracked_maximised(size(0, 0), false, maximised);
+        assert!(maximised);
+        maximised = tracked_maximised(size(3840, 2089), true, maximised);
+        assert!(maximised);
+        maximised = tracked_maximised(size(900, 600), false, maximised);
+        assert!(!maximised);
+        // A window that was normal stays normal while it is minimised.
+        assert!(!tracked_maximised(size(0, 0), false, maximised));
     }
 
     #[test]
