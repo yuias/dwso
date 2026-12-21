@@ -7,7 +7,7 @@ use crate::script::executor::{self, ScriptRequest};
 use anyhow::{Result, anyhow};
 use std::sync::{Arc, mpsc};
 use std::time::Duration;
-use tokio::sync::RwLock;
+use tokio::sync::{Notify, RwLock};
 
 #[derive(Clone)]
 pub struct AppState {
@@ -22,6 +22,13 @@ pub struct AppState {
     /// When Some, scripts are enabled and requests are sent to the executor thread.
     /// The executor thread runs in a separate OS thread with its own ScriptManager.
     pub script_sender: Option<mpsc::Sender<ScriptRequest>>,
+    /// Signalled after anything changed that a front end shows and that
+    /// emits no download event: a mutating pipe request, a configuration
+    /// write, a `Session` operation. A signal for a change that did not
+    /// happen only costs a rebuild of the view; a missing one leaves it stale.
+    /// Clones of the state share it, and `notify_one` keeps a permit until the
+    /// single consumer waits.
+    pub changed: Arc<Notify>,
 }
 
 impl AppState {
@@ -32,6 +39,7 @@ impl AppState {
             config_dir,
             save_lock: Arc::new(tokio::sync::Mutex::new(())),
             script_sender: None,
+            changed: Arc::new(Notify::new()),
         }
     }
 

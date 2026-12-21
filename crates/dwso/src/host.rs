@@ -273,6 +273,7 @@ pub async fn update_config_with<E>(
     // Under the config guard, so that two edits cannot apply their limits in the
     // opposite order to the one they were saved in.
     manager.apply_limits(&current);
+    state.changed.notify_one();
     Ok(())
 }
 
@@ -802,8 +803,12 @@ impl ControlHandler for Host {
         Box::pin(async move {
             // `save_to_store` takes the save lock itself, which orders this
             // save against the periodic and the final one.
-            if needs_save && let Err(e) = self.manager.save_to_store().await {
-                tracing::error!("Failed to save queue after control request: {e:#}");
+            if needs_save {
+                if let Err(e) = self.manager.save_to_store().await {
+                    tracing::error!("Failed to save queue after control request: {e:#}");
+                }
+                // The queue changed in memory whether or not the save worked.
+                self.state.changed.notify_one();
             }
             if is_shutdown {
                 self.shutdown.notify_one();
@@ -1016,6 +1021,47 @@ mod tests {
         host.after_response(&add, &reply).await;
         let saved = std::fs::read_to_string(&queue_file).expect("queue.json written");
         assert!(saved.contains(&id.to_string()), "{saved}");
+    }
+
+    /// Whether `changed` holds a permit; asking takes it.
+    fn take_changed(host: &Host) -> bool {
+        use futures_util::FutureExt;
+        host.state.changed.notified().now_or_never().is_some()
+    }
+
+    #[tokio::test]
+    async fn a_change_without_an_engine_event_signals_the_front_end() {
+        let (_env, host) = fixture();
+        assert!(!take_changed(&host));
+
+        // A mutating request that was answered with an error changed nothing.
+        let remove = ControlRequest::Remove { id: Uuid::new_v4() };
+        let resp = dispatch(remove.clone(), &host).await;
+        host.after_response(&remove, &resp).await;
+        assert!(!take_changed(&host));
+
+        let add = add_request("https://example.com/f.zip");
+        let resp = dispatch(add.clone(), &host).await;
+        host.after_response(&add, &resp).await;
+        assert!(take_changed(&host));
+
+        // A refused edit is not applied, so nothing is shown differently.
+        let bad = ControlRequest::ConfigSet {
+            key: "no.such.key".to_string(),
+            value: "1".to_string(),
+        };
+        assert_error(dispatch(bad, &host).await, ControlErrorCode::InvalidInput);
+        assert!(!take_changed(&host));
+
+        let good = ControlRequest::ConfigSet {
+            key: "download.max_concurrent".to_string(),
+            value: "7".to_string(),
+        };
+        let resp = dispatch(good.clone(), &host).await;
+        assert!(matches!(resp, ControlResponse::Ok { .. }), "{resp:?}");
+        // Not a mutating request, so `after_response` adds nothing: the edit
+        // itself signals.
+        assert!(take_changed(&host));
     }
 
     // `notify_one` stores a permit even before anyone waits, so `notified()`

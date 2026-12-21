@@ -10,12 +10,13 @@ use crate::download::manager::{DownloadManager, TaskBusy};
 use crate::download::task::DownloadTask;
 use crate::script::loader::scan_script_files;
 use crate::ui::commands::{Command, CommandError, CommandResponse, handle_command};
+use crate::ui::intent::Reorder;
 use crate::ui::item_edit::{ItemEditReport, ItemEditorState, apply_item_edit};
 use crate::ui::queue_ops::{self, AddRequest, OpReport};
 use crate::util::url_expansion::expand_url;
 use crate::util::url_input::MAX_URLS_PER_REGISTRATION;
 use anyhow::Result;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};
 use uuid::Uuid;
 
@@ -25,7 +26,8 @@ pub const MAX_UNDO_BATCHES: usize = 10;
 /// What an operation did, and whether the queue was written afterwards.
 ///
 /// The queue has already changed in memory when the save fails, so the report
-/// is kept next to the save result instead of being lost with an `Err`.
+/// is kept next to the save result instead of being lost with an `Err`. For the
+/// same reason `AppState::changed` is signalled whether or not the save worked.
 #[must_use]
 pub struct Outcome<T> {
     pub report: T,
@@ -81,6 +83,12 @@ impl Session {
         }
     }
 
+    /// Tells the front end to rebuild its view. Called after the save, once the
+    /// queue, the history or the undo stack has changed in memory.
+    fn changed(&self) {
+        self.state.changed.notify_one();
+    }
+
     /// Adds each URL as it is written to `folder_id`, with `referrer` unless it
     /// is blank, and starts it if the folder auto-starts. Saves once if
     /// anything was added. An unknown folder is refused, because no list would
@@ -122,6 +130,9 @@ impl Session {
         )
         .await;
         let saved = self.save_if(!report.added.is_empty()).await;
+        if !report.added.is_empty() {
+            self.changed();
+        }
         Ok(Outcome {
             report: AddSummary {
                 added: report.added.len(),
@@ -181,6 +192,9 @@ impl Session {
     pub async fn toggle(&self, reference: Option<Uuid>, targets: &[Uuid]) -> Outcome<OpReport> {
         let report = queue_ops::toggle_tasks(&self.manager, &self.state, reference, targets).await;
         let saved = self.save_if(!targets.is_empty()).await;
+        if !targets.is_empty() {
+            self.changed();
+        }
         Outcome { report, saved }
     }
 
@@ -189,6 +203,9 @@ impl Session {
     pub async fn retry(&self, targets: &[Uuid]) -> Outcome<OpReport> {
         let report = queue_ops::retry_tasks(&self.manager, &self.state, targets).await;
         let saved = self.save_if(!targets.is_empty()).await;
+        if !targets.is_empty() {
+            self.changed();
+        }
         Outcome { report, saved }
     }
 
@@ -207,6 +224,9 @@ impl Session {
         let (batch, report) = queue_ops::delete_tasks(&self.manager, targets).await;
         self.push_undo(batch);
         let saved = self.save_if(!targets.is_empty()).await;
+        if !targets.is_empty() {
+            self.changed();
+        }
         Outcome { report, saved }
     }
 
@@ -225,6 +245,8 @@ impl Session {
         let report = queue_ops::restore_tasks(&self.manager, &self.state, batch).await;
         tracing::info!("Undid delete of {} download(s)", count);
         let saved = self.save_if(report.affected > 0).await;
+        // The undo stack is shorter even when every task was refused.
+        self.changed();
         Outcome {
             report: Some(report),
             saved,
@@ -258,6 +280,9 @@ impl Session {
             }
         }
         let saved = self.save_if(report.affected > 0).await;
+        if report.affected > 0 {
+            self.changed();
+        }
         Outcome { report, saved }
     }
 
@@ -273,6 +298,9 @@ impl Session {
         )
         .await;
         let saved = self.save_if(report.changed > 0).await;
+        if report.changed > 0 {
+            self.changed();
+        }
         Outcome { report, saved }
     }
 
@@ -288,6 +316,7 @@ impl Session {
             )
             .await;
         let saved = self.manager.save_to_store().await;
+        self.changed();
         Outcome {
             report: OpReport {
                 affected,
@@ -301,6 +330,7 @@ impl Session {
     pub async fn stop_folder(&self, folder_id: &str) -> Outcome<OpReport> {
         let affected = self.manager.stop_folder_tasks(folder_id).await;
         let saved = self.manager.save_to_store().await;
+        self.changed();
         Outcome {
             report: OpReport {
                 affected,
@@ -317,6 +347,7 @@ impl Session {
         let (batch, report) = queue_ops::delete_folder_tasks(&self.manager, folder_id).await;
         self.push_undo(batch);
         let saved = self.manager.save_to_store().await;
+        self.changed();
         Outcome { report, saved }
     }
 
@@ -374,6 +405,8 @@ impl Session {
         }
         self.push_undo(batch);
         let saved = self.save_if(report.affected > 0).await;
+        // Also when the folder was refused: its tasks may be deleted already.
+        self.changed();
         match result {
             Ok(()) => Ok(Outcome { report, saved }),
             Err(e) => {
@@ -395,6 +428,7 @@ impl Session {
             tracing::info!("Resumed {} downloads", affected);
         }
         let saved = self.manager.save_to_store().await;
+        self.changed();
         Outcome {
             report: OpReport {
                 affected,
@@ -411,6 +445,7 @@ impl Session {
             tracing::info!("Paused {} downloads", affected);
         }
         let saved = self.manager.save_to_store().await;
+        self.changed();
         Outcome {
             report: OpReport {
                 affected,
@@ -433,6 +468,121 @@ impl Session {
     /// Clears the history. Nothing is saved: the queue file holds no history.
     pub async fn clear_history(&self) {
         self.manager.clear_history().await;
+        self.changed();
+    }
+
+    /// Moves `targets` within their folder's queue, which is also the order of
+    /// the line for download slots. The targets keep their queue order among
+    /// themselves. `Up` and `Down` move each by one row; a target that cannot
+    /// (at the end, or behind a target that stays) stays. `Top` and `Bottom`
+    /// move them as a block. `affected` counts the targets whose row changed.
+    /// Ids that are not in a queue are ignored. Saves if any row moved.
+    pub async fn reorder(&self, targets: &[Uuid], to: Reorder) -> Outcome<OpReport> {
+        let wanted: HashSet<Uuid> = targets.iter().copied().collect();
+        let mut by_folder: HashMap<String, Vec<(Uuid, bool)>> = HashMap::new();
+        for task in self.manager.get_all_downloads().await {
+            by_folder
+                .entry(task.folder_id)
+                .or_default()
+                .push((task.id, wanted.contains(&task.id)));
+        }
+
+        let mut affected = 0;
+        for rows in by_folder.values().filter(|rows| rows.iter().any(|r| r.1)) {
+            affected += self.reorder_folder(rows, to).await;
+        }
+        let saved = self.save_if(affected > 0).await;
+        if affected > 0 {
+            self.changed();
+        }
+        Outcome {
+            report: OpReport {
+                affected,
+                ..OpReport::default()
+            },
+            saved,
+        }
+    }
+
+    /// Reorders one folder given as `(id, is target)` in queue order. The moves
+    /// are computed on a copy first, so that a target that stays is not moved
+    /// and the count is exact. The manager then makes the same moves, one by
+    /// one in the same order.
+    async fn reorder_folder(&self, rows: &[(Uuid, bool)], to: Reorder) -> usize {
+        let mut order = rows.to_vec();
+        // The manager call for each move, in the order they must run.
+        enum Step {
+            Before(Uuid),
+            Top,
+            Bottom,
+        }
+        let mut moves: Vec<(Uuid, Step)> = Vec::new();
+        match to {
+            Reorder::Up => {
+                for i in 1..order.len() {
+                    if order[i].1 && !order[i - 1].1 {
+                        moves.push((order[i].0, Step::Before(order[i - 1].0)));
+                        order.swap(i - 1, i);
+                    }
+                }
+            }
+            Reorder::Down => {
+                for i in (0..order.len().saturating_sub(1)).rev() {
+                    if order[i].1 && !order[i + 1].1 {
+                        // Before the row after the one it passes, or the end.
+                        let step = match order.get(i + 2) {
+                            Some(next) => Step::Before(next.0),
+                            None => Step::Bottom,
+                        };
+                        moves.push((order[i].0, step));
+                        order.swap(i, i + 1);
+                    }
+                }
+            }
+            Reorder::Top => {
+                order.sort_by_key(|r| !r.1);
+                // Last target first, so each goes in front of the earlier ones.
+                moves = rows
+                    .iter()
+                    .rev()
+                    .filter(|r| r.1)
+                    .map(|r| (r.0, Step::Top))
+                    .collect();
+            }
+            Reorder::Bottom => {
+                order.sort_by_key(|r| r.1);
+                moves = rows
+                    .iter()
+                    .filter(|r| r.1)
+                    .map(|r| (r.0, Step::Bottom))
+                    .collect();
+            }
+        }
+        let new_index: HashMap<Uuid, usize> = order
+            .iter()
+            .enumerate()
+            .map(|(index, row)| (row.0, index))
+            .collect();
+        let moved = rows
+            .iter()
+            .enumerate()
+            .filter(|(index, row)| row.1 && new_index[&row.0] != *index)
+            .count();
+        if moved == 0 {
+            return 0;
+        }
+        for (id, step) in moves {
+            // A row that was deleted meanwhile is not an error of the others.
+            let result = match step {
+                Step::Before(before) => self.manager.move_before(id, before).await,
+                Step::Top => self.manager.move_to_top(id).await,
+                Step::Bottom => self.manager.move_to_bottom(id).await,
+            };
+            if let Err(e) = result {
+                tracing::warn!("Failed to move {id}: {e}");
+            }
+        }
+        moved
     }
 }
 
@@ -450,6 +600,7 @@ mod tests {
     use crate::download::manager::test_support::TestEnv;
     use crate::download::store;
     use crate::download::task::DownloadStatus;
+    use futures_util::FutureExt;
 
     const FOLDER: &str = "downloads";
     const DEFAULT_KEY: &str = "default_key";
@@ -750,6 +901,102 @@ mod tests {
             Some(CommandError::FolderNotFound { folder }) if folder == "deleted"
         ));
         assert!(session.manager.get_all_downloads().await.is_empty());
+    }
+
+    /// Whether `changed` holds a permit; asking takes it.
+    fn take_changed(session: &Session) -> bool {
+        session.state.changed.notified().now_or_never().is_some()
+    }
+
+    async fn queue_order(session: &Session) -> Vec<Uuid> {
+        let tasks = session.manager.get_folder_downloads(FOLDER).await;
+        tasks.iter().map(|t| t.id).collect()
+    }
+
+    #[tokio::test]
+    async fn reorder_moves_one_row_or_several_and_keeps_the_order_on_disk() {
+        // The queue is [0, 1, 2, 3, 4]; each case is the targets, the move,
+        // the queue after it, and how many rows moved.
+        let cases: &[(&[usize], Reorder, &[usize], usize)] = &[
+            (&[2], Reorder::Up, &[0, 2, 1, 3, 4], 1),
+            (&[2], Reorder::Down, &[0, 1, 3, 2, 4], 1),
+            (&[2], Reorder::Top, &[2, 0, 1, 3, 4], 1),
+            (&[2], Reorder::Bottom, &[0, 1, 3, 4, 2], 1),
+            (&[1, 3], Reorder::Up, &[1, 0, 3, 2, 4], 2),
+            (&[1, 3], Reorder::Down, &[0, 2, 1, 4, 3], 2),
+            (&[1, 3], Reorder::Top, &[1, 3, 0, 2, 4], 2),
+            (&[3, 1], Reorder::Bottom, &[0, 2, 4, 1, 3], 2),
+            // A block moves as one: the row it passes goes to its other end.
+            (&[1, 2], Reorder::Up, &[1, 2, 0, 3, 4], 2),
+            (&[1, 2], Reorder::Down, &[0, 3, 1, 2, 4], 2),
+            // At the end already, or behind a target that cannot move.
+            (&[0], Reorder::Up, &[0, 1, 2, 3, 4], 0),
+            (&[0, 1], Reorder::Up, &[0, 1, 2, 3, 4], 0),
+            (&[4], Reorder::Down, &[0, 1, 2, 3, 4], 0),
+            (&[0, 1], Reorder::Top, &[0, 1, 2, 3, 4], 0),
+            (&[3, 4], Reorder::Bottom, &[0, 1, 2, 3, 4], 0),
+            (&[0, 2], Reorder::Up, &[0, 2, 1, 3, 4], 1),
+            (&[2, 4], Reorder::Down, &[0, 1, 3, 2, 4], 1),
+        ];
+        for (targets, to, expected, moved) in cases {
+            let env = TestEnv::new();
+            let session = session(&env).await;
+            let tasks = tasks(&session, 5).await;
+            let ids: Vec<Uuid> = tasks.iter().map(|t| t.id).collect();
+            for task in tasks {
+                session.manager.add_download(task).await;
+            }
+            let _ = take_changed(&session);
+
+            let mut wanted: Vec<Uuid> = targets.iter().map(|&i| ids[i]).collect();
+            // Ids that are in no queue are ignored.
+            wanted.push(Uuid::new_v4());
+            let outcome = session.reorder(&wanted, *to).await;
+
+            let case = format!("{targets:?} {to:?}");
+            outcome.saved.as_ref().unwrap();
+            assert_eq!(outcome.report.affected, *moved, "{case}");
+            let expected: Vec<Uuid> = expected.iter().map(|&i| ids[i]).collect();
+            assert_eq!(queue_order(&session).await, expected, "{case}");
+            assert_eq!(take_changed(&session), *moved > 0, "{case}");
+            if *moved > 0 {
+                let saved: Vec<Uuid> = store::load(&env.dir)
+                    .unwrap()
+                    .iter()
+                    .map(|t| t.id)
+                    .collect();
+                assert_eq!(saved, expected, "{case}");
+            } else {
+                assert!(!env.dir.queue_file().exists(), "{case}");
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn the_front_end_is_signalled_also_when_the_save_fails() {
+        let env = TestEnv::new();
+        let session = session(&env).await;
+        let task = tasks(&session, 1).await.remove(0);
+        let id = task.id;
+        session.manager.add_download(task).await;
+        assert!(!take_changed(&session));
+
+        // A queue file that cannot be read is never overwritten.
+        std::fs::write(env.dir.queue_file(), "not json").unwrap();
+        assert!(store::load(&env.dir).is_err());
+        let outcome = session.delete(&[id]).await;
+
+        assert!(outcome.saved.is_err());
+        assert!(session.manager.get_by_id(id).await.is_none());
+        assert!(take_changed(&session));
+
+        // The undo stack changes even when nothing is restored.
+        let restored = session.undo_delete().await;
+        assert!(restored.saved.is_err());
+        assert!(take_changed(&session));
+
+        session.clear_history().await;
+        assert!(take_changed(&session));
     }
 
     #[tokio::test]

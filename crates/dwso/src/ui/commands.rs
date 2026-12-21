@@ -969,6 +969,7 @@ pub async fn handle_command(
             let mut config = state.config.write().await;
             *config = new_config;
             download_manager.apply_limits(&config);
+            state.changed.notify_one();
             CommandResponse::ok()
         }
     }
@@ -979,6 +980,7 @@ mod tests {
     use super::*;
     use crate::app::referrer::ReferrerPolicy;
     use crate::download::manager::test_support::{TestEnv, test_manager};
+    use futures_util::FutureExt;
     use std::path::PathBuf;
 
     /// A temporary config directory, the state around `config`, and a manager.
@@ -1357,9 +1359,11 @@ mod tests {
         let busy = error_of(Command::ReloadConfig, &state, &manager).await;
         assert!(matches!(busy, CommandError::ReloadActiveDownloads));
         assert_eq!(state.config.read().await.download.max_concurrent, 3);
+        assert!(state.changed.notified().now_or_never().is_none());
         drop(claim);
 
         succeed(Command::ReloadConfig, &state, &manager).await;
+        assert!(state.changed.notified().now_or_never().is_some());
         assert_eq!(state.config.read().await.download.max_concurrent, 5);
         assert_eq!(manager.limits().total, 5);
         assert_eq!(state.config.read().await.general.language, "ja");
@@ -1373,6 +1377,7 @@ mod tests {
             "got {broken:?}"
         );
         assert_eq!(state.config.read().await.download.max_concurrent, 5);
+        assert!(state.changed.notified().now_or_never().is_none());
 
         // No executor is running, so there is nothing to reload.
         let scripts = error_of(Command::ReloadScripts, &state, &manager).await;
