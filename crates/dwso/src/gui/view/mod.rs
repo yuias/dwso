@@ -1,7 +1,9 @@
 //! What the window draws, as a function of the last snapshot and the window's
 //! own state. It touches neither the engine nor the operating system, so a test
 //! can run it without a window: the window passes `Output` values on, and a
-//! test reads them.
+//! test reads them. The one exception is `ViewState::on_event`, which asks
+//! DirectWrite for the installed font families once, when the settings open;
+//! `open_settings` takes the list as an argument for a test.
 
 mod bars;
 pub mod details;
@@ -13,11 +15,14 @@ pub mod menu;
 mod toolbar;
 pub mod tree;
 
+use crate::app::config::Config;
 use crate::gui::command::{self, Effect, UiCommand};
 use crate::gui::dialogs::{self, Dialog};
+use crate::gui::font_files;
 use crate::gui::keys::{self, AltTap, MENU_KEY, Nav};
 use crate::gui::parts::{self, Axis};
 use crate::gui::selection::{Selection, Step};
+use crate::gui::settings::Settings;
 use crate::gui::style::Look;
 use crate::gui::style::tokens::HAIRLINE;
 use crate::ui::intent::{Intent, Notice, UiEvent};
@@ -119,6 +124,10 @@ pub struct ViewState {
     /// The open dialog, if any. It keeps what was typed in it while
     /// snapshots come in.
     pub dialog: Option<Dialog>,
+    /// The settings were asked for, and the core has not answered yet. Only
+    /// then does an answer open the dialog: the same answer also follows a
+    /// reload, which must not bring back a dialog that was closed.
+    pub settings_wanted: bool,
     /// What an input method is composing, which Enter and Escape must not cut.
     pub composition: dialog::Composition,
     /// The number of the last request for a preview that was sent.
@@ -154,6 +163,7 @@ impl Default for ViewState {
             bar_rects: [Rect::NOTHING; 5],
             last_folder: String::new(),
             dialog: None,
+            settings_wanted: false,
             composition: dialog::Composition::default(),
             requests: 0,
             about: AboutInfo::default(),
@@ -245,6 +255,11 @@ impl ViewState {
             Effect::Paste => out.push(Output::Paste),
             Effect::Dialog(cmd) => {
                 self.open_dialog(cmd, snapshot, rows, folder);
+                if cmd == UiCommand::OpenSettings {
+                    // The dialog opens when the core sends the config.
+                    self.settings_wanted = true;
+                    out.push(Output::Intent(Intent::OpenSettings));
+                }
                 out.push(match folder {
                     Some(folder) => Output::FolderDialog(cmd, folder.to_string()),
                     None => Output::Dialog(cmd),
@@ -319,6 +334,21 @@ impl ViewState {
         if opened.is_some() {
             self.dialog = opened;
         }
+    }
+
+    /// Opens the settings on a config that the core reported. `families` are
+    /// the installed fonts, which a caller reads once for the dialog.
+    pub fn open_settings(
+        &mut self,
+        config: Config,
+        script_files: Vec<String>,
+        families: Vec<String>,
+    ) {
+        self.dialog = Some(Dialog::Settings(Box::new(Settings::open(
+            config,
+            script_files,
+            families,
+        ))));
     }
 
     /// Whether a drop may be taken: not while a dialog is open.
@@ -633,7 +663,30 @@ impl ViewState {
                 if matches!(notice, Notice::Failed(_)) {
                     self.limit.sent = None;
                 }
-                self.notice = Some(notice);
+                // The settings show the notices that come while they are open.
+                match &mut self.dialog {
+                    Some(Dialog::Settings(settings)) => settings.on_notice(notice),
+                    _ => self.notice = Some(notice),
+                }
+            }
+            UiEvent::Settings {
+                config,
+                script_files,
+            } => match &mut self.dialog {
+                Some(Dialog::Settings(settings)) => settings.on_settings(*config, script_files),
+                None if self.settings_wanted => {
+                    self.settings_wanted = false;
+                    self.open_settings(*config, script_files, font_files::families());
+                }
+                // Another dialog is open, or nobody asked: nothing to open.
+                _ => self.settings_wanted = false,
+            },
+            UiEvent::SettingsApplied(result) => {
+                if let Some(Dialog::Settings(settings)) = &mut self.dialog
+                    && settings.on_applied(result)
+                {
+                    self.dialog = None;
+                }
             }
             _ => {}
         }

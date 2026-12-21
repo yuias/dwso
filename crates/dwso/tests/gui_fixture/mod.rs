@@ -6,7 +6,7 @@
 
 use crate::offscreen::OffscreenRenderer;
 use chrono::{Local, TimeZone, Utc};
-use dwso::app::config::Gui;
+use dwso::app::config::{Config, Folder, Gui};
 use dwso::download::task::{DownloadStatus, DownloadTask, LogEntry, LogLevel};
 use dwso::gui::style::LookState;
 use dwso::gui::view::{Frame, Output, ViewState, rows_of, window};
@@ -396,6 +396,85 @@ pub fn mock_empty() -> Snapshot {
         ],
         Vec::new(),
     )
+}
+
+/// The config of `settings.html`: the values the dialog shows on its tabs and
+/// the three folders of `mock()`, whose ids it uses. The default folder has the
+/// fields that the mock draws as inherited and as its own.
+pub fn mock_config() -> Config {
+    use dwso::app::referrer::{Referrer, ReferrerPolicy};
+    let mut config = Config::default();
+    config.download.default_directory = PathBuf::from(r"\\example-nas\media\Downloads");
+    config.download.max_concurrent = 3;
+    config.download.max_concurrent_per_folder = Some(3);
+    config.download.parallel_folder_count = None;
+    config.scripts.files = [
+        ("add-referer.js", true),
+        ("notify-done.js", true),
+        ("rename-by-date.js", false),
+    ]
+    .into_iter()
+    .map(|(name, on)| (name.to_string(), on))
+    .collect();
+    let headers = |extra: &[(&str, &str)]| {
+        std::iter::once(("Accept-Language", "en-US"))
+            .chain(extra.iter().copied())
+            .map(|(name, value)| (name.to_string(), value.to_string()))
+            .collect()
+    };
+    let overrides = |name: &str, on: bool| Some([(name.to_string(), on)].into_iter().collect());
+    config.folders.insert(
+        "k1".to_string(),
+        Folder {
+            name: "Movies".to_string(),
+            save_path: PathBuf::from(r"\\example-nas\media\Movies"),
+            auto_date_directory: false,
+            auto_start_downloads: true,
+            prevent_duplicate_url: true,
+            default_headers: headers(&[]),
+            ..Folder::default()
+        },
+    );
+    config.folders.insert(
+        "k2".to_string(),
+        Folder {
+            name: "Music".to_string(),
+            save_path: PathBuf::from(r"\\example-nas\media\Music"),
+            auto_date_directory: true,
+            auto_start_downloads: false,
+            prevent_duplicate_url: false,
+            scripts_enabled: Some(false),
+            script_files: overrides("notify-done.js", false),
+            default_headers: headers(&[]),
+            ..Folder::default()
+        },
+    );
+    config.folders.insert(
+        "k3".to_string(),
+        Folder {
+            name: "default".to_string(),
+            save_path: PathBuf::from(r"\\example-nas\media\Downloads"),
+            auto_date_directory: false,
+            auto_start_downloads: true,
+            prevent_duplicate_url: true,
+            script_files: overrides("notify-done.js", false),
+            max_concurrent: Some(2),
+            referrer: Some(Referrer {
+                policy: ReferrerPolicy::Custom,
+                custom: "https://example.com/".to_string(),
+            }),
+            default_headers: headers(&[("Cookie", COOKIE_SECRET)]),
+            ..Folder::default()
+        },
+    );
+    config
+}
+
+/// The script files that the settings of the mock list.
+pub fn mock_script_files() -> Vec<String> {
+    ["add-referer.js", "notify-done.js", "rename-by-date.js"]
+        .map(str::to_string)
+        .to_vec()
 }
 
 /// What the window holds between frames, as `Host` holds it.

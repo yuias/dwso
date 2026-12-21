@@ -8,8 +8,8 @@ use crate::gui::icons::{self, Icon};
 use crate::gui::style::Look;
 use crate::gui::style::colour::Oklch;
 use crate::gui::style::tokens::{
-    FOCUS_RING, HAIRLINE, ICON_SIZE, RADIUS_MD, RADIUS_SM, SELECTION_BAR, SPACE_3, SPACE_5,
-    SPLITTER_SIZE,
+    CHECK_SIZE, FOCUS_RING, HAIRLINE, ICON_SIZE, RADIUS_MD, RADIUS_SM, SELECTION_BAR, SPACE_3,
+    SPACE_5, SPLITTER_SIZE,
 };
 use egui::emath::GuiRounding;
 use egui::text::{LayoutJob, TextWrapping};
@@ -450,11 +450,39 @@ pub struct Field<'a> {
     pub disabled: bool,
 }
 
+/// How a text field differs from the one of a plain dialog.
+#[derive(Clone, Copy)]
+pub struct FieldShape {
+    pub height: f32,
+    /// The text ends at the right edge, as a number does.
+    pub end: bool,
+    /// The text is shown in the muted colour: a value that the field takes from
+    /// somewhere else.
+    pub muted: bool,
+}
+
 /// A one-line text field of a dialog, `width` wide. While it has no focus it
 /// shows its text cut with an ellipsis, which a text edit cannot do; with the
 /// focus it is the text edit. `name` is what the field is called, and what
 /// the placeholder says. An invalid field has the error colour on its border.
 pub fn text_field(ui: &mut Ui, text: &mut String, field: &Field<'_>, look: &Look) -> Response {
+    let shape = FieldShape {
+        height: look.sizes.dialog_control_height,
+        end: false,
+        muted: false,
+    };
+    text_field_shaped(ui, text, field, shape, look)
+}
+
+/// [`text_field`] with the height, the alignment and the colour of the text
+/// of `shape`.
+pub fn text_field_shaped(
+    ui: &mut Ui,
+    text: &mut String,
+    field: &Field<'_>,
+    shape: FieldShape,
+    look: &Look,
+) -> Response {
     let Field {
         id,
         width,
@@ -464,7 +492,13 @@ pub fn text_field(ui: &mut Ui, text: &mut String, field: &Field<'_>, look: &Look
         disabled,
     } = *field;
     let p = look.palette;
-    let height = look.sizes.dialog_control_height;
+    let height = shape.height;
+    let ink = if shape.muted { p.muted } else { p.text };
+    let (edge, side) = if shape.end {
+        (Align2::RIGHT_CENTER, Align::Max)
+    } else {
+        (Align2::LEFT_CENTER, Align::Min)
+    };
     let (rect, _) = ui.allocate_exact_size(vec2(width, height), Sense::hover());
     let inner = rect.shrink2(vec2(SPACE_3 + HAIRLINE, 0.0));
     let font = body_font(ui);
@@ -488,7 +522,7 @@ pub fn text_field(ui: &mut Ui, text: &mut String, field: &Field<'_>, look: &Look
             p.faint.to_color32(),
             inner.width(),
         );
-        paint_text(ui.painter(), galley, inner, Align::Min);
+        paint_text(ui.painter(), galley, inner, side);
         response
     } else if focused {
         // The selection keeps the text colour: the accent on the selected
@@ -501,9 +535,9 @@ pub fn text_field(ui: &mut Ui, text: &mut String, field: &Field<'_>, look: &Look
             .font(font.clone())
             .frame(egui::Frame::NONE)
             .margin(egui::Margin::ZERO)
-            .text_color(p.text.to_color32())
+            .text_color(ink.to_color32())
             .hint_text(egui::RichText::new(placeholder).color(p.muted.to_color32()))
-            .align(Align2::LEFT_CENTER)
+            .align(edge)
             .desired_width(inner.width());
         ui.put(inner, edit).accessible_name(name)
     } else {
@@ -515,7 +549,7 @@ pub fn text_field(ui: &mut Ui, text: &mut String, field: &Field<'_>, look: &Look
         let (shown, colour) = if text.is_empty() {
             (placeholder, p.muted)
         } else {
-            (text.as_str(), p.text)
+            (text.as_str(), ink)
         };
         let galley = elided(
             ui.painter(),
@@ -524,7 +558,7 @@ pub fn text_field(ui: &mut Ui, text: &mut String, field: &Field<'_>, look: &Look
             colour.to_color32(),
             inner.width(),
         );
-        paint_text(ui.painter(), galley, inner, Align::Min);
+        paint_text(ui.painter(), galley, inner, side);
         response
     };
 
@@ -593,4 +627,174 @@ pub fn note(ui: &mut Ui, width: f32, text: &str, look: &Look) {
         galley,
         Color32::PLACEHOLDER,
     );
+}
+
+/// A message of a dialog that tells what happened and is no error: the text
+/// in the muted colour, without the fill and the icon of [`note`].
+pub fn info_note(ui: &mut Ui, width: f32, text: &str, look: &Look) {
+    let galley = ui.painter().layout(
+        text.to_owned(),
+        body_font(ui),
+        look.palette.muted.to_color32(),
+        width,
+    );
+    let (rect, _) =
+        ui.allocate_exact_size(vec2(width, galley.size().y.max(ICON_SIZE)), Sense::hover());
+    paint_text(ui.painter(), galley, rect, Align::Min);
+}
+
+/// A check box. It has no text of its own: `name` is what the row calls it,
+/// and what a screen reader says. The hit area is as high as a control.
+pub fn check_box(
+    ui: &mut Ui,
+    id: Id,
+    checked: bool,
+    name: &str,
+    enabled: bool,
+    look: &Look,
+) -> Response {
+    let p = look.palette;
+    let (rect, _) =
+        ui.allocate_exact_size(vec2(CHECK_SIZE, look.sizes.control_height), Sense::hover());
+    let sense = if enabled {
+        Sense::click()
+    } else {
+        Sense::hover()
+    };
+    let response = ui.interact(rect, id, sense);
+    response.widget_info(|| WidgetInfo::selected(Role::CheckBox, enabled, checked, name));
+
+    let square = Rect::from_center_size(rect.center(), vec2(CHECK_SIZE, CHECK_SIZE));
+    let radius = CornerRadius::same(RADIUS_SM as u8);
+    let hovered = enabled && response.hovered();
+    let pressed = enabled && response.is_pointer_button_down_on();
+    let painter = ui.painter();
+    let (fill, mut border) = match (enabled, checked) {
+        (false, true) => (None, p.faint),
+        (false, false) => (None, p.line),
+        (true, true) => (Some(p.accent), p.accent),
+        (true, false) => (Some(p.field), p.input_border),
+    };
+    if let Some(fill) = fill {
+        painter.rect_filled(square, radius, fill.to_color32());
+    }
+    if pressed || hovered {
+        let layer = if pressed { p.press } else { p.hover };
+        painter.rect_filled(square, radius, layer.to_color32());
+        border = p.text;
+    }
+    painter.rect_stroke(
+        square,
+        radius,
+        Stroke::new(HAIRLINE, border.to_color32()),
+        StrokeKind::Inside,
+    );
+    if checked {
+        let mark = if enabled { p.on_accent } else { p.faint };
+        icons::paint(
+            painter,
+            Icon::Check,
+            square.shrink(HAIRLINE),
+            mark.to_color32(),
+        );
+    }
+    if response.has_focus() {
+        painter.rect_stroke(
+            square,
+            radius,
+            Stroke::new(FOCUS_RING, p.accent.to_color32()),
+            StrokeKind::Inside,
+        );
+    }
+    response
+}
+
+/// The closed state of a select: the chosen value and an arrow, in `rect`. A
+/// click opens the list, which the caller draws. `open` marks the select whose
+/// list is open. A value that is cut has its whole text as a tooltip.
+#[allow(clippy::too_many_arguments)]
+pub fn select_button(
+    ui: &mut Ui,
+    id: Id,
+    rect: Rect,
+    value: &str,
+    name: &str,
+    open: bool,
+    enabled: bool,
+    muted: bool,
+    look: &Look,
+) -> Response {
+    let p = look.palette;
+    let sense = if enabled {
+        Sense::click()
+    } else {
+        Sense::hover()
+    };
+    let response = ui.interact(rect, id, sense);
+    response.widget_info(|| {
+        let mut info = WidgetInfo::labeled(Role::ComboBox, enabled, name);
+        info.current_text_value = Some(value.to_owned());
+        info
+    });
+    let radius = CornerRadius::same(RADIUS_MD as u8);
+    let hovered = enabled && !open && response.hovered();
+    let pressed = enabled && (open || response.is_pointer_button_down_on());
+    let painter = ui.painter().clone();
+    if enabled {
+        painter.rect_filled(rect, radius, p.field.to_color32());
+    }
+    let border = if !enabled {
+        p.line
+    } else if pressed {
+        painter.rect_filled(rect, radius, p.press.to_color32());
+        p.accent
+    } else if hovered {
+        painter.rect_filled(rect, radius, p.hover.to_color32());
+        p.muted
+    } else {
+        p.input_border
+    };
+    painter.rect_stroke(
+        rect,
+        radius,
+        Stroke::new(HAIRLINE, border.to_color32()),
+        StrokeKind::Inside,
+    );
+    let inner = rect.shrink2(vec2(SPACE_3 + HAIRLINE, 0.0));
+    let tint = if enabled { p.muted } else { p.faint };
+    icons::paint(
+        &painter,
+        Icon::ChevronDown,
+        icon_rect(pos2(inner.right() - ICON_SIZE / 2.0, inner.center().y)),
+        tint.to_color32(),
+    );
+    let ink = if !enabled {
+        p.faint
+    } else if muted {
+        p.muted
+    } else {
+        p.text
+    };
+    let area = Rect::from_min_max(
+        inner.min,
+        pos2(inner.right() - ICON_SIZE - SPACE_3, inner.bottom()),
+    );
+    tipped_text(
+        ui,
+        Id::unique((id, "value")),
+        value,
+        body_font(ui),
+        ink.to_color32(),
+        area,
+        Align::Min,
+    );
+    if response.has_focus() {
+        painter.rect_stroke(
+            rect,
+            radius,
+            Stroke::new(FOCUS_RING, p.accent.to_color32()),
+            StrokeKind::Inside,
+        );
+    }
+    response
 }

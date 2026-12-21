@@ -19,6 +19,7 @@ pub mod notice;
 pub mod parts;
 pub mod run;
 pub mod selection;
+pub mod settings;
 pub mod style;
 pub mod surface;
 pub mod view;

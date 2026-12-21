@@ -23,7 +23,7 @@ use std::time::Instant;
 pub const STRONG: &str = "strong";
 
 /// The font of the log when no other is set.
-const DEFAULT_LOG_FONT: &str = "Consolas";
+pub const DEFAULT_LOG_FONT: &str = "Consolas";
 
 /// Fonts that cover Japanese and symbols, tried in this order for a character
 /// that the chosen font lacks. A font that is not installed is skipped.

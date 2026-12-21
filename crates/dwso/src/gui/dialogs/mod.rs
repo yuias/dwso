@@ -9,6 +9,7 @@ pub mod edit;
 pub mod info;
 
 use crate::gui::parts;
+use crate::gui::settings::Settings;
 use crate::gui::style::Look;
 use crate::gui::style::tokens::{FACT_LABEL_WIDTH, LEADING_MD, SPACE_5};
 use crate::gui::view::Output;
@@ -42,6 +43,7 @@ pub enum Dialog {
     DeleteAll(DeleteAll),
     Shortcuts(Shortcuts),
     About(About),
+    Settings(Box<Settings>),
 }
 
 impl Dialog {
@@ -55,17 +57,18 @@ impl Dialog {
             Dialog::DeleteAll(delete) => delete.show(env),
             Dialog::Shortcuts(shortcuts) => shortcuts.show(env),
             Dialog::About(about) => about.show(env),
+            Dialog::Settings(settings) => settings.show(env),
         }
     }
 }
 
 /// How many frames a field is asked to take the focus.
-const FOCUS_FRAMES: u8 = 3;
+pub(crate) const FOCUS_FRAMES: u8 = 3;
 
 /// A dialog is first drawn in a pass that is only measured, which does not
 /// keep the focus, so a field is asked for it for a few frames. `focus` is
 /// the field and the frames that are left.
-fn request_focus(ctx: &Context, focus: &mut Option<(Id, u8)>) {
+pub(crate) fn request_focus(ctx: &Context, focus: &mut Option<(Id, u8)>) {
     if let Some((id, frames)) = *focus {
         ctx.memory_mut(|memory| memory.request_focus(id));
         *focus = frames
@@ -118,7 +121,7 @@ fn small_line(ui: &mut Ui, width: f32, text: &str, error: bool, look: &Look) {
 }
 
 /// A sentence of the body of a dialog, in as many lines as `width` needs.
-fn paragraph(ui: &mut Ui, width: f32, text: &str, look: &Look) {
+pub(crate) fn paragraph(ui: &mut Ui, width: f32, text: &str, look: &Look) {
     let galley = ui.painter().layout(
         text.to_owned(),
         parts::body_font(ui),
