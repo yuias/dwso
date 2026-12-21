@@ -173,11 +173,23 @@ impl DownloadManager {
             _ => {}
         }
 
-        // Resume only for interrupted tasks (Paused/Error), not for new downloads
-        let is_resuming = matches!(
-            previous_status,
-            DownloadStatus::Paused | DownloadStatus::Error
-        );
+        // Resume only a download that an earlier attempt worked on. The status
+        // alone does not tell: a download that waited for a slot and was paused
+        // (or was recovered after a stop) is `Paused` too, and no file on disk is
+        // its own. Resuming it would write into an unrelated file of the same
+        // name. Only an attempt sets these fields (`download_task` stores them
+        // before it writes any file), and a queue file from an older version may
+        // lack `filename_settled`, hence the others.
+        let attempted = task.filename_settled
+            || task.downloaded > 0
+            || task.etag.is_some()
+            || task.last_modified.is_some()
+            || task.size.is_some();
+        let is_resuming = attempted
+            && matches!(
+                previous_status,
+                DownloadStatus::Paused | DownloadStatus::Error
+            );
 
         // Clone folder queue for the spawned task
         let queue = folder_queue.clone();
@@ -469,7 +481,8 @@ mod tests {
     use crate::app::config::{Config, Folder};
     use crate::download::circuit_breaker::CircuitBreakerConfig;
     use crate::download::manager::test_support::{
-        TestEnv, limits, mount_user_filename_server, test_manager, test_manager_with,
+        TestEnv, USER_FILENAME_BODY, file_names_in, limits, mount_user_filename_server,
+        start_and_wait_completed, test_manager, test_manager_with,
     };
     use crate::download::manager::{DownloadEvent, ManagerSettings, RunState, StartOutcome};
     use crate::download::task::{DownloadStatus, DownloadTask};
@@ -1616,5 +1629,67 @@ mod tests {
         wait_for_slots(&manager, &[first, second], &[true, true]).await;
 
         manager.pause_all().await;
+    }
+
+    /// A download that only waited for a slot has no file of its own. Paused and
+    /// started again, it must not resume into an unrelated file of the same name.
+    #[tokio::test]
+    async fn a_download_that_only_waited_does_not_overwrite_an_unrelated_file() {
+        let stalled = mount_stalled_server().await;
+        let server = wiremock::MockServer::start().await;
+        mount_user_filename_server(&server, "/file.bin", None).await;
+        let temp_dir = tempfile::tempdir().unwrap();
+        std::fs::write(
+            temp_dir.path().join("file.bin"),
+            b"unrelated existing content",
+        )
+        .unwrap();
+
+        let env = TestEnv::new();
+        let manager = test_manager_with(&env, limits(1, 1, 1, 1, 0));
+        let base = chrono::Utc::now();
+        let blocker = add_pending(&manager, &format!("{}/x", stalled.uri()), "a", base, 0).await;
+        let mut task = DownloadTask::new(
+            format!("{}/file.bin", server.uri()),
+            temp_dir.path().to_path_buf(),
+        );
+        task.folder_id = "a".to_string();
+        task.created_at = base + chrono::Duration::seconds(1);
+        let id = task.id;
+        manager.add_download(task).await;
+
+        let config = Arc::new(tokio::sync::RwLock::new(Config::default()));
+        for start in [blocker, id] {
+            let outcome = manager.start_download(start, None, config.clone()).await;
+            assert_eq!(outcome.unwrap(), StartOutcome::Started);
+        }
+        // The blocker holds the only slot, so this one waits; pausing it leaves
+        // it `Paused` without any attempt having run.
+        manager.pause_download(id).await.unwrap();
+        manager.pause_download(blocker).await.unwrap();
+        assert_eq!(
+            manager.get_by_id(id).await.unwrap().status,
+            DownloadStatus::Paused
+        );
+
+        start_and_wait_completed(&manager, id).await;
+
+        assert_eq!(
+            std::fs::read(temp_dir.path().join("file.bin")).unwrap(),
+            b"unrelated existing content"
+        );
+        let own: Vec<_> = file_names_in(temp_dir.path())
+            .into_iter()
+            .filter(|name| name != "file.bin")
+            .collect();
+        assert_eq!(
+            own.len(),
+            1,
+            "the download needs a name of its own: {own:?}"
+        );
+        assert_eq!(
+            std::fs::read(temp_dir.path().join(&own[0])).unwrap(),
+            USER_FILENAME_BODY
+        );
     }
 }
