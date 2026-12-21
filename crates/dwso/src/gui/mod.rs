@@ -8,5 +8,6 @@ pub mod drop_target;
 pub mod host;
 pub mod notice;
 pub mod run;
+pub mod style;
 pub mod surface;
 pub mod view;
