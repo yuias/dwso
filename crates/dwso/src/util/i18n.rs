@@ -423,12 +423,15 @@ mod tests {
         let en = embedded("en");
         let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
         let mut files = Vec::new();
-        for sub in ["ui", "tui"] {
+        for sub in ["ui", "tui", "gui"] {
             let dir = src.join(sub);
             if dir.is_dir() {
                 rust_files(&dir, &mut files);
             }
         }
+        // The names of design tokens and icons look like message ids.
+        let gui = src.join("gui");
+        files.retain(|file| !file.starts_with(gui.join("style")) && file != &gui.join("icons.rs"));
         for file in files {
             let source = fs::read_to_string(&file).unwrap();
             for literal in id_like_literals(&source) {
