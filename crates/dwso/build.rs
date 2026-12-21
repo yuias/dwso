@@ -14,6 +14,19 @@ fn main() {
 
     println!("cargo:rustc-env=GIT_HASH={git_hash}");
 
+    // The manifest keeps Windows from creating a console when dwso is started
+    // outside a shell. Only the dwso binary gets it.
+    println!("cargo:rerun-if-changed=dwso.manifest");
+    if std::env::var("CARGO_CFG_TARGET_ENV").as_deref() == Ok("msvc") {
+        let dir = std::env::var_os("CARGO_MANIFEST_DIR").expect("cargo sets CARGO_MANIFEST_DIR");
+        let manifest = std::path::Path::new(&dir).join("dwso.manifest");
+        println!("cargo:rustc-link-arg-bin=dwso=/MANIFEST:EMBED");
+        println!(
+            "cargo:rustc-link-arg-bin=dwso=/MANIFESTINPUT:{}",
+            manifest.display()
+        );
+    }
+
     // Rebuild when HEAD moves so the embedded hash stays current. A commit on
     // the current branch only rewrites the branch ref, not .git/HEAD itself.
     // `git rev-parse --git-path` resolves each path relative to this package

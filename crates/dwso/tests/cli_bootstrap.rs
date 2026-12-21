@@ -204,3 +204,13 @@ fn broken_config_is_reported_with_its_line_and_left_untouched() {
         content
     );
 }
+
+/// Without this setting, Windows opens a console window next to the program
+/// when it is started from Explorer.
+#[cfg(target_env = "msvc")]
+#[test]
+fn the_program_asks_windows_for_no_console_of_its_own() {
+    let program = std::fs::read(env!("CARGO_BIN_EXE_dwso")).expect("read dwso.exe");
+    let setting = b"consoleAllocationPolicy";
+    assert!(program.windows(setting.len()).any(|part| part == setting));
+}
