@@ -22,6 +22,9 @@ pub fn localize_command_error(i18n: &Translator, err: &CommandError) -> String {
         }
         CommandError::DefaultFolderRename => i18n.t("cmd-error-default-folder-rename"),
         CommandError::DefaultFolderDelete => i18n.t("cmd-error-default-folder-delete"),
+        CommandError::FolderBusy { count } => {
+            i18n.t_args("cmd-error-folder-busy", &[("count", count)])
+        }
         CommandError::StartDownload { error } => {
             i18n.t_args("cmd-error-start-download", &[("error", error)])
         }
@@ -76,6 +79,7 @@ mod tests {
             },
             CommandError::DefaultFolderRename,
             CommandError::DefaultFolderDelete,
+            CommandError::FolderBusy { count: 2 },
             CommandError::StartDownload { error: text("E") },
             CommandError::PauseDownload { error: text("E") },
             CommandError::RemoveDownload { error: text("E") },

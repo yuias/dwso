@@ -189,10 +189,10 @@ are). The row menu shows the submenu of Change folder open.
 
 `dialog` shows one dialog over a scrim. A dialog is one surface: a title with a
 close button, fields on one left edge with the label above, and the actions at the
-bottom right. A long URL is cut with an ellipsis. Where data is lost for good (all
-items of a folder, quitting while downloads run) the default button, drawn as the
-primary one, is Cancel; deleting selected items can be undone, so Delete is the
-default there.
+bottom right. A long URL is cut with an ellipsis. Where data is lost for good
+(deleting a folder in the settings, quitting while downloads run) the default button,
+drawn as the primary one, is Cancel; deleting selected items or all items of a folder
+can be undone, so Delete is the default there.
 
 The sample data is what the program would show, so a number can be checked:
 
@@ -257,9 +257,10 @@ at once and not through OK, as the commands behind them do.
 `state=error` is the first command of the draft that the program refuses, shown at
 its field with the program's text, and the tab that holds the field is marked.
 `state=delete-folder` asks before the folder is removed from the settings. The
-command removes the entry of `config.toml` only: the folder's downloads are neither
-stopped nor deleted, and no list shows them any more, so the dialog says that.
-Cancel is the default button, because nothing restores the folder's list.
+command deletes the folder's downloads first (as one batch that moves to History and
+that Undo restores to `default`) and then the entry of `config.toml`; files already
+saved stay on disk, and the dialog says that. Cancel is the default button, because
+Undo does not bring the folder itself back.
 
 The test compares the page with the program: the rows with `ApplicationSettingsField`
 and `SettingsField` (`data-field` and `data-folder-field`, in both directions), the

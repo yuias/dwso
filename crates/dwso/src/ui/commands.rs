@@ -166,6 +166,12 @@ pub enum CommandError {
     DefaultFolderRename,
     /// An attempt to delete the protected default folder.
     DefaultFolderDelete,
+    /// A folder was kept because some of its downloads could not be removed
+    /// (another operation holds them). The others are already removed and
+    /// can be undone.
+    FolderBusy {
+        count: usize,
+    },
     StartDownload {
         error: String,
     },
@@ -221,6 +227,10 @@ impl std::fmt::Display for CommandError {
             CommandError::DefaultFolderDelete => {
                 write!(f, "Cannot delete the default folder")
             }
+            CommandError::FolderBusy { count } => write!(
+                f,
+                "The folder was kept because {count} download(s) are busy; try again"
+            ),
             CommandError::StartDownload { error } => write!(f, "Failed to start download: {error}"),
             CommandError::PauseDownload { error } => write!(f, "Failed to pause download: {error}"),
             CommandError::RemoveDownload { error } => {

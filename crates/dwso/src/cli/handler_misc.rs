@@ -33,6 +33,7 @@ use crate::script::engine::{ScriptEngine, timeout_from_secs};
 use crate::script::events::{BeforeRequestContext, HookEvent};
 use crate::script::loader::scan_script_files;
 use crate::script::vm::VmLimits;
+use crate::ui::queue_ops;
 use crate::util::format::format_size;
 use crate::util::redact::display_header_value;
 use anyhow::Context;
@@ -1063,21 +1064,46 @@ async fn folder_config(core: &Core, id: String, set: String) -> Outcome {
 }
 
 async fn folder_delete(core: &Core, id: String) -> Outcome {
-    let mut name = String::new();
-    update_config(core, |config| {
-        let key = resolve_folder_id(config, &id)
-            .ok_or_else(|| not_found(format!("Folder '{id}' not found")))?;
+    // An unloaded queue is empty in memory: saving it would overwrite the
+    // file, and the folder's downloads would stay behind unseen.
+    require_writable(core)?;
+    let (key, name) = {
+        let config = core.state.config.read().await;
+        let key = resolve_folder_id(&config, &id)
+            .ok_or_else(|| refused(not_found(format!("Folder '{id}' not found"))))?;
         // The next load would create a new default folder under another key
         // and leave the tasks of this one without a folder.
         if config.is_default_folder(&key) {
-            return Err(invalid("Cannot delete the default folder"));
+            return Err(refused(invalid("Cannot delete the default folder")));
         }
-        name = config.folder_name(&key);
+        let name = config.folder_name(&key);
+        (key, name)
+    };
+
+    // The downloads go first: if the config cannot be saved, the folder stays
+    // and is merely empty, while the other order could leave downloads that no
+    // list shows. No host runs for this config directory (see `remote.rs`),
+    // so no removal is busy, and there is no undo on the command line.
+    let (_, report) = queue_ops::delete_folder_tasks(&core.manager, &key).await;
+    if report.busy > 0 {
+        return Err(CliError::new(
+            error::ERROR,
+            format!("{} download(s) of the folder are busy", report.busy),
+        ));
+    }
+    if report.affected > 0 {
+        core.manager
+            .save_to_store()
+            .await
+            .context("failed to save the queue")?;
+    }
+    update_config(core, |config| {
         config.folders.remove(&key);
         Ok(())
     })
     .await?;
     println!("Deleted folder: {name}");
+    println!("Removed {} download(s) from the queue", report.affected);
     println!("Note: Files in the folder's save path were not deleted");
     Ok(error::SUCCESS)
 }
@@ -1664,6 +1690,56 @@ mod tests {
         assert_eq!(saved.folders.len(), 1);
         assert!(saved.folders.contains_key(DEFAULT_KEY));
         assert!(path.is_dir(), "the folder's files are never deleted");
+    }
+
+    #[tokio::test]
+    async fn folder_delete_removes_the_downloads_of_the_folder_and_saves() {
+        let (env, core) = fixture_with(|config| {
+            config
+                .folders
+                .insert("extra".to_string(), Folder::default());
+        });
+        let mut kept = task(&env, DEFAULT_KEY);
+        kept.url = "https://example.com/kept.bin".to_string();
+        let tasks = [task(&env, "extra"), task(&env, "extra"), kept.clone()];
+        for task in tasks {
+            core.manager.add_download(task).await;
+        }
+        core.manager.save_to_store().await.unwrap();
+        let delete = Commands::Folder {
+            action: FolderAction::Delete {
+                id: "extra".to_string(),
+            },
+        };
+
+        assert_eq!(run(&core, delete).await, error::SUCCESS);
+
+        assert!(!saved_config(&env).folders.contains_key("extra"));
+        let saved = store::load(&env.dir).unwrap();
+        assert_eq!(saved.len(), 1);
+        assert_eq!(saved[0].id, kept.id);
+    }
+
+    #[tokio::test]
+    async fn folder_delete_is_refused_when_queue_json_did_not_load() {
+        let (env, mut core) = fixture_with(|config| {
+            config
+                .folders
+                .insert("extra".to_string(), Folder::default());
+        });
+        core.manager.add_download(task(&env, "extra")).await;
+        core.queue_error = Some("parse queue.json: broken".to_string());
+        let delete = Commands::Folder {
+            action: FolderAction::Delete {
+                id: "extra".to_string(),
+            },
+        };
+
+        assert_eq!(run(&core, delete).await, error::ERROR);
+
+        assert!(saved_config(&env).folders.contains_key("extra"));
+        assert_eq!(core.manager.get_folder_downloads("extra").await.len(), 1);
+        assert!(!env.dir.queue_file().exists());
     }
 
     #[tokio::test]

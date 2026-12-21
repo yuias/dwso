@@ -2545,6 +2545,7 @@ fn render_confirm_delete_dialog(app: &TuiApp, f: &mut Frame, area: Rect) {
                 Span::styled("Folder: ", Style::default().add_modifier(Modifier::BOLD)),
                 Span::raw(folder_name),
             ]),
+            Line::from(app.state.t("confirm-delete-folder-note")),
         ]
     } else {
         // Get filename of selected download

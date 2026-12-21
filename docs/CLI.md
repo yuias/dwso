@@ -21,6 +21,9 @@
 | `daemon ping/status/stop`                          | Talk to a running TUI or daemon                |
 | `test generate-tasks/reset-queue/reset-config`     | Test utilities                                 |
 
+`folder delete` removes the folder's downloads from the queue as well and prints
+how many; files already saved stay on disk. The command line has no undo.
+
 Global flags:
 
 - `--config DIR`: use another config directory

@@ -633,9 +633,10 @@ pub enum FolderAction {
         set: String,
     },
 
-    /// Delete a folder
+    /// Delete a folder and its downloads
     ///
-    /// Refused while a daemon is running for this config directory.
+    /// Files already saved stay on disk. Refused while a daemon is running
+    /// for this config directory.
     Delete {
         /// Folder ID
         id: String,

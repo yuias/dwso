@@ -2654,31 +2654,20 @@ impl TuiApp {
     /// the caller (the confirm dialog's Yes handler) already took ownership
     /// of the target via `take_delete_target`.
     async fn delete_selected_folder(&mut self, folder_id: &str) -> Result<()> {
-        use crate::ui::commands::{Command, CommandResponse, handle_command};
-
-        let command = Command::DeleteFolder {
-            folder_id: folder_id.to_string(),
-        };
-        let response = handle_command(
-            command,
-            self.state.app_state.clone(),
-            self.session.manager.clone(),
-        )
-        .await;
-
-        match response {
-            CommandResponse::Success { .. } => {
+        match self.session.delete_folder(folder_id).await {
+            Ok(outcome) => {
+                log_failed_save(outcome);
                 self.state.validation_error = None;
             }
-            CommandResponse::Error(err) => {
+            Err(err) => {
                 tracing::error!("Failed to delete folder '{}': {}", folder_id, err);
                 self.state.validation_error = Some(localize_command_error(&i18n::current(), &err));
                 return Ok(());
             }
         }
 
-        // The command already removed the folder from config and saved; only
-        // adjust the selection once that succeeded.
+        // The folder is already removed from config and saved; only adjust
+        // the selection once that succeeded.
         if self.state.selected_folder_id.as_deref() == Some(folder_id) {
             self.state.selected_folder_id = None;
         }

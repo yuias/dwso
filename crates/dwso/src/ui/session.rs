@@ -9,7 +9,7 @@ use crate::download::http_client::{DownloadInfo, HttpClient, HttpOptions};
 use crate::download::manager::{DownloadManager, TaskBusy};
 use crate::download::task::DownloadTask;
 use crate::script::loader::scan_script_files;
-use crate::ui::commands::CommandError;
+use crate::ui::commands::{Command, CommandError, CommandResponse, handle_command};
 use crate::ui::item_edit::{ItemEditReport, ItemEditorState, apply_item_edit};
 use crate::ui::queue_ops::{self, AddRequest, OpReport};
 use crate::util::url_expansion::expand_url;
@@ -192,15 +192,20 @@ impl Session {
         Outcome { report, saved }
     }
 
+    fn push_undo(&self, batch: Vec<DownloadTask>) {
+        if batch.is_empty() {
+            return;
+        }
+        let mut undo = self.undo.lock().unwrap();
+        undo.push(batch);
+        let overflow = undo.len().saturating_sub(MAX_UNDO_BATCHES);
+        undo.drain(..overflow);
+    }
+
     /// Removes `targets` as one batch that [`Session::undo_delete`] restores.
     pub async fn delete(&self, targets: &[Uuid]) -> Outcome<OpReport> {
         let (batch, report) = queue_ops::delete_tasks(&self.manager, targets).await;
-        if !batch.is_empty() {
-            let mut undo = self.undo.lock().unwrap();
-            undo.push(batch);
-            let overflow = undo.len().saturating_sub(MAX_UNDO_BATCHES);
-            undo.drain(..overflow);
-        }
+        self.push_undo(batch);
         let saved = self.save_if(!targets.is_empty()).await;
         Outcome { report, saved }
     }
@@ -305,12 +310,79 @@ impl Session {
         }
     }
 
-    /// Removes every task of `folder_id` without history and without an undo
-    /// batch. Saves always, so the tasks do not return after a crash.
+    /// Removes every task of `folder_id` as one batch that
+    /// [`Session::undo_delete`] restores. Saves always, so the tasks do not
+    /// return after a crash.
     pub async fn delete_folder_tasks(&self, folder_id: &str) -> Outcome<OpReport> {
-        let report = queue_ops::delete_folder_tasks(&self.manager, folder_id).await;
+        let (batch, report) = queue_ops::delete_folder_tasks(&self.manager, folder_id).await;
+        self.push_undo(batch);
         let saved = self.manager.save_to_store().await;
         Outcome { report, saved }
+    }
+
+    /// Deletes `folder_id` and its downloads. The downloads are removed first,
+    /// as one batch like [`Session::delete_folder_tasks`], and the folder
+    /// follows. The default folder and an unknown one are refused before
+    /// anything is touched. A download that cannot be removed because another
+    /// operation holds it keeps the folder (`FolderBusy`); the others are
+    /// already deleted and can be undone.
+    pub async fn delete_folder(&self, folder_id: &str) -> Result<Outcome<OpReport>, CommandError> {
+        {
+            let config = self.state.config.read().await;
+            if config.is_default_folder(folder_id) {
+                return Err(CommandError::DefaultFolderDelete);
+            }
+            if !config.folders.contains_key(folder_id) {
+                return Err(CommandError::FolderNotFound {
+                    folder: folder_id.to_string(),
+                });
+            }
+        }
+
+        let (mut batch, mut report) =
+            queue_ops::delete_folder_tasks(&self.manager, folder_id).await;
+        let result = if report.busy > 0 {
+            Err(CommandError::FolderBusy { count: report.busy })
+        } else {
+            let response = handle_command(
+                Command::DeleteFolder {
+                    folder_id: folder_id.to_string(),
+                },
+                self.state.clone(),
+                self.manager.clone(),
+            )
+            .await;
+            match response {
+                CommandResponse::Error(e) => Err(e),
+                CommandResponse::Success { .. } => Ok(()),
+            }
+        };
+        if result.is_ok() {
+            // A download added between the removal above and the removal of
+            // the folder would stay in the queue where no list shows it.
+            let (late, late_report) =
+                queue_ops::delete_folder_tasks(&self.manager, folder_id).await;
+            if late_report.busy > 0 {
+                tracing::warn!(
+                    "{} download(s) added to the deleted folder '{}' could not be removed",
+                    late_report.busy,
+                    folder_id
+                );
+            }
+            batch.extend(late);
+            report.affected += late_report.affected;
+        }
+        self.push_undo(batch);
+        let saved = self.save_if(report.affected > 0).await;
+        match result {
+            Ok(()) => Ok(Outcome { report, saved }),
+            Err(e) => {
+                if let Err(save_error) = saved {
+                    tracing::error!("Failed to save the queue: {save_error:#}");
+                }
+                Err(e)
+            }
+        }
     }
 
     /// Starts every Paused and Error task. Saves always.
@@ -372,13 +444,15 @@ fn non_blank(text: &str) -> Option<&str> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::app::config::{Config, Folder};
+    use crate::app::config::{Config, DEFAULT_FOLDER_NAME, Folder};
     use crate::download::enqueue::{EnqueueOptions, build_task};
     use crate::download::manager::ManagerSettings;
     use crate::download::manager::test_support::TestEnv;
     use crate::download::store;
+    use crate::download::task::DownloadStatus;
 
     const FOLDER: &str = "downloads";
+    const DEFAULT_KEY: &str = "default_key";
 
     /// A session over a temporary config directory whose folder does not
     /// auto-start, so nothing here spawns a download.
@@ -390,6 +464,15 @@ mod tests {
             ..Folder::default()
         };
         config.folders.insert(FOLDER.to_string(), folder);
+        // The default folder is found by its name, not by the key "default".
+        config.folders.insert(
+            DEFAULT_KEY.to_string(),
+            Folder {
+                name: DEFAULT_FOLDER_NAME.to_string(),
+                auto_start_downloads: false,
+                ..Folder::default()
+            },
+        );
         let state = env.app_state(config);
         let manager = DownloadManager::new(
             env.dir.clone(),
@@ -476,6 +559,106 @@ mod tests {
         assert_eq!(outcome.report.affected, 2);
         outcome.saved.unwrap();
         assert!(store::load(&env.dir).unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn deleting_a_folder_deletes_its_tasks_as_one_undoable_batch() {
+        let env = TestEnv::new();
+        let session = session(&env).await;
+        let tasks = tasks(&session, 2).await;
+        let ids: Vec<Uuid> = tasks.iter().map(|t| t.id).collect();
+        let save_path = tasks[0].save_path.clone();
+        for task in tasks {
+            session.manager.add_download(task).await;
+        }
+
+        let outcome = session.delete_folder(FOLDER).await.unwrap();
+
+        assert_eq!(outcome.report.affected, 2);
+        outcome.saved.unwrap();
+        assert!(
+            session
+                .manager
+                .get_folder_downloads(FOLDER)
+                .await
+                .is_empty()
+        );
+        assert!(store::load(&env.dir).unwrap().is_empty());
+        assert!(
+            !session
+                .state
+                .config
+                .read()
+                .await
+                .folders
+                .contains_key(FOLDER)
+        );
+        for id in &ids {
+            let entry = session.manager.get_history_item(*id).await.unwrap();
+            assert_eq!(entry.status, DownloadStatus::Deleted);
+        }
+        assert_eq!(session.undo_len(), 1);
+
+        // The folder is gone, so the whole batch lands in the default folder.
+        session.undo_delete().await.into_result().unwrap();
+        let in_default = session.manager.get_folder_downloads(DEFAULT_KEY).await;
+        assert_eq!(in_default.len(), 2);
+        assert!(in_default.iter().all(|t| t.save_path == save_path));
+        assert_eq!(session.manager.history_len().await, 0);
+        assert_eq!(store::load(&env.dir).unwrap().len(), 2);
+    }
+
+    #[tokio::test]
+    async fn a_busy_task_keeps_the_folder_and_the_others_are_deleted() {
+        let env = TestEnv::new();
+        let mut session = session(&env).await;
+        session
+            .manager
+            .set_claim_wait_budget(std::time::Duration::from_millis(100));
+        let tasks = tasks(&session, 2).await;
+        let (busy, other) = (tasks[0].id, tasks[1].id);
+        for task in tasks {
+            session.manager.add_download(task).await;
+        }
+
+        let claim = session.manager.hold_claim_for_test(busy);
+        let result = session.delete_folder(FOLDER).await;
+        drop(claim);
+
+        assert!(matches!(
+            result.err(),
+            Some(CommandError::FolderBusy { count: 1 })
+        ));
+        assert!(
+            session
+                .state
+                .config
+                .read()
+                .await
+                .folders
+                .contains_key(FOLDER)
+        );
+        assert!(session.manager.get_by_id(busy).await.is_some());
+        assert!(session.manager.get_by_id(other).await.is_none());
+        assert_eq!(store::load(&env.dir).unwrap().len(), 1);
+        session.undo_delete().await.into_result().unwrap();
+        assert!(session.manager.get_by_id(other).await.is_some());
+    }
+
+    #[tokio::test]
+    async fn the_default_and_an_unknown_folder_are_refused_before_any_task_is_removed() {
+        let env = TestEnv::new();
+        let session = session(&env).await;
+        let task = tasks(&session, 1).await.remove(0);
+        session.manager.add_download(task).await;
+
+        let default = session.delete_folder(DEFAULT_KEY).await.err();
+        let unknown = session.delete_folder("nope").await.err();
+
+        assert!(matches!(default, Some(CommandError::DefaultFolderDelete)));
+        assert!(matches!(unknown, Some(CommandError::FolderNotFound { .. })));
+        assert_eq!(session.manager.get_folder_downloads(FOLDER).await.len(), 1);
+        assert_eq!(session.undo_len(), 0);
     }
 
     fn urls(urls: &[&str]) -> Vec<String> {
