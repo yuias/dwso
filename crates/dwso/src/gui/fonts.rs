@@ -1,9 +1,10 @@
 //! Gives egui the fonts of the window: the interface font, its bold face and
 //! the log font, with the fonts that cover what they lack.
 //!
-//! A font file is read when a text needs it, not at the start: the large
-//! collections for Japanese, Korean and Chinese are 10 to 20 MB each. At the
-//! start only the chosen fonts are read (Segoe UI and Consolas by default).
+//! A font file is opened when a text needs it, not at the start, and mapped
+//! instead of copied: the large collections for Japanese, Korean and Chinese
+//! are 10 to 20 MB each, and a text uses a small part of one. At the start
+//! only the chosen fonts are opened (Segoe UI and Consolas by default).
 //! The others are named to egui through a provider, which egui asks when no
 //! installed font has a character. The bytes of a file are shared by every
 //! family that uses it, and by a later installation while they are in use.
@@ -15,9 +16,19 @@ use skrifa::instance::{LocationRef, Size};
 use skrifa::raw::TableProvider;
 use skrifa::{FontRef, MetadataProvider};
 use std::collections::{HashMap, HashSet};
-use std::path::PathBuf;
+use std::fs::File;
+use std::os::windows::fs::OpenOptionsExt;
+use std::os::windows::io::AsRawHandle;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, LazyLock, Mutex, PoisonError, Weak};
 use std::time::Instant;
+use windows::Win32::Foundation::{CloseHandle, HANDLE};
+use windows::Win32::Storage::FileSystem::FILE_SHARE_READ;
+use windows::Win32::System::Memory::{
+    CreateFileMappingW, FILE_MAP_READ, MEMORY_MAPPED_VIEW_ADDRESS, MapViewOfFile, PAGE_READONLY,
+    UnmapViewOfFile,
+};
+use windows::core::PCWSTR;
 
 /// The family of `Name("strong")`, the bold face for titles.
 pub const STRONG: &str = "strong";
@@ -32,15 +43,78 @@ const INTERFACE_FALLBACKS: [&str; 3] = ["Yu Gothic UI", "Meiryo UI", "Segoe UI S
 /// The font that comes before them in the log: a fixed-width Japanese one.
 const LOG_FALLBACK: &str = "MS Gothic";
 
-/// What has been read of the font files.
+/// The bytes of a font file, mapped for reading.
+struct MappedFile {
+    view: MEMORY_MAPPED_VIEW_ADDRESS,
+    len: usize,
+    /// Opened without sharing for writes, so nobody can change the bytes
+    /// while they are borrowed.
+    _file: File,
+}
+
+// SAFETY: the view is read-only and valid in the whole process until the drop.
+unsafe impl Send for MappedFile {}
+// SAFETY: as above.
+unsafe impl Sync for MappedFile {}
+
+impl MappedFile {
+    fn open(path: &Path) -> std::io::Result<Self> {
+        let file = File::options()
+            .read(true)
+            .share_mode(FILE_SHARE_READ.0)
+            .open(path)?;
+        let len = usize::try_from(file.metadata()?.len()).map_err(std::io::Error::other)?;
+        // SAFETY: the file is open. An empty file is refused here.
+        let mapping = unsafe {
+            CreateFileMappingW(
+                HANDLE(file.as_raw_handle()),
+                None,
+                PAGE_READONLY,
+                0,
+                0,
+                PCWSTR::null(),
+            )
+        }?;
+        // SAFETY: the mapping is valid; a length of 0 maps the whole file.
+        let view = unsafe { MapViewOfFile(mapping, FILE_MAP_READ, 0, 0, 0) };
+        let error = std::io::Error::last_os_error();
+        // SAFETY: closed once; a view keeps its mapping alive.
+        let _ = unsafe { CloseHandle(mapping) };
+        if view.Value.is_null() {
+            return Err(error);
+        }
+        Ok(Self {
+            view,
+            len,
+            _file: file,
+        })
+    }
+}
+
+impl AsRef<[u8]> for MappedFile {
+    fn as_ref(&self) -> &[u8] {
+        // SAFETY: the view covers the `len` bytes of the file, which cannot
+        // change while it is open.
+        unsafe { std::slice::from_raw_parts(self.view.Value.cast(), self.len) }
+    }
+}
+
+impl Drop for MappedFile {
+    fn drop(&mut self) {
+        // SAFETY: the view of `open`, and no borrow of it is left.
+        let _ = unsafe { UnmapViewOfFile(self.view) };
+    }
+}
+
+/// What has been opened of the font files.
 #[derive(Default)]
 struct Files {
     /// The bytes of a file while some family uses them. Weak, so that a font
-    /// that is no longer chosen is freed, and a later installation that
+    /// that is no longer chosen is closed, and a later installation that
     /// chooses it again shares what is still there.
-    bytes: HashMap<PathBuf, Weak<Vec<u8>>>,
+    bytes: HashMap<PathBuf, Weak<MappedFile>>,
     /// Faces that were refused, so that a broken file is told once and not
-    /// read again for every character that asks for it.
+    /// opened again for every character that asks for it.
     unusable: HashSet<FontFace>,
 }
 
@@ -50,13 +124,13 @@ fn files() -> std::sync::MutexGuard<'static, Files> {
     FILES.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-/// How many bytes of font files are held now.
+/// How many bytes of font files are mapped now.
 pub fn held_bytes() -> usize {
     files()
         .bytes
         .values()
         .filter_map(Weak::upgrade)
-        .map(|bytes| bytes.len())
+        .map(|bytes| bytes.len)
         .sum()
 }
 
@@ -98,7 +172,7 @@ fn load(face: &FontFace) -> Option<(String, FontData)> {
     let shared = files.bytes.get(&face.path).and_then(Weak::upgrade);
     let bytes = match shared {
         Some(bytes) => bytes,
-        None => match std::fs::read(&face.path) {
+        None => match MappedFile::open(&face.path) {
             Ok(bytes) => Arc::new(bytes),
             Err(error) => {
                 tracing::warn!("font file {} is not read: {error}", face.path.display());
@@ -107,7 +181,7 @@ fn load(face: &FontFace) -> Option<(String, FontData)> {
             }
         },
     };
-    if let Err(error) = check(bytes.as_slice(), face.index) {
+    if let Err(error) = check((*bytes).as_ref(), face.index) {
         tracing::warn!(
             "font file {} (face {}) is not a usable font: {error}",
             face.path.display(),
