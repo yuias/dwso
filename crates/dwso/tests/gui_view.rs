@@ -44,6 +44,15 @@ fn sizes(density: &str) -> Sizes {
     })
 }
 
+/// The sizes of the mock, whose text is 12 px and not the default 13.
+fn mock_sizes(density: &str) -> Sizes {
+    Sizes::new(&Gui {
+        density: density.to_string(),
+        font_size: 12,
+        ..Gui::default()
+    })
+}
+
 fn rect(left: f32, top: f32, right: f32, bottom: f32) -> Rect {
     Rect::from_min_max(pos2(left, top), pos2(right, bottom))
 }
@@ -85,7 +94,11 @@ fn selected_folder(out: &[Output]) -> Vec<&str> {
 fn the_regions_of_the_page_are_where_the_mock_puts_them() {
     // The numbers are those of `tokens.css` laid out by `window.css`, worked
     // out by hand: 28, 36 and 24 high bars, a tree of 200, a lower area of 200.
-    let compact = regions(window(1120.0, 700.0), &Panes::default(), &sizes("compact"));
+    let compact = regions(
+        window(1120.0, 700.0),
+        &Panes::default(),
+        &mock_sizes("compact"),
+    );
     assert_eq!(compact.menu_bar, rect(0.0, 0.0, 1120.0, 28.0));
     assert_eq!(compact.toolbar, rect(0.0, 28.0, 1120.0, 64.0));
     assert_eq!(compact.tree, rect(0.0, 64.0, 200.0, 676.0));
@@ -111,7 +124,7 @@ fn the_regions_of_the_page_are_where_the_mock_puts_them() {
     let comfortable = regions(
         window(1120.0, 700.0),
         &Panes::default(),
-        &sizes("comfortable"),
+        &mock_sizes("comfortable"),
     );
     assert_eq!(comfortable.menu_bar, rect(0.0, 0.0, 1120.0, 36.0));
     assert_eq!(comfortable.toolbar, rect(0.0, 36.0, 1120.0, 84.0));
@@ -124,7 +137,7 @@ fn the_regions_of_the_page_are_where_the_mock_puts_them() {
 
 #[test]
 fn the_four_values_of_lower_give_the_described_regions() {
-    let sizes = sizes("compact");
+    let sizes = mock_sizes("compact");
     let with = |details, log| {
         regions(
             window(1120.0, 700.0),
@@ -202,9 +215,10 @@ fn a_click_on_a_folder_selects_it_and_history_is_only_shown() {
     let mut harness = harness(world, PAGE, None);
     harness.run();
 
-    // The rows of the folder, with the height and the width of the mock.
+    // The rows of the folder, with the width of the mock and its height of 30
+    // grown by the one point of the default font.
     let movies = harness.get_by_role_and_label(Role::TreeItem, "Movies");
-    assert_eq!(movies.rect().size(), vec2(216.0, 30.0));
+    assert_eq!(movies.rect().size(), vec2(216.0, 31.0));
     movies.click();
     harness.run();
     let world = harness.state();
@@ -468,8 +482,8 @@ fn a_click_on_a_row_sends_focus_and_the_modifiers_extend_the_selection() {
             .get_by_role_and_label(Role::ListBoxOption, name)
             .rect()
     };
-    // The rows are 30 points high, under the header of 32.
-    assert_eq!(row(&harness, "documentary-s01e03-2160p.mkv").height(), 30.0);
+    // The rows are 31 points high, under the header of 33.
+    assert_eq!(row(&harness, "documentary-s01e03-2160p.mkv").height(), 31.0);
 
     harness
         .get_by_role_and_label(Role::ListBoxOption, "documentary-s01e03-2160p.mkv")
@@ -746,21 +760,29 @@ fn numbers_end_at_the_edge_of_their_column_and_the_columns_do_not_move_with_them
 }
 
 #[test]
-fn the_japanese_header_of_the_downloaded_column_is_whole_in_both_densities() {
+fn the_longest_headers_of_the_list_are_whole_in_both_densities() {
     for density in ["comfortable", "compact"] {
-        let mut world = World::new(mock()).with_gui(Gui {
-            density: density.to_string(),
-            ..Gui::default()
-        });
-        world.snapshot.translator = Arc::new(Translator::new("ja", None));
-        world.state.show(QueueView::Folder("k1".to_string()));
-        let mut harness = harness(world, PAGE, None);
-        harness.run();
-        let header = painted_text(&harness)
-            .into_iter()
-            .find(|painted| painted.text == "取得済み")
-            .unwrap_or_else(|| panic!("{density}: the header is not painted"));
-        assert!(!header.elided, "{density}: {}", header.shown);
+        for (language, headers) in [
+            ("en", &["Downloaded", "Remaining"][..]),
+            ("ja", &["取得済み"]),
+        ] {
+            let mut world = World::new(mock()).with_gui(Gui {
+                density: density.to_string(),
+                ..Gui::default()
+            });
+            world.snapshot.translator = Arc::new(Translator::new(language, None));
+            world.state.show(QueueView::Folder("k1".to_string()));
+            let mut harness = harness(world, PAGE, None);
+            harness.run();
+            let painted = painted_text(&harness);
+            for header in headers {
+                let header = painted
+                    .iter()
+                    .find(|painted| painted.text == *header)
+                    .unwrap_or_else(|| panic!("{density}: {header} is not painted"));
+                assert!(!header.elided, "{density}: {}", header.shown);
+            }
+        }
     }
 }
 
@@ -774,7 +796,7 @@ fn the_edge_of_a_column_is_dragged_and_the_name_keeps_its_minimum() {
     // A column that was not dragged follows the density.
     assert_eq!(
         columns.layout(919.0, &sizes("compact"))[1..],
-        [80.0, 80.0, 120.0, 72.0, 72.0, 80.0, 56.0]
+        [80.0, 88.0, 120.0, 72.0, 76.0, 80.0, 56.0]
     );
     assert_eq!(columns.layout(300.0, &comfortable)[0], 160.0);
     let fixed = Columns {
@@ -1233,7 +1255,7 @@ fn a_cookie_value_is_in_no_drawn_text_tooltip_or_name() {
     });
     world.state.panes.log = false;
     // Tall enough for every line to be visible, so that the pointer reaches it.
-    world.state.panes.lower_height = Some(300.0);
+    world.state.panes.lower_height = Some(340.0);
     let mut harness = harness(world, PAGE, None);
     harness.run();
 
@@ -2571,6 +2593,48 @@ fn change_folder_offers_the_folders_with_the_current_one_checked_and_moves_the_r
     // Both selected rows, in the order of the queue.
     assert_eq!(*targets, [id_of(103), id_of(105)]);
     assert!(world.state.menu.is_none());
+}
+
+/// The menus have a fixed width, so a larger default font could cut a label.
+#[test]
+fn no_text_of_a_menu_is_cut_at_the_default_font_size() {
+    use dwso::gui::view::menu::{Bar, Menu};
+    let at = pos2(300.0, 200.0);
+    let menus = || {
+        let mut menus: Vec<Menu> = Bar::ALL.into_iter().map(Menu::bar).collect();
+        menus.push(Menu::row(at, id_of(106)).with_submenu());
+        menus.push(Menu::folder(at, "k1"));
+        menus.push(Menu::history(at));
+        menus
+    };
+    for density in ["comfortable", "compact"] {
+        for language in ["en", "ja"] {
+            let painted = |menu: Option<Menu>| {
+                let mut world = World::new(mock()).with_gui(Gui {
+                    density: density.to_string(),
+                    ..Gui::default()
+                });
+                world.snapshot.translator = Arc::new(Translator::new(language, None));
+                world.state.show(QueueView::Folder("k1".to_string()));
+                world.state.menu = menu;
+                let mut harness = harness(world, PAGE, None);
+                harness.run();
+                painted_text(&harness)
+            };
+            let behind = painted(None);
+            for (index, menu) in menus().into_iter().enumerate() {
+                let shown = painted(Some(menu));
+                assert!(shown.len() > behind.len(), "menu {index} is open");
+                for text in shown.iter().filter(|text| text.elided) {
+                    assert!(
+                        behind.iter().any(|other| other.text == text.text),
+                        "{density} {language}, menu {index}: {}",
+                        text.shown
+                    );
+                }
+            }
+        }
+    }
 }
 
 #[test]

@@ -308,7 +308,8 @@ const GROWING: [&str; 12] = [
 ];
 
 /// Every line height that holds text grows by the difference of the font
-/// sizes, in both densities; paddings, gaps, widths and the lower pane keep
+/// sizes, in both densities, but the menus are the same at 12 and at the
+/// default of 13 and grow from there; paddings, gaps, widths and the lower pane keep
 /// their values; and the log rows follow the log font alone, as far from
 /// the density as from the interface font.
 #[test]
@@ -318,14 +319,21 @@ fn the_heights_that_hold_text_grow_with_the_font() {
         for font_size in [8_u32, 12, 13, 20, 32] {
             let grown = Sizes::new(&gui(density, font_size, 12));
             let by = font_size as f32 - TEXT_MD;
+            let menu_by = if font_size > 12 { by - 1.0 } else { by };
             for ((name, base), (_, now)) in base.iter().zip(grown.tokens()) {
-                let expected = if GROWING.contains(name) {
+                let expected = if ["menu-bar-height", "menu-item-height"].contains(name) {
+                    base + menu_by
+                } else if GROWING.contains(name) {
                     base + by
                 } else {
                     *base
                 };
                 assert_eq!(now, expected, "{density} {font_size} --{name}");
             }
+            assert_eq!(
+                grown.menu_bar_item_height,
+                token_sizes(density).control_height + menu_by
+            );
             assert_eq!(grown.log_row_height, LOG_ROW_HEIGHT);
         }
         let log = Sizes::new(&gui(density, 12, 20));
@@ -656,7 +664,7 @@ fn measured(gui: &Gui) -> (Sizes, f32, f32, f32, f32) {
 #[test]
 fn a_line_of_text_fits_the_heights_that_hold_it_at_every_font_size() {
     for density in ["compact", "comfortable"] {
-        for size in [8_u32, 12, 16, 31, 32] {
+        for size in [8_u32, 12, 13, 16, 31, 32] {
             let gui = gui_of("dark", density, size);
             let tokens = Sizes::new(&gui);
             let (sizes, field, body, heading, log) = measured(&Gui {
@@ -665,6 +673,7 @@ fn a_line_of_text_fits_the_heights_that_hold_it_at_every_font_size() {
             });
             let holders = [
                 ("menu bar", sizes.menu_bar_height),
+                ("menu bar item", sizes.menu_bar_item_height),
                 ("control", sizes.control_height),
                 ("row", sizes.row_height),
                 ("header", sizes.header_height),
@@ -697,6 +706,7 @@ fn a_line_of_text_fits_the_heights_that_hold_it_at_every_font_size() {
             // largest sizes need more.
             for ((name, height), (_, token)) in holders.into_iter().zip([
                 ("menu bar", tokens.menu_bar_height),
+                ("menu bar item", tokens.menu_bar_item_height),
                 ("control", tokens.control_height),
                 ("row", tokens.row_height),
                 ("header", tokens.header_height),

@@ -14,7 +14,7 @@
   --font-ui: 'Segoe UI', 'Yu Gothic UI', system-ui, sans-serif; /* the Windows interface font, with Japanese glyphs from the second family */
   --font-log: 'Consolas', 'MS Gothic', monospace; /* the log is fixed-width; Japanese messages fall back to the second family */
   --text-sm: 11px; /* shortcut keys in menus and secondary values in dense panes */
-  --text-md: 12px; /* default workspace text */
+  --text-md: 12px; /* workspace text. The program starts with 13 px, for which it adds 1 px to the heights that hold a line, except those of the menus */
   --text-lg: 14px; /* dialog titles */
   --leading-md: 16px; /* line box of 12 px text */
   --weight-regular: 400; /* running text */
@@ -148,10 +148,10 @@
   --dialog-control-height: 28px; /* a field inside a dialog */
   --dialog-button-height: 28px; /* a dialog button; the same height as a field */
   --col-size: 80px; /* the columns of the list after Name */
-  --col-downloaded: 80px; /* the longest header */
+  --col-downloaded: 88px; /* the header Downloaded in 13 px text, with the cell padding */
   --col-progress: 120px; /* the bar and a percentage in a box of five digits */
   --col-elapsed: 72px; /* h:mm:ss */
-  --col-remaining: 72px; /* the header Remaining is the longest word */
+  --col-remaining: 76px; /* the header Remaining in 13 px text, with the cell padding */
   --col-speed: 80px; /* a speed such as 1.7 MB/s */
   --col-retries: 56px; /* the header Retries */
   --settings-height: 620px; /* the settings dialog, one size for every tab; the Folders tab is the tallest, each row 30 px high */

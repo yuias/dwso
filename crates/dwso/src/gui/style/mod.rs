@@ -132,6 +132,7 @@ fn fit_lines(ctx: &egui::Context, gui: &Gui, sizes: &mut Sizes) {
     let enough = |height: &mut f32, line: f32| *height = height.max(line.ceil());
     for height in [
         &mut sizes.menu_bar_height,
+        &mut sizes.menu_bar_item_height,
         &mut sizes.control_height,
         &mut sizes.row_height,
         &mut sizes.header_height,

@@ -102,7 +102,7 @@ on_close = "exit"
 font_family = ""
 # Size of normal text in logical pixels at 100 % scaling, 8 to 32. Other text
 # sizes and the heights of rows and controls follow it.
-font_size = 12
+font_size = 13
 # Font of the log. Empty: Consolas.
 log_font_family = ""
 # Size of the text in the log, 8 to 32.

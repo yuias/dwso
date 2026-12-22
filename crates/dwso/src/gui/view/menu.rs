@@ -12,12 +12,12 @@ use crate::gui::icons::{self, Icon};
 use crate::gui::keys::{self, Shortcut};
 use crate::gui::parts;
 use crate::gui::style::Look;
-use crate::gui::style::tokens::{HAIRLINE, ICON_SIZE, RADIUS_LG, RADIUS_MD, Sizes, TEXT_SM};
+use crate::gui::style::tokens::{HAIRLINE, ICON_SIZE, RADIUS_LG, RADIUS_MD, Sizes};
 use crate::ui::queue_view::QueueView;
 use crate::ui::snapshot::{Row, Snapshot};
 use egui::{
-    Align, Area, Context, CornerRadius, FontFamily, FontId, Id, Key, Modifiers, Order, Pos2, Rect,
-    Role, Sense, Stroke, StrokeKind, Ui, WidgetInfo, pos2, vec2,
+    Align, Area, Context, CornerRadius, Id, Key, Modifiers, Order, Pos2, Rect, Role, Sense, Stroke,
+    StrokeKind, TextStyle, Ui, WidgetInfo, pos2, vec2,
 };
 use uuid::Uuid;
 
@@ -418,7 +418,7 @@ fn draw_panel(ui: &mut Ui, panel: &Panel<'_>, look: &Look) -> Reply {
     );
 
     let font = parts::body_font(ui);
-    let small = FontId::new(TEXT_SM, FontFamily::Proportional);
+    let small = TextStyle::Small.resolve(ui.style());
     let marks = lines.iter().any(|line| line.mark.is_some());
     let left = rect.left() + HAIRLINE + sizes.menu_padding;
     let right = rect.right() - HAIRLINE - sizes.menu_padding;
@@ -528,7 +528,7 @@ pub fn bar(ui: &mut Ui, rect: Rect, frame: &mut Frame<'_>) {
     let (look, t) = (frame.look, &*frame.snapshot.translator);
     let (p, sizes) = (look.palette, &look.sizes);
     let font = parts::body_font(ui);
-    let top = rect.center().y - sizes.control_height / 2.0;
+    let top = rect.center().y - sizes.menu_bar_item_height / 2.0;
     let open = match frame.state.menu.as_ref().map(|menu| &menu.kind) {
         Some(Kind::Bar(bar)) => Some(*bar),
         _ => None,
@@ -549,7 +549,7 @@ pub fn bar(ui: &mut Ui, rect: Rect, frame: &mut Frame<'_>) {
             pos2(x, top),
             vec2(
                 galley.size().x + 2.0 * sizes.menu_bar_item_padding,
-                sizes.control_height,
+                sizes.menu_bar_item_height,
             ),
         );
         x += item.width() + sizes.bar_gap;

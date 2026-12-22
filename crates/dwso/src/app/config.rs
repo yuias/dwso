@@ -119,19 +119,20 @@ pub struct Gui {
     #[serde(deserialize_with = "text_from_scalar")]
     pub font_family: String,
     /// Logical pixels at 100 % scaling.
-    #[serde(deserialize_with = "size_from_scalar")]
+    #[serde(deserialize_with = "size_from_scalar::<DEFAULT_FONT_SIZE, _>")]
     pub font_size: u32,
     /// Empty: Consolas.
     #[serde(deserialize_with = "text_from_scalar")]
     pub log_font_family: String,
-    #[serde(deserialize_with = "size_from_scalar")]
+    #[serde(deserialize_with = "size_from_scalar::<DEFAULT_LOG_FONT_SIZE, _>")]
     pub log_font_size: u32,
 }
 
 /// The sizes that [`Gui::font_size`] and [`Gui::log_font_size`] give.
 pub const FONT_SIZES: std::ops::RangeInclusive<u32> = 8..=32;
 
-const DEFAULT_FONT_SIZE: u32 = 12;
+pub const DEFAULT_FONT_SIZE: u32 = 13;
+const DEFAULT_LOG_FONT_SIZE: u32 = 12;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ThemeChoice {
@@ -200,7 +201,7 @@ impl Default for Gui {
             font_family: String::new(),
             font_size: DEFAULT_FONT_SIZE,
             log_font_family: String::new(),
-            log_font_size: DEFAULT_FONT_SIZE,
+            log_font_size: DEFAULT_LOG_FONT_SIZE,
         }
     }
 }
@@ -312,9 +313,11 @@ fn text_from_scalar<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result
 
 /// Reads a size. A negative number, one beyond `u32` and a text that is no
 /// number do not fail the load: they become 0, `u32::MAX` and the default.
-fn size_from_scalar<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<u32, D::Error> {
-    struct Size;
-    impl serde::de::Visitor<'_> for Size {
+fn size_from_scalar<'de, const DEFAULT: u32, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<u32, D::Error> {
+    struct Size<const DEFAULT: u32>;
+    impl<const DEFAULT: u32> serde::de::Visitor<'_> for Size<DEFAULT> {
         type Value = u32;
 
         fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -335,14 +338,14 @@ fn size_from_scalar<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result
         }
 
         fn visit_str<E>(self, value: &str) -> Result<u32, E> {
-            Ok(value.trim().parse().unwrap_or(DEFAULT_FONT_SIZE))
+            Ok(value.trim().parse().unwrap_or(DEFAULT))
         }
 
         fn visit_bool<E>(self, _: bool) -> Result<u32, E> {
-            Ok(DEFAULT_FONT_SIZE)
+            Ok(DEFAULT)
         }
     }
-    deserializer.deserialize_any(Size)
+    deserializer.deserialize_any(Size::<DEFAULT>)
 }
 
 /// One download folder. Fields left unset inherit the application-wide value.
@@ -891,12 +894,14 @@ mod tests {
                 defaults.theme(),
                 defaults.density(),
                 defaults.on_close(),
-                defaults.font_size()
+                defaults.font_size(),
+                defaults.log_font_size()
             ),
             (
                 ThemeChoice::System,
                 Density::Comfortable,
                 OnClose::Exit,
+                13.0,
                 12.0
             )
         );
@@ -918,9 +923,10 @@ mod tests {
         assert_eq!((cfg.gui.font_size(), cfg.gui.log_font_size()), (32.0, 8.0));
         assert_eq!(cfg.gui.problems().len(), 5);
 
-        // A size that is no number gives the default size.
-        let cfg = Config::parse("[gui]\nfont_size = \"big\"\n", "test").unwrap();
-        assert_eq!(cfg.gui.font_size(), 12.0);
+        // A size that is no number gives the default size of its setting.
+        let text = "[gui]\nfont_size = \"big\"\nlog_font_size = true\n";
+        let cfg = Config::parse(text, "test").unwrap();
+        assert_eq!((cfg.gui.font_size(), cfg.gui.log_font_size()), (13.0, 12.0));
 
         for (names, parse) in [
             (

@@ -3,7 +3,7 @@
 //! missing or different in either file. Sizes are logical pixels, points in egui.
 
 use super::colour::Oklch;
-use crate::app::config::{Density, Gui};
+use crate::app::config::{DEFAULT_FONT_SIZE, Density, Gui};
 
 /// A token of the `:root` block that is the same in every density.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -91,14 +91,20 @@ pub const ROW_NOTES_WIDTH: f32 = 22.0 * CH;
 
 /// The sizes that the density sets, for one density and font size. Each is a
 /// token of the density block of `tokens.css`; the heights that hold a line of
-/// text grow with the interface font and the others keep the token's value.
+/// text grow with the interface font (`line`, and `menu` for the menus, which
+/// grow only from the default font size on) and the others keep the token's
+/// value.
 macro_rules! sizes {
-    (@grown line $by:expr) => { $by };
-    (@grown fixed $by:expr) => { 0.0 };
+    (@grown line $by:expr, $menu_by:expr) => { $by };
+    (@grown menu $by:expr, $menu_by:expr) => { $menu_by };
+    (@grown fixed $by:expr, $menu_by:expr) => { 0.0 };
     ($($grows:ident $field:ident $css:literal comfortable $comfortable:expr, compact $compact:expr;)*) => {
         #[derive(Debug, Clone, Copy, PartialEq)]
         pub struct Sizes {
             $(pub $field: f32,)*
+            /// The height of an item of the menu bar: a control that grows as
+            /// the menu bar does, so the space above and below it stays whole.
+            pub menu_bar_item_height: f32,
             /// The row height of the log: the line of the terminal-like log
             /// (`log-row-height`) grown by the log font alone.
             pub log_row_height: f32,
@@ -106,11 +112,15 @@ macro_rules! sizes {
 
         const COMFORTABLE: Sizes = Sizes {
             $($field: $comfortable,)*
+            // Set by `Sizes::new`.
+            menu_bar_item_height: 0.0,
             log_row_height: LOG_ROW_HEIGHT,
         };
 
         const COMPACT: Sizes = Sizes {
             $($field: $compact,)*
+            // Set by `Sizes::new`.
+            menu_bar_item_height: 0.0,
             log_row_height: LOG_ROW_HEIGHT,
         };
 
@@ -118,15 +128,19 @@ macro_rules! sizes {
             /// The tokens tell the sizes for text of `TEXT_MD`. A larger font
             /// adds the difference to every height that holds a line, so text is
             /// never cut; the lower pane keeps its height and scrolls, and
-            /// paddings, gaps and widths keep their values.
+            /// paddings, gaps and widths keep their values. The menus have room
+            /// to spare, so at the default font size they are as high as the
+            /// tokens say.
             pub fn new(gui: &Gui) -> Self {
                 let base = match gui.density() {
                     Density::Compact => COMPACT,
                     Density::Comfortable => COMFORTABLE,
                 };
                 let grown = gui.font_size() - TEXT_MD;
+                let menu_grown = grown - grown.clamp(0.0, DEFAULT_FONT_SIZE as f32 - TEXT_MD);
                 Self {
-                    $($field: base.$field + sizes!(@grown $grows grown),)*
+                    $($field: base.$field + sizes!(@grown $grows grown, menu_grown),)*
+                    menu_bar_item_height: base.control_height + menu_grown,
                     log_row_height: LOG_ROW_HEIGHT + (gui.log_font_size() - TEXT_MD),
                 }
             }
@@ -140,7 +154,7 @@ macro_rules! sizes {
 }
 
 sizes! {
-    line menu_bar_height "menu-bar-height" comfortable 36.0, compact 28.0;
+    menu menu_bar_height "menu-bar-height" comfortable 36.0, compact 28.0;
     line toolbar_height "toolbar-height" comfortable 48.0, compact 36.0;
     line icon_btn_size "icon-btn-size" comfortable 36.0, compact 28.0;
     line control_height "control-height" comfortable 28.0, compact 24.0;
@@ -151,7 +165,7 @@ sizes! {
     line tab_height "tab-height" comfortable 36.0, compact 28.0;
     fixed tree_width "tree-width" comfortable 216.0, compact 200.0;
     fixed lower_height "lower-height" comfortable 264.0, compact 200.0;
-    line menu_item_height "menu-item-height" comfortable 32.0, compact 24.0;
+    menu menu_item_height "menu-item-height" comfortable 32.0, compact 24.0;
     fixed menu_width "menu-width" comfortable 288.0, compact 240.0;
     fixed menu_padding "menu-padding" comfortable 6.0, compact 2.0;
     fixed menu_item_padding "menu-item-padding" comfortable 16.0, compact 6.0;
@@ -174,10 +188,10 @@ sizes! {
     line dialog_control_height "dialog-control-height" comfortable 32.0, compact 28.0;
     line dialog_button_height "dialog-button-height" comfortable 32.0, compact 28.0;
     fixed col_size "col-size" comfortable 88.0, compact 80.0;
-    fixed col_downloaded "col-downloaded" comfortable 120.0, compact 80.0;
+    fixed col_downloaded "col-downloaded" comfortable 120.0, compact 88.0;
     fixed col_progress "col-progress" comfortable 124.0, compact 120.0;
     fixed col_elapsed "col-elapsed" comfortable 80.0, compact 72.0;
-    fixed col_remaining "col-remaining" comfortable 84.0, compact 72.0;
+    fixed col_remaining "col-remaining" comfortable 84.0, compact 76.0;
     fixed col_speed "col-speed" comfortable 88.0, compact 80.0;
     fixed col_retries "col-retries" comfortable 68.0, compact 56.0;
     fixed settings_height "settings-height" comfortable 652.0, compact 620.0;
