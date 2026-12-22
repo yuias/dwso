@@ -3718,6 +3718,56 @@ fn file_quit_and_ctrl_q_ask_the_window_and_send_nothing_themselves() {
     );
 }
 
+/// Draws `docs/images/main-window.png`, the image in the README.
+/// Run it with `cargo test --test gui_view -- --ignored readme_image`.
+#[test]
+#[ignore = "overwrites the image in the README"]
+fn readme_image() {
+    const SELECTED: &str = "documentary-s01e03-2160p.mkv";
+    let mut data = mock();
+    // The mock's first name is Japanese and too long for its column, which a
+    // reader of the English README would take for a defect.
+    data.folders[0].rows[0].name = "open-lecture-2026-spring.mp4".to_string();
+    let mut world = World::new(data).with_gui(Gui {
+        theme: "light".to_string(),
+        ..Gui::default()
+    });
+    world.state.show(QueueView::Folder("k1".to_string()));
+    world.select(SELECTED);
+
+    let mut task = (**world.snapshot.focused.as_ref().expect("a focused task")).clone();
+    let url = format!("https://cdn.example.com/videos/{SELECTED}");
+    task.url.clone_from(&url);
+    task.save_path = r"\\example-nas\media\Movies".into();
+    task.set_header("Referer", "https://example.com/watch");
+    let size = task.size.expect("the mock gives a size");
+    task.logs = [
+        (4, "Download task created in folder 'Movies'".to_string()),
+        (6, format!("Starting download: {url}")),
+        (6, format!("Server info: size={size} bytes, resume=true")),
+        (6, format!("Filename from server: {SELECTED}")),
+        (6, "Starting fresh download".to_string()),
+    ]
+    .into_iter()
+    .map(|(second, text)| gui_fixture::log_line(LogLevel::Info, (14, 2, second), &text))
+    .collect();
+    // Without a start time the details show it as waiting for a slot.
+    task.started_at = Some(task.logs[1].timestamp);
+    world.snapshot.focused = Some(Arc::new(task));
+
+    let renderer = OffscreenRenderer::new().expect("the off-screen test needs a DX12 adapter");
+    let screen = Screen { scale: 2.0, ..PAGE };
+    let mut harness = harness(world, screen, Some(renderer.clone()));
+    harness.run();
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/images/main-window.png");
+    std::fs::create_dir_all(path.parent().expect("a directory")).expect("create the directory");
+    renderer
+        .draw(&harness)
+        .expect("draw")
+        .save_png(&path)
+        .expect("write the image");
+}
+
 /// Renders the states of `main.html` that the view draws to
 /// `target/gui-shots/<name of the mock's image>.png`, at the mock's size and
 /// at two pixels per point, for a person to put next to `target/mock-shots`.

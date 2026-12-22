@@ -125,6 +125,7 @@ try {
         $docsDir = Join-Path $stagingDir 'docs'
         New-Item -ItemType Directory -Force -Path $docsDir | Out-Null
         Copy-Item -Path (Join-Path $root 'docs/*.md') -Destination $docsDir
+        Copy-Item -LiteralPath (Join-Path $root 'docs/images') -Destination $docsDir -Recurse
 
         $examplesDir = Join-Path $stagingDir 'examples'
         $scriptsDir = Join-Path $examplesDir 'scripts'

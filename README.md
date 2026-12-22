@@ -4,6 +4,8 @@ dwso is a download manager for Windows with a window, a terminal UI, a
 command-line interface, and a headless mode that runs downloads in the
 background.
 
+![The dwso window: the folder tree, the download list, and the details and log of the selected download](docs/images/main-window.png)
+
 ## Features
 
 - A window with a folder tree, a download list, details and a log; links,
