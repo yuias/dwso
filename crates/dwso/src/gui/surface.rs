@@ -90,10 +90,19 @@ impl Surface {
 
         // The default hint makes DX12 reserve large blocks up front, about 180
         // MiB of private bytes for a window that draws a few small textures.
+        //
+        // DX12 sizes its shader-visible descriptor heap from
+        // `max_non_sampler_bindings`: the default of one million takes about 30
+        // MiB of GPU memory mapped into the process. Each texture uses two
+        // slots, and running out loses the device, which aborts the process.
+        // Icon textures are kept per pixel size, so zoom and DPI changes add to
+        // them; a few thousand slots cover all sizes at any zoom.
         let base = setup.device_descriptor.clone();
-        setup.device_descriptor = Arc::new(move |adapter| wgpu::DeviceDescriptor {
-            memory_hints: wgpu::MemoryHints::MemoryUsage,
-            ..base(adapter)
+        setup.device_descriptor = Arc::new(move |adapter| {
+            let mut descriptor = base(adapter);
+            descriptor.memory_hints = wgpu::MemoryHints::MemoryUsage;
+            descriptor.required_limits.max_non_sampler_bindings = 65_536;
+            descriptor
         });
 
         let unpresented = Arc::new(AtomicBool::new(false));
