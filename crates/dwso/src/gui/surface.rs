@@ -96,7 +96,7 @@ impl Surface {
         // MiB of GPU memory mapped into the process. Each texture uses two
         // slots, and running out loses the device, which aborts the process.
         // Icon textures are kept per pixel size, so zoom and DPI changes add to
-        // them; a few thousand slots cover all sizes at any zoom.
+        // them: an estimated 16,000 slots for every zoom level at 400% DPI.
         let base = setup.device_descriptor.clone();
         setup.device_descriptor = Arc::new(move |adapter| {
             let mut descriptor = base(adapter);
