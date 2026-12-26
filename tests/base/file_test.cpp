@@ -7,8 +7,11 @@
 #include <array>
 #include <atomic>
 #include <catch2/catch_test_macros.hpp>
+#include <chrono>
+#include <expected>
 #include <filesystem>
 #include <iterator>
+#include <latch>
 #include <string>
 #include <system_error>
 #include <thread>
@@ -202,6 +205,74 @@ TEST_CASE("Reading tells a missing file from a directory") {
     REQUIRE_FALSE(directory);
     CHECK_FALSE(directory.error().not_found);
     CHECK(directory.error().message.ends_with(": permission denied (os error 5)"));
+}
+
+// The writer is late enough for the first attempt to miss the file. Under load it can also be too late for the last
+// one, which proves nothing either way, so several trials are made.
+TEST_CASE("A file that appears within the pause of the retries is read") {
+    const testing::TempDir temp;
+    constexpr int kTrials = 20;
+    int read = 0;
+    for (int trial = 0; trial < kTrials && read == 0; ++trial) {
+        const std::filesystem::path path = temp.path() / std::to_string(trial);
+        std::latch started(1);
+        std::thread writer([&] {
+            started.count_down();
+            std::this_thread::sleep_for(std::chrono::milliseconds(3));
+            CHECK(writeAtomic(path, "late"));
+        });
+        started.wait();
+        const auto content = readFile(path);
+        writer.join();
+        if (content == "late") ++read;
+    }
+    CHECK(read > 0);
+}
+
+TEST_CASE("A file is created only where there is none") {
+    const testing::TempDir temp;
+    const std::filesystem::path directory = japaneseDirectory(temp);
+    const std::filesystem::path path = directory / u8"設定.toml";
+
+    CHECK(createAtomic(path, "first") == true);
+    CHECK(readFile(path) == "first");
+    CHECK(createAtomic(path, "second") == false);
+    CHECK(readFile(path) == "first");
+    CHECK(entryCount(directory) == 1);
+
+    std::filesystem::create_directory(directory / "target");
+    CHECK(createAtomic(directory / "target", "data") == false);
+    CHECK(entryCount(directory) == 2);
+
+    const auto result = createAtomic(directory / "missing" / "file", "data");
+    REQUIRE_FALSE(result);
+    CHECK(result.error().message.starts_with("write " + pathText(directory / "missing" / "file") + ": "));
+}
+
+TEST_CASE("Of two calls that create the same file at the same moment one succeeds") {
+    const testing::TempDir temp;
+    constexpr int kTrials = 50;
+    for (int trial = 0; trial < kTrials; ++trial) {
+        const std::filesystem::path directory = temp.path() / std::to_string(trial);
+        std::filesystem::create_directory(directory);
+        const std::filesystem::path path = directory / "file";
+
+        std::latch ready(2);
+        std::expected<bool, Error> other = false;
+        std::thread thread([&] {
+            ready.arrive_and_wait();
+            other = createAtomic(path, "other");
+        });
+        ready.arrive_and_wait();
+        const auto own = createAtomic(path, "own");
+        thread.join();
+
+        REQUIRE(own);
+        REQUIRE(other);
+        REQUIRE(*own != *other);
+        REQUIRE(readFile(path) == (*own ? "own" : "other"));
+        REQUIRE(entryCount(directory) == 1);
+    }
 }
 
 TEST_CASE("A path is shown as UTF-8, with an unpaired surrogate replaced") {

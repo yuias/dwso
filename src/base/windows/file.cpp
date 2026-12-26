@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <cstddef>
 #include <cstring>
 #include <expected>
@@ -13,6 +14,7 @@
 #include <string>
 #include <string_view>
 #include <system_error>
+#include <thread>
 #include <vector>
 
 #include "base/error.h"
@@ -82,6 +84,29 @@ std::error_code replaceFile(const std::wstring& source, const std::wstring& targ
     return GetLastError() == ERROR_DIR_NOT_EMPTY ? lastError() : error;
 }
 
+std::unexpected<Error> writeFailure(const std::filesystem::path& path, const std::error_code& code) {
+    return std::unexpected(Error{std::format("write {}: {}", pathText(path), errorText(code))});
+}
+
+// Writes `data` to a new file beside `path`, flushes it to the disk and returns its name.
+std::expected<std::wstring, std::error_code> writeTemporary(const std::filesystem::path& path, std::string_view data) {
+    // The name is unique, so a file left behind by a crash does not disturb a later write.
+    std::string unique = Uuid::random().text();
+    std::erase(unique, '-');
+    std::filesystem::path temporary = path;
+    temporary += std::format(".{}.tmp", unique);
+    std::wstring name = longPath(temporary);
+
+    std::error_code error;
+    {
+        const FileHandle file = openFile(name, GENERIC_WRITE, CREATE_NEW, FILE_ATTRIBUTE_NORMAL);
+        if (!file || !writeAll(file.get(), data) || !FlushFileBuffers(file.get())) error = lastError();
+    }
+    if (!error) return name;
+    DeleteFileW(name.c_str());  // does nothing when the file was not created
+    return std::unexpected(error);
+}
+
 }  // namespace
 
 std::string pathText(const std::filesystem::path& path) {
@@ -99,8 +124,17 @@ std::expected<std::string, FileError> readFile(const std::filesystem::path& path
         return std::unexpected(FileError{not_found, std::format("read {}: {}", pathText(path), errorText(code))});
     };
 
-    const FileHandle file = openFile(longPath(path), GENERIC_READ, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL);
-    if (!file) return failure(lastError());
+    constexpr int kRetries = 5;
+    constexpr std::chrono::milliseconds kRetryPause(2);
+    const std::wstring name = longPath(path);
+    FileHandle file(nullptr, &CloseHandle);
+    for (int attempt = 0;; ++attempt) {
+        file = openFile(name, GENERIC_READ, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL);
+        if (file) break;
+        const auto result = failure(lastError());
+        if (!result.error().not_found || attempt == kRetries) return result;
+        std::this_thread::sleep_for(kRetryPause);
+    }
 
     std::string content;
     std::array<char, 16384> buffer{};
@@ -115,23 +149,22 @@ std::expected<std::string, FileError> readFile(const std::filesystem::path& path
 }
 
 std::expected<void, Error> writeAtomic(const std::filesystem::path& path, std::string_view data) {
-    // The name is unique, so a file left behind by a crash does not disturb a later write.
-    std::string unique = Uuid::random().text();
-    std::erase(unique, '-');
-    std::filesystem::path temporary = path;
-    temporary += std::format(".{}.tmp", unique);
-    const std::wstring source = longPath(temporary);
-
-    std::error_code error;
-    {
-        const FileHandle file = openFile(source, GENERIC_WRITE, CREATE_NEW, FILE_ATTRIBUTE_NORMAL);
-        if (!file || !writeAll(file.get(), data) || !FlushFileBuffers(file.get())) error = lastError();
-    }
-    if (!error) error = replaceFile(source, longPath(path));
+    const auto temporary = writeTemporary(path, data);
+    if (!temporary) return writeFailure(path, temporary.error());
+    const std::error_code error = replaceFile(*temporary, longPath(path));
     if (!error) return {};
+    DeleteFileW(temporary->c_str());
+    return writeFailure(path, error);
+}
 
-    DeleteFileW(source.c_str());  // does nothing when the file was not created
-    return std::unexpected(Error{std::format("write {}: {}", pathText(path), errorText(error))});
+std::expected<bool, Error> createAtomic(const std::filesystem::path& path, std::string_view data) {
+    const auto temporary = writeTemporary(path, data);
+    if (!temporary) return writeFailure(path, temporary.error());
+    if (MoveFileExW(temporary->c_str(), longPath(path).c_str(), 0)) return true;
+    const std::error_code error = lastError();
+    DeleteFileW(temporary->c_str());
+    if (error.value() == ERROR_ALREADY_EXISTS || error.value() == ERROR_FILE_EXISTS) return false;
+    return writeFailure(path, error);
 }
 
 }  // namespace dwso
