@@ -178,3 +178,15 @@ block()
     )
     FetchContent_MakeAvailable(ada)
 endblock()
+
+block()
+    set(SPDLOG_USE_STD_FORMAT ON)  # messages are formatted by the standard library, not by the copy of fmt in spdlog
+    set(BUILD_SHARED_LIBS OFF)
+    FetchContent_Declare(spdlog
+        URL https://github.com/gabime/spdlog/archive/79524ddd08a4ec981b7fea76afd08ee05f83755d.tar.gz  # v1.17.0
+        URL_HASH SHA256=c6dee844e35a54cc80e3ab76aae2310763e0b49c7397549dfa4d4657d9737138
+        SYSTEM
+        EXCLUDE_FROM_ALL
+    )
+    FetchContent_MakeAvailable(spdlog)
+endblock()
