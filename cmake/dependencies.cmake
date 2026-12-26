@@ -166,3 +166,15 @@ block()
     )
     FetchContent_MakeAvailable(re2)
 endblock()
+
+block()
+    set(BUILD_SHARED_LIBS OFF)
+    set(BUILD_TESTING OFF)  # Ada includes CTest too
+    FetchContent_Declare(ada
+        GIT_REPOSITORY https://github.com/ada-url/ada.git
+        GIT_TAG 75f282df6bdc87dcb8c1e0b25065915cbe1b4a28  # v4.1.1
+        SYSTEM
+        EXCLUDE_FROM_ALL
+    )
+    FetchContent_MakeAvailable(ada)
+endblock()

@@ -17,8 +17,8 @@ dwso_configure_target(dwso_engine_tests)
 catch_discover_tests(dwso_engine_tests PROPERTIES ENVIRONMENT "no_proxy=127.0.0.1")
 
 # Libraries that no part of the program uses yet.
-add_executable(dwso_library_tests libraries/re2_test.cpp)
-target_link_libraries(dwso_library_tests PRIVATE re2::re2 Catch2::Catch2WithMain)
+add_executable(dwso_library_tests libraries/ada_test.cpp libraries/re2_test.cpp)
+target_link_libraries(dwso_library_tests PRIVATE ada::ada re2::re2 Catch2::Catch2WithMain)
 dwso_configure_target(dwso_library_tests)
 catch_discover_tests(dwso_library_tests)
 
