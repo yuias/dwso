@@ -17,6 +17,9 @@ bool isUtf8(std::string_view text);
 // The character at `pos`, which is below the size of the text. Moves `pos` past it.
 char32_t decodeUtf8(std::string_view text, size_t& pos);
 
+// Appends the UTF-8 form of `code`, which is a scalar value.
+void appendUtf8(std::string& text, char32_t code);
+
 }  // namespace dwso
 
 #endif  // DWSO_BASE_UTF_H_

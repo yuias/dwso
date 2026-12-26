@@ -3,6 +3,7 @@ include(Catch)
 add_executable(dwso_base_tests
     base/error_test.cpp
     base/file_test.cpp
+    base/lowercase_test.cpp
     base/time_test.cpp
     base/utf_test.cpp
     base/utf16_offsets_test.cpp
@@ -12,6 +13,8 @@ target_include_directories(dwso_base_tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}"
 target_link_libraries(dwso_base_tests PRIVATE dwso_base Catch2::Catch2WithMain)
 dwso_configure_target(dwso_base_tests)
 catch_discover_tests(dwso_base_tests)
+# See the same setting in src/base.
+set_source_files_properties(base/lowercase_test.cpp PROPERTIES COMPILE_OPTIONS "$<$<CONFIG:Debug>:-O2>")
 
 add_executable(dwso_ui_tests ui/text_field_test.cpp)
 target_link_libraries(dwso_ui_tests PRIVATE dwso_ui Catch2::Catch2WithMain)
