@@ -74,13 +74,11 @@ impl<'a> Form<'a> {
     /// The label of a row, and the room of its controls: as high as a control,
     /// from after the label column to the right edge. `restart` is the name of
     /// the mark that follows the label of a setting that needs a restart.
-    /// `sub` is a script file under a setting: indented and muted. A label that
-    /// is wider than its column is cut, and its whole text is the tooltip.
-    pub fn row(&self, ui: &mut Ui, label: &str, restart: Option<&str>, sub: bool) -> Rect {
+    /// A label that is wider than its column is cut, and its whole text is the
+    /// tooltip.
+    pub fn row(&self, ui: &mut Ui, label: &str, restart: Option<&str>) -> Rect {
         let (p, height) = (self.look.palette, self.look.sizes.control_height);
         let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), height), Sense::hover());
-        let indent = if sub { SPACE_5 } else { 0.0 };
-        let colour = if sub { p.muted } else { p.text };
         let font = parts::body_font(ui);
         let star = restart.map(|_| {
             ui.painter().layout_no_wrap(
@@ -97,9 +95,9 @@ impl<'a> Form<'a> {
             Id::unique(("settinglabel", label)),
             label,
             font,
-            colour.to_color32(),
+            p.text.to_color32(),
             Rect::from_min_max(
-                pos2(rect.left() + indent, rect.top()),
+                rect.min,
                 pos2(rect.left() + self.label_width - mark + 0.5, rect.bottom()),
             ),
             Align::Min,

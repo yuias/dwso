@@ -110,7 +110,6 @@ const GUI_FIELDS: &[(&str, &str, &str)] = &[
 /// Folder fields that can take the application's value, so they show it and can
 /// go back to it.
 const INHERITING_FOLDER_FIELDS: &[&str] = &[
-    "folder_scripts",
     "folder_max_concurrent",
     "folder_user_agent",
     "folder_referrer_policy",
@@ -1621,19 +1620,13 @@ fn settings_problems(html: &str, tabs: &[String]) -> Vec<String> {
         {
             problems.push(format!("the headers of `{folder}` can be edited"));
         }
-        let script_rows: Vec<_> = rows
-            .iter()
-            .filter(|r| attribute(r.open, "data-folder-script").is_some())
-            .collect();
-        for mode in ["inherited", "override"] {
-            if !script_rows
-                .iter()
-                .any(|r| attribute(r.open, "data-inherit").as_deref() == Some(mode))
-            {
-                problems.push(format!(
-                    "the editor of `{folder}` has no script file that is {mode}"
-                ));
-            }
+        // The files are to be seen where they are the folder's own choice only
+        let enabled = named("folder_scripts").is_some_and(|r| r.text.contains(">Enabled<"));
+        if text.contains("data-folder-script=") != enabled {
+            problems.push(format!(
+                "the editor of `{folder}` {} its script files",
+                if enabled { "hides" } else { "shows" }
+            ));
         }
         // The default folder cannot be renamed; any other can
         let name_locked = named("folder_name").is_some_and(|r| r.text.contains(" disabled"));
@@ -2511,6 +2504,14 @@ fn self_test_a_wrong_settings_page_is_found() {
             "data-folder-field=\"folder_max_concurrent\"",
         ),
         "`folder_max_concurrent` in `default` does not show whether it inherits",
+    );
+    // A folder that does not have scripts enabled shows no script files
+    assert_caught(
+        &broken(
+            "<span class=\"select-value\">Enabled</span>",
+            "<span class=\"select-value\">Inherited</span>",
+        ),
+        "the editor of `default` shows its script files",
     );
     // The default folder must stay locked, and the headers must stay read-only
     assert_caught(

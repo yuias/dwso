@@ -257,10 +257,12 @@ the bottom (`* Restart required`); a tab without such a field has no line. The
 fields are the ones that `requires_restart()` names.
 
 The Folders tab shows a folder's own values and the application's. A field that the
-folder may take from the application (scripts, max concurrent, user agent, referrer
-policy, and each script file) shows the value it has, muted, with `Inherited` at the
-right edge; once the folder sets its own value, the same place holds an `Inherit`
-button that goes back. The default folder has a locked name and a locked Delete
+folder may take from the application (max concurrent, user agent, referrer policy)
+shows the value it has, muted, with `Inherited` at the right edge; once the folder
+sets its own value, the same place holds an `Inherit` button that goes back. Scripts
+is a select of `Inherited`, `Enabled` and `Disabled`. Only `Enabled` shows the script
+files, in a list of check boxes that scrolls after three rows: an inherited folder
+takes every file as the application has it. The default folder has a locked name and a locked Delete
 button. The headers of a folder are listed and cannot be edited. New and Delete act
 at once and not through OK, as the commands behind them do.
 

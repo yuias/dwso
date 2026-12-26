@@ -1221,11 +1221,6 @@ button.status-item:is(:active, [data-force='press']) {
   line-height: var(--control-height);
   white-space: nowrap;
 }
-/* A script file under the Scripts row of a folder: indented, same columns */
-.setting-sub > .field-label {
-  padding-left: var(--space-5);
-  color: var(--muted);
-}
 .setting-control {
   display: flex;
   align-items: center;
@@ -1247,7 +1242,7 @@ button.status-item:is(:active, [data-force='press']) {
 .setting-control > .select-narrow {
   width: calc(var(--number-box-width) * 5 / 2);
 }
-/* Controls of a form are workspace height: ten fields and the script rows of a
+/* Controls of a form are workspace height: ten fields and the script list of a
    folder have to fit one dialog */
 .settings .field,
 .settings .select,
@@ -1348,6 +1343,33 @@ button.status-item:is(:active, [data-force='press']) {
   flex: 1;
 }
 /* The headers of a folder are shown, not edited */
+/* The script files of a folder that has scripts enabled: three rows at most, then
+   it scrolls, so that many files do not push the other fields away */
+.script-list {
+  flex: 1;
+  min-width: 0;
+  max-height: calc(3 * var(--control-height) + 2 * (var(--space-1) + var(--hairline)));
+  padding: var(--space-1) 0;
+  overflow-y: auto;
+  background: var(--field);
+  border: var(--hairline) solid var(--border);
+  border-radius: var(--radius-md);
+}
+.script-row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  height: var(--control-height);
+  padding: 0 var(--space-3);
+}
+.script-row:hover {
+  background: var(--hover);
+}
+.script-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 .header-list {
   display: grid;
   grid-template-columns: auto minmax(0, 1fr);

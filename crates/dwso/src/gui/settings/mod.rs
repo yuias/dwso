@@ -66,8 +66,6 @@ enum Select {
     Referrer,
     /// Whether the folder with this id runs scripts.
     FolderScripts(String),
-    /// Whether it runs one script file.
-    FolderScript(String, String),
     FolderReferrer(String),
 }
 
@@ -559,7 +557,7 @@ impl Settings {
                     .iter()
                     .position(|policy| *policy == config.download.referrer.policy),
             ),
-            Select::FolderScripts(_) | Select::FolderScript(..) | Select::FolderReferrer(_) => {
+            Select::FolderScripts(_) | Select::FolderReferrer(_) => {
                 self.folder_options(which, t).unwrap_or_default()
             }
         }
@@ -620,7 +618,7 @@ impl Settings {
             Select::Referrer => {
                 config.download.referrer.policy = POLICIES[index.min(POLICIES.len() - 1)];
             }
-            Select::FolderScripts(_) | Select::FolderScript(..) | Select::FolderReferrer(_) => {
+            Select::FolderScripts(_) | Select::FolderReferrer(_) => {
                 self.choose_in_folder(which, index);
             }
         }
@@ -1056,7 +1054,7 @@ impl Settings {
         let restart = app
             .is_some_and(|field| field.requires_restart())
             .then(|| t.t("gui-restart-required"));
-        let controls = form.row(ui, label, restart.as_deref(), false);
+        let controls = form.row(ui, label, restart.as_deref());
         let message = self.message(t, app, Some(&number));
         let placeholder = if number.optional() {
             t.t("settings-value-not-set")
@@ -1097,7 +1095,7 @@ impl Settings {
         value: String,
     ) -> Option<String> {
         let label = t.t(field.label_key());
-        let controls = form.row(ui, &label, None, false);
+        let controls = form.row(ui, &label, None);
         let message = self.message(t, Some(field), None);
         let rect = Rect::from_min_size(
             controls.min,
@@ -1131,7 +1129,7 @@ impl Settings {
         app: Option<App>,
         which: Select,
     ) {
-        let controls = form.row(ui, label, None, false);
+        let controls = form.row(ui, label, None);
         let message = self.message(t, app, None);
         self.select(
             ui,
@@ -1154,7 +1152,7 @@ impl Settings {
         self.select_row(ui, form, t, &label, Some(App::Language), Select::Language);
 
         let label = t.t(App::SkipDownloadPreview.label_key());
-        let controls = form.row(ui, &label, None, false);
+        let controls = form.row(ui, &label, None);
         let checked = self.draft.config.general.skip_download_preview;
         if form
             .check(ui, controls, check_id("skippreview"), checked, &label)
@@ -1194,7 +1192,7 @@ impl Settings {
         }
 
         let label = t.t(App::ReferrerPolicy.label_key());
-        let controls = form.row(ui, &label, None, false);
+        let controls = form.row(ui, &label, None);
         let narrow = NUMBER_BOX_WIDTH * 5.0 / 2.0;
         self.select(
             ui,
