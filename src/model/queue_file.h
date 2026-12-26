@@ -26,13 +26,13 @@ public:
 
     // A missing file gives no tasks.
     std::expected<std::vector<DownloadTask>, Error> load();
-    // Creates a missing directory. Refuses after a failed load until a load succeeds, so that a file which could not
-    // be read is not overwritten.
+    // Creates a missing directory. Refuses until a load has succeeded, and again after one that failed, so that a file
+    // which was not read is not overwritten.
     std::expected<void, Error> save(std::span<const DownloadTask> tasks);
 
 private:
     std::filesystem::path path_;
-    bool load_failed_ = false;
+    bool loaded_ = false;
 };
 
 }  // namespace dwso

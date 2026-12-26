@@ -512,6 +512,15 @@ TEST_CASE("An unusable file stays unchanged and blocks saving") {
     }
 }
 
+TEST_CASE("A file that has not been loaded is not overwritten") {
+    const testing::TempDir temp;
+    const std::filesystem::path path = temp.file(u8"config.toml");
+    REQUIRE(writeAtomic(path, "[general]\n"));
+    ConfigFile file(path, std::string(kDownloads));
+    CHECK_FALSE(file.save(changedConfig()));
+    CHECK(testing::readFile(path) == "[general]\n");
+}
+
 TEST_CASE("A file that cannot be read stays unchanged and blocks saving") {
     const testing::TempDir temp;
     const std::filesystem::path path = temp.file(u8"config.toml");

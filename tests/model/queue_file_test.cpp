@@ -384,6 +384,15 @@ TEST_CASE("A queue that did not load is not overwritten") {
     }
 }
 
+TEST_CASE("A queue that has not been loaded is not overwritten") {
+    const testing::TempDir temp;
+    const std::filesystem::path path = temp.file(u8"queue.json");
+    REQUIRE(writeAtomic(path, kMinimal));
+    QueueFile file(path);
+    CHECK_FALSE(file.save({}));
+    CHECK(testing::readFile(path) == kMinimal);
+}
+
 TEST_CASE("A queue that cannot be read is not overwritten") {
     const testing::TempDir temp;
     const std::filesystem::path path = temp.file(u8"queue.json");
@@ -422,6 +431,7 @@ TEST_CASE("A task with a text that is not UTF-8 is not saved") {
     const testing::TempDir temp;
     const std::filesystem::path path = temp.file(u8"queue.json");
     QueueFile file(path);
+    REQUIRE(file.load());
     REQUIRE(file.save(std::vector{minimalTask()}));
     DownloadTask task = minimalTask();
     task.url = "\xFF";
@@ -435,6 +445,7 @@ TEST_CASE("A directory that cannot be created is an error of save") {
     const testing::TempDir temp;
     REQUIRE(writeAtomic(temp.file(u8"file"), ""));
     QueueFile file(temp.file(u8"file") / "queue.json");
+    REQUIRE(file.load());
     const auto saved = file.save({});
     REQUIRE_FALSE(saved);
     CHECK(saved.error().message.starts_with("create config directory: "));

@@ -52,20 +52,20 @@ std::string encodeQueue(std::span<const DownloadTask> tasks) {
 }
 
 std::expected<std::vector<DownloadTask>, Error> QueueFile::load() {
-    load_failed_ = true;  // until the load has succeeded
+    loaded_ = false;
     const auto content = readFile(path_);
     if (!content) {
         if (!content.error().not_found) return std::unexpected(Error{content.error().message});
-        load_failed_ = false;
+        loaded_ = true;
         return std::vector<DownloadTask>{};
     }
     auto tasks = decodeQueue(*content, pathText(path_));
-    load_failed_ = !tasks.has_value();
+    loaded_ = tasks.has_value();
     return tasks;
 }
 
 std::expected<void, Error> QueueFile::save(std::span<const DownloadTask> tasks) {
-    if (load_failed_) {
+    if (!loaded_) {
         return std::unexpected(Error{
                 std::format("{} failed to load; refusing to overwrite it, fix or remove it first", pathText(path_))});
     }

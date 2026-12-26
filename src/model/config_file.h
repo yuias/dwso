@@ -39,7 +39,7 @@ public:
     // Why the last load could not save the folder it added.
     const std::optional<std::string>& saveError() const { return save_error_; }
 
-    // Validates and writes. Refuses after a failed load.
+    // Validates and writes. Refuses before the first load and after a failed one.
     std::expected<void, Error> save(const Config& config);
     // Like `save`, but also after a failed load, for a configuration that does not come from this file. Ends the
     // refusal of `save`.
@@ -50,7 +50,8 @@ private:
 
     std::filesystem::path path_;
     std::string default_directory_;
-    std::optional<std::string> error_ = std::nullopt;
+    // Set from the start, because a file that was not read must not be overwritten either.
+    std::optional<std::string> error_ = "it has not been read yet";
     std::optional<std::string> save_error_ = std::nullopt;
 };
 
