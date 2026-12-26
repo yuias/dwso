@@ -23,6 +23,23 @@ target_link_libraries(dwso_model_tests PRIVATE dwso_model Catch2::Catch2WithMain
 dwso_configure_target(dwso_model_tests)
 catch_discover_tests(dwso_model_tests)
 
+# What the tests of programs share.
+add_library(dwso_test_process STATIC support/process.cpp)
+target_include_directories(dwso_test_process PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
+target_link_libraries(dwso_test_process PUBLIC WIL::WIL)
+dwso_configure_target(dwso_test_process)
+
+add_executable(dwso_test_child support/child.cpp)
+target_link_libraries(dwso_test_child PRIVATE dwso_base)
+dwso_configure_target(dwso_test_child)
+
+add_executable(dwso_support_tests support/process_test.cpp)
+target_compile_definitions(dwso_support_tests PRIVATE "DWSO_TEST_CHILD=\"$<TARGET_FILE:dwso_test_child>\"")
+target_link_libraries(dwso_support_tests PRIVATE dwso_test_process dwso_base Catch2::Catch2WithMain)
+add_dependencies(dwso_support_tests dwso_test_child)
+dwso_configure_target(dwso_support_tests)
+catch_discover_tests(dwso_support_tests)
+
 add_executable(dwso_ui_tests ui/text_field_test.cpp)
 target_link_libraries(dwso_ui_tests PRIVATE dwso_ui Catch2::Catch2WithMain)
 dwso_configure_target(dwso_ui_tests)
