@@ -31,6 +31,13 @@ try {
     $files = @($files | Where-Object { Test-Path -LiteralPath $_ })
     if ($files.Count -eq 0) { throw 'No C++ files were found.' }
 
+    # For a header clang-tidy takes the flags of a source file with a similar name. Libraries have files with the same
+    # names as ours, so it is given the compile commands of this repository only.
+    $database = Get-Content 'build/debug/compile_commands.json' -Raw | ConvertFrom-Json
+    $ownCommands = @($database | Where-Object { $_.file -notlike '*/_deps/*' })
+    New-Item -ItemType Directory -Force 'build/lint' | Out-Null
+    ConvertTo-Json -InputObject $ownCommands | Set-Content 'build/lint/compile_commands.json'
+
     $failed = @()
 
     clang-format --dry-run -Werror @files
@@ -39,7 +46,7 @@ try {
     # Headers are passed too: one that no source file includes would otherwise not be checked.
     $results = @($files | ForEach-Object -ThrottleLimit ([Environment]::ProcessorCount) -Parallel {
             Set-Location -LiteralPath $using:root
-            $output = clang-tidy -p build/debug --quiet '--warnings-as-errors=*' $_ 2>&1
+            $output = clang-tidy -p build/lint --quiet '--warnings-as-errors=*' $_ 2>&1
             [pscustomobject]@{ ExitCode = $LASTEXITCODE; Output = $output }
         })
     # clang-tidy reports the number of suppressed warnings even for a clean file, so only failures are shown.
