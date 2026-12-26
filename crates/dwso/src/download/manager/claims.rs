@@ -146,7 +146,7 @@ impl DownloadManager {
 
     /// Same rule as `is_in_flight`, for a caller that already has the task in
     /// hand (snapshot loops) and wants to avoid a second `get_by_id`.
-    pub(super) async fn task_in_flight(&self, task: &DownloadTask) -> bool {
+    pub async fn task_in_flight(&self, task: &DownloadTask) -> bool {
         task.status == DownloadStatus::Downloading
             || self.run_state(task.id).await != RunState::Idle
     }
@@ -211,7 +211,7 @@ impl DownloadManager {
     }
 
     /// True if any task has live work in this process: a live handle
-    /// (including retry backoff and permit waits) or a claim held (a start
+    /// (including retry backoff and waiting for a slot) or a claim held (a start
     /// or header edit in progress).
     pub async fn has_active_downloads(&self) -> bool {
         let any_live_handle = self
@@ -229,7 +229,7 @@ impl DownloadManager {
                 .is_empty()
     }
 
-    /// Number of live handles (downloading, waiting for a permit, or in
+    /// Number of live handles (downloading, waiting for a slot, or in
     /// retry backoff). A finished-but-not-yet-released entry (see
     /// `release_active_entry`) does not count.
     pub async fn get_active_count(&self) -> usize {

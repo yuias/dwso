@@ -1343,8 +1343,14 @@ fn render_application_settings(app: &TuiApp, f: &mut Frame, area: Rect) {
         }
 
         // Add constraint info (Downloads tab only: it explains the
-        // MaxConcurrentPerFolder x MaxActiveFolders <= MaxConcurrent rule)
-        if current_section == SettingsSection::Downloads {
+        // MaxConcurrentPerFolder x MaxActiveFolders <= MaxConcurrent rule, which
+        // `Config::validate` checks only when both counts are set)
+        if current_section == SettingsSection::Downloads
+            && let (Some(max_per_folder), Some(active_folders)) = (
+                config.download.max_concurrent_per_folder,
+                config.download.parallel_folder_count,
+            )
+        {
             lines.push(Line::from(""));
             lines.push(Line::from(""));
             lines.push(Line::from(Span::styled(
@@ -1353,11 +1359,6 @@ fn render_application_settings(app: &TuiApp, f: &mut Frame, area: Rect) {
             )));
 
             let max_concurrent = config.download.max_concurrent;
-            let max_per_folder = config
-                .download
-                .max_concurrent_per_folder
-                .unwrap_or(max_concurrent);
-            let active_folders = config.download.parallel_folder_count.unwrap_or(1);
             // Saturating: these come from unbounded user-entered config values.
             let calculated = max_per_folder.saturating_mul(active_folders);
             let constraint_met = calculated <= max_concurrent;
@@ -1382,7 +1383,7 @@ fn render_application_settings(app: &TuiApp, f: &mut Frame, area: Rect) {
 
             if !constraint_met {
                 lines.push(Line::from(Span::styled(
-                    "⚠ Constraint violated! Values will be adjusted on save.",
+                    "⚠ Constraint violated! A change that breaks it is rejected on save.",
                     Style::default().fg(error_color),
                 )));
             }
@@ -1676,14 +1677,14 @@ fn render_folder_details(app: &TuiApp, f: &mut Frame, area: Rect) {
                     display_name.clone(),
                 ));
 
-                // Field 1: Save Path
+                // Field 1: Save path
                 detail_lines.push(make_field_line(
                     1,
                     &app.state.t("settings-folder-save-path"),
                     folder_config.save_path.display().to_string(),
                 ));
 
-                // Field 2: Auto-Date Directory
+                // Field 2: Auto-date directory
                 let auto_date_str = if folder_config.auto_date_directory {
                     app.state.t("settings-value-enabled")
                 } else {
@@ -1695,7 +1696,7 @@ fn render_folder_details(app: &TuiApp, f: &mut Frame, area: Rect) {
                     auto_date_str,
                 ));
 
-                // Field 3: Auto-Start Downloads
+                // Field 3: Auto-start downloads
                 let auto_start_str = if folder_config.auto_start_downloads {
                     app.state.t("settings-value-enabled")
                 } else {
@@ -1707,7 +1708,7 @@ fn render_folder_details(app: &TuiApp, f: &mut Frame, area: Rect) {
                     auto_start_str,
                 ));
 
-                // Field 4: Prevent Duplicate URL
+                // Field 4: Prevent duplicate URL
                 let prevent_dup_str = if folder_config.prevent_duplicate_url {
                     app.state.t("settings-value-enabled")
                 } else {
@@ -1731,7 +1732,7 @@ fn render_folder_details(app: &TuiApp, f: &mut Frame, area: Rect) {
                     scripts_status,
                 ));
 
-                // Field 6: Max Concurrent
+                // Field 6: Max concurrent
                 let max_concurrent_str = folder_config
                     .max_concurrent
                     .map(|n| n.to_string())
@@ -1742,7 +1743,7 @@ fn render_folder_details(app: &TuiApp, f: &mut Frame, area: Rect) {
                     max_concurrent_str,
                 ));
 
-                // Field 7: User Agent
+                // Field 7: User agent
                 let user_agent_str = folder_config
                     .user_agent
                     .clone()
@@ -1753,7 +1754,7 @@ fn render_folder_details(app: &TuiApp, f: &mut Frame, area: Rect) {
                     user_agent_str,
                 ));
 
-                // Field 8: Referrer Policy
+                // Field 8: Referrer policy
                 let referrer_policy_str = match &folder_config.referrer {
                     Some(referrer) => referrer_text(&app.state, referrer),
                     None => app.state.t("settings-value-inherit"),
@@ -2524,18 +2525,6 @@ fn render_confirm_delete_dialog(app: &TuiApp, f: &mut Frame, area: Rect) {
         DeleteTarget::Downloads => None,
     };
 
-    // The folder branch adds one extra line (the config-directory note), so
-    // its dialog is one row taller than the download branch's.
-    let dialog_width = 60;
-    let dialog_height = if folder_target.is_some() { 10 } else { 9 };
-
-    let dialog_area = Rect {
-        x: (area.width.saturating_sub(dialog_width)) / 2,
-        y: (area.height.saturating_sub(dialog_height)) / 2,
-        width: dialog_width,
-        height: dialog_height,
-    };
-
     let mut lines = if let Some(folder_id) = folder_target {
         let folder_name = app
             .state
@@ -2556,6 +2545,7 @@ fn render_confirm_delete_dialog(app: &TuiApp, f: &mut Frame, area: Rect) {
                 Span::styled("Folder: ", Style::default().add_modifier(Modifier::BOLD)),
                 Span::raw(folder_name),
             ]),
+            Line::from(app.state.t("confirm-delete-folder-note")),
         ]
     } else {
         // Get filename of selected download
@@ -2598,6 +2588,17 @@ fn render_confirm_delete_dialog(app: &TuiApp, f: &mut Frame, area: Rect) {
             Span::styled(no_label.clone(), Style::default().fg(Color::Red)),
         ]),
     ]);
+
+    // The height follows the text, because the click regions below expect the
+    // buttons right above the bottom border.
+    let dialog_width = 60;
+    let dialog_height = lines.len() as u16 + 2;
+    let dialog_area = Rect {
+        x: (area.width.saturating_sub(dialog_width)) / 2,
+        y: (area.height.saturating_sub(dialog_height)) / 2,
+        width: dialog_width,
+        height: dialog_height,
+    };
 
     let paragraph = Paragraph::new(lines)
         .block(

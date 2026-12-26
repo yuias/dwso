@@ -8,14 +8,19 @@
 # default value.
 #
 # Most settings are read when dwso starts. Restart it after editing. In the TUI,
-# R on a Settings tab other than Scripts reloads this file instead (refused
-# while downloads are active). A file that cannot be parsed stops the TUI from
-# starting; fix the line named in the error message.
+# R on a Settings tab other than Scripts reloads this file instead, and the
+# window's Settings has Reload config (both are refused while downloads are
+# active). The download limits (max_concurrent, max_concurrent_per_folder,
+# parallel_folder_count and a folder's max_concurrent) also apply while dwso
+# runs when they are changed in the window or the TUI (and, for the first three,
+# with `dwso config set`). A file that cannot be parsed stops the window and the
+# TUI from starting; fix the line named in the error message.
 
 [general]
 # UI language: "en" or "ja". Any other value falls back to English.
 language = "en"
-# Color theme of the TUI. "classic" is the only palette; other names give it too.
+# Color theme of the TUI only; the window has its own theme under [gui].
+# "classic" is the only palette; other names give it too.
 theme = "classic"
 # true: add a download at once. false: show a preview of the file first.
 skip_download_preview = true
@@ -24,11 +29,15 @@ skip_download_preview = true
 # Save path of the default folder and of new folders. When this key is absent
 # it is the Downloads directory in your home directory. Use an absolute path.
 # default_directory = "<home>/Downloads"
-# Downloads running at the same time, across all folders.
+# Downloads running at the same time, across all folders. A download that finds
+# no free slot waits and starts by itself. One line serves all folders: the
+# earliest added download whose folder is below its limit gets the next free
+# slot, so a full folder never keeps the others from downloading.
 max_concurrent = 3
-# Downloads running at the same time inside one folder. Unset: max_concurrent.
+# Downloads running at the same time inside one folder. A folder can set its own
+# max_concurrent. Unset: max_concurrent.
 # max_concurrent_per_folder = 3
-# Folders that may download at the same time. Unset: 1.
+# Folders that may have running downloads at the same time. Unset: no limit.
 # max_concurrent_per_folder x parallel_folder_count must not exceed max_concurrent
 # when both are set.
 # parallel_folder_count = 1
@@ -77,10 +86,33 @@ timeout_secs = 30
 [scripts.files]
 # "pixiv.js" = false
 
-# Key bindings. Each action maps to an array of keys, even for one key. A listed
-# action replaces all of its default keys. Actions that are not listed keep
-# their defaults. See docs/Keybindings.md for the key syntax and the contexts.
-# The commented lines below are the defaults.
+# The window (plain `dwso`). The TUI ignores this table, and a dwso that
+# predates it drops the table when it saves. A value that is not one of the
+# choices gives the default and a line in the log; a size outside 8 to 32 gives
+# the nearest size. `dwso config set` refuses both. Changes apply at once.
+[gui]
+# "system" follows Windows; "light" or "dark" fixes the theme.
+theme = "system"
+# "comfortable" or "compact" row height and spacing.
+density = "comfortable"
+# What closing the window does. "exit" quits. "ask" asks while downloads run.
+# "tray" keeps dwso running with an icon in the notification area.
+on_close = "exit"
+# Font of the interface. Empty: the Windows message font.
+font_family = ""
+# Size of normal text in logical pixels at 100 % scaling, 8 to 32. Other text
+# sizes and the heights of rows and controls follow it.
+font_size = 13
+# Font of the log. Empty: Consolas.
+log_font_family = ""
+# Size of the text in the log, 8 to 32.
+log_font_size = 12
+
+# Key bindings of the TUI; the window has fixed keys. Each action maps to an
+# array of keys, even for one key. A listed action replaces all of its default
+# keys. Actions that are not listed keep their defaults. See docs/Keybindings.md
+# for the key syntax and the contexts. The commented lines below are the
+# defaults.
 [keybindings]
 # move_up = ["k", "Up"]
 # move_down = ["j", "Down"]
@@ -121,8 +153,8 @@ timeout_secs = 30
 # Folders. Each folder is a table named by a unique key (dwso uses UUIDs). It
 # has its own queue and save path. A key left out inherits the application-wide
 # value. dwso adds a folder named "default" when none has that name. Create and
-# edit folders in the TUI (Settings > Folders) or with `dwso folder`; the table
-# below shows every folder key.
+# edit folders in the window or the TUI (Settings > Folders) or with
+# `dwso folder`; the table below shows every folder key.
 #
 # save_path               directory for the files (absolute)
 # auto_date_directory     save into a YYYYMMDD subdirectory of save_path
@@ -132,7 +164,8 @@ timeout_secs = 30
 #                         override [scripts] enabled = false
 # script_files            per-file switches that override [scripts.files]
 # max_concurrent          downloads at once in this folder (at most the
-#                         application-wide max_concurrent)
+#                         application-wide max_concurrent); unset: the
+#                         application-wide per-folder limit
 # user_agent, referrer    override the application-wide values
 # default_headers         headers sent with every download of this folder
 

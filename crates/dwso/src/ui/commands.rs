@@ -1,4 +1,4 @@
-use crate::app::config::{Config, DEFAULT_FOLDER_NAME, Folder};
+use crate::app::config::{Config, DEFAULT_FOLDER_NAME, Folder, Gui};
 use crate::app::referrer::Referrer;
 use crate::app::state::AppState;
 use crate::download::{manager::DownloadManager, task::DownloadTask};
@@ -63,6 +63,11 @@ pub enum Command {
     },
     UpdateDefaultDirectory {
         value: std::path::PathBuf,
+    },
+    /// Replaces the whole `[gui]` table. Nothing is refused: an unknown choice
+    /// or a size out of range is corrected where it is used.
+    UpdateGui {
+        gui: Gui,
     },
 
     // Folder-level settings
@@ -158,6 +163,10 @@ pub enum CommandError {
     /// A default download directory edit resolved to an empty (or
     /// whitespace-only) value.
     EmptyDefaultDirectory,
+    /// A folder save path edit resolved to an empty (or whitespace-only)
+    /// value. A file that already holds one still loads: it means the default
+    /// directory.
+    EmptyFolderSavePath,
     /// A folder name edit collided with another folder's display name.
     DuplicateFolderName {
         name: String,
@@ -166,6 +175,12 @@ pub enum CommandError {
     DefaultFolderRename,
     /// An attempt to delete the protected default folder.
     DefaultFolderDelete,
+    /// A folder was kept because some of its downloads could not be removed
+    /// (another operation holds them). The others are already removed and
+    /// can be undone.
+    FolderBusy {
+        count: usize,
+    },
     StartDownload {
         error: String,
     },
@@ -212,6 +227,7 @@ impl std::fmt::Display for CommandError {
             CommandError::EmptyDefaultDirectory => {
                 write!(f, "Default download directory cannot be empty")
             }
+            CommandError::EmptyFolderSavePath => write!(f, "Folder save path cannot be empty"),
             CommandError::DuplicateFolderName { name } => {
                 write!(f, "A folder named '{name}' already exists")
             }
@@ -221,6 +237,10 @@ impl std::fmt::Display for CommandError {
             CommandError::DefaultFolderDelete => {
                 write!(f, "Cannot delete the default folder")
             }
+            CommandError::FolderBusy { count } => write!(
+                f,
+                "The folder was kept because {count} download(s) are busy; try again"
+            ),
             CommandError::StartDownload { error } => write!(f, "Failed to start download: {error}"),
             CommandError::PauseDownload { error } => write!(f, "Failed to pause download: {error}"),
             CommandError::RemoveDownload { error } => {
@@ -270,15 +290,197 @@ impl CommandResponse {
 /// pipe's `config_set` uses, so a save after a failed load is refused here too.
 async fn commit_config_edit(
     state: &AppState,
+    manager: &DownloadManager,
     edit: impl FnOnce(&mut Config) -> Result<(), CommandError>,
 ) -> Result<(), CommandError> {
     update_config_with(
         state,
+        manager,
         edit,
         |error| CommandError::ValidationFailed { error },
         |error| CommandError::SaveConfig { error },
     )
     .await
+}
+
+/// Changes `config` as `command` says, with the checks of that command. Every
+/// `Update*` and `Set*` command of the settings is applied here, by
+/// `handle_command` for one command and by `Session::apply_settings` for a
+/// whole draft on one copy of the config. A folder id that is not in the
+/// config is refused. The language is only stored here; switching the
+/// translator is up to the caller, after the config was saved.
+pub fn edit_config(config: &mut Config, command: &Command) -> Result<(), CommandError> {
+    edit_config_with(config, command, Names::Now)
+}
+
+/// When a folder rename looks at the names of the other folders.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Names {
+    /// At once: a name that another folder has now is taken. This is the rule
+    /// of one rename at a time, as the text interface and the pipe make them.
+    Now,
+    /// Not at all: the caller applies a whole draft and checks the names that
+    /// the folders end with, so that a chain or a swap of names is not refused
+    /// by the order of its renames.
+    Later,
+}
+
+/// [`edit_config`], with the choice of when a rename checks the names.
+pub fn edit_config_with(
+    config: &mut Config,
+    command: &Command,
+    names: Names,
+) -> Result<(), CommandError> {
+    match command {
+        Command::UpdateMaxConcurrent { value } => config.download.max_concurrent = *value,
+        Command::UpdateMaxConcurrentPerFolder { value } => {
+            config.download.max_concurrent_per_folder = *value;
+        }
+        Command::UpdateMaxActiveFolders { value } => {
+            config.download.parallel_folder_count = *value;
+        }
+        Command::UpdateRetryCount { value } => config.download.retry_count = *value,
+        Command::UpdateScriptsEnabled { value } => config.scripts.enabled = *value,
+        Command::UpdateSkipDownloadPreview { value } => {
+            config.general.skip_download_preview = *value;
+        }
+        Command::UpdateLanguage { value } => config.general.language = value.clone(),
+        Command::UpdateUserAgent { value } => config.download.user_agent = value.clone(),
+        Command::UpdateReferrer { referrer } => config.download.referrer = referrer.clone(),
+        Command::UpdateDefaultDirectory { value } => {
+            if value.to_string_lossy().trim().is_empty() {
+                return Err(CommandError::EmptyDefaultDirectory);
+            }
+            config.download.default_directory = value.clone();
+        }
+        Command::UpdateGui { gui } => config.gui = gui.clone(),
+        Command::UpdateFolderName { folder_id, value } => {
+            let new_name = value.trim();
+            if new_name.is_empty() {
+                return Err(CommandError::EmptyFolderName);
+            }
+            // The default folder's name is what config load uses to find it
+            // (`Config::is_default_folder`); renaming it away would make load
+            // recreate a second folder named "default" on the next start. Setting
+            // it to its current name (no-op) is fine and must not error, since
+            // e.g. re-submitting an unchanged field should not be a rejection.
+            if config.is_default_folder(folder_id) && new_name != DEFAULT_FOLDER_NAME {
+                return Err(CommandError::DefaultFolderRename);
+            }
+            if names == Names::Now
+                && config
+                    .folders
+                    .iter()
+                    .any(|(id, f)| id != folder_id && f.name == new_name)
+            {
+                return Err(CommandError::DuplicateFolderName {
+                    name: new_name.to_string(),
+                });
+            }
+            folder_mut(config, folder_id)?.name = new_name.to_string();
+        }
+        Command::UpdateFolderSavePath { folder_id, value } => {
+            // A blank path is refused here, not when a file is read: a file that
+            // holds one still loads, and means the default directory.
+            if value.to_string_lossy().trim().is_empty() {
+                return Err(CommandError::EmptyFolderSavePath);
+            }
+            folder_mut(config, folder_id)?.save_path = value.clone();
+        }
+        Command::UpdateFolderMaxConcurrent { folder_id, value } => {
+            folder_mut(config, folder_id)?.max_concurrent = *value;
+        }
+        Command::UpdateFolderUserAgent { folder_id, value } => {
+            folder_mut(config, folder_id)?.user_agent = value.clone();
+        }
+        Command::UpdateFolderReferrer {
+            folder_id,
+            referrer,
+        } => folder_mut(config, folder_id)?.referrer = referrer.clone(),
+        Command::UpdateFolderAutoDateDirectory { folder_id, value } => {
+            folder_mut(config, folder_id)?.auto_date_directory = *value;
+        }
+        Command::UpdateFolderAutoStartDownloads { folder_id, value } => {
+            folder_mut(config, folder_id)?.auto_start_downloads = *value;
+        }
+        Command::UpdateFolderPreventDuplicateUrl { folder_id, value } => {
+            folder_mut(config, folder_id)?.prevent_duplicate_url = *value;
+        }
+        Command::UpdateFolderScriptsEnabled { folder_id, value } => {
+            folder_mut(config, folder_id)?.scripts_enabled = *value;
+        }
+        Command::SetScriptFileEnabled { filename, enabled } => {
+            config.scripts.files.insert(filename.clone(), *enabled);
+        }
+        Command::SetFolderScriptFileOverride {
+            folder_id,
+            filename,
+            value,
+        } => {
+            let folder = folder_mut(config, folder_id)?;
+            match value {
+                Some(enabled) => {
+                    folder
+                        .script_files
+                        .get_or_insert_with(BTreeMap::new)
+                        .insert(filename.clone(), *enabled);
+                }
+                None => {
+                    if let Some(script_files) = folder.script_files.as_mut() {
+                        script_files.remove(filename);
+                        // An empty map means "inherit everything", the same
+                        // state as no map.
+                        if script_files.is_empty() {
+                            folder.script_files = None;
+                        }
+                    }
+                }
+            }
+        }
+        // Not an edit of a setting. Listed one by one, so that a new command
+        // has to be put on one side or the other.
+        Command::AddDownload { .. }
+        | Command::StartDownload { .. }
+        | Command::PauseDownload { .. }
+        | Command::GetDownloads
+        | Command::RemoveDownload { .. }
+        | Command::ChangeFolder { .. }
+        | Command::GetConfig
+        | Command::UpdateConfig { .. }
+        | Command::CreateFolder
+        | Command::DeleteFolder { .. }
+        | Command::ToggleScriptFile { .. }
+        | Command::ToggleFolderScriptFile { .. }
+        | Command::ReloadScripts
+        | Command::ReloadConfig => return Err(CommandError::InvalidConfig),
+    }
+    Ok(())
+}
+
+fn folder_mut<'a>(config: &'a mut Config, folder_id: &str) -> Result<&'a mut Folder, CommandError> {
+    config
+        .folders
+        .get_mut(folder_id)
+        .ok_or_else(|| CommandError::FolderNotFound {
+            folder: folder_id.to_string(),
+        })
+}
+
+/// Applies a settings command to the shared config, saved and validated like
+/// every edit.
+async fn edit(
+    state: &AppState,
+    manager: &DownloadManager,
+    command: &Command,
+) -> Result<(), CommandError> {
+    commit_config_edit(state, manager, |config| edit_config(config, command)).await
+}
+
+fn edit_response(result: Result<(), CommandError>, data: serde_json::Value) -> CommandResponse {
+    match result {
+        Ok(()) => CommandResponse::Success { data },
+        Err(e) => CommandResponse::Error(e),
+    }
 }
 
 pub async fn handle_command(
@@ -372,7 +574,7 @@ pub async fn handle_command(
                 Ok(c) => c,
                 Err(_) => return CommandResponse::Error(CommandError::InvalidConfig),
             };
-            match commit_config_edit(&state, |cfg| {
+            match commit_config_edit(&state, &download_manager, |cfg| {
                 // Find the previous default folder's id (if any) before it is
                 // overwritten, so a replacement that renames or drops it away
                 // (leaving no folder named `DEFAULT_FOLDER_NAME`, or leaving that
@@ -415,329 +617,102 @@ pub async fn handle_command(
             }
         }
 
-        Command::UpdateMaxConcurrent { value } => {
-            match commit_config_edit(&state, |config| {
-                config.download.max_concurrent = value;
-                Ok(())
-            })
-            .await
-            {
-                Ok(()) => {
-                    // Applies live: no restart needed, unlike the other
-                    // download-limit fields (the manager rebuilds its
-                    // per-folder queues only at startup).
-                    download_manager.set_max_concurrent(value as usize).await;
-                    CommandResponse::Success {
-                        data: serde_json::json!({"status": "ok", "value": value}),
-                    }
-                }
-                Err(e) => CommandResponse::Error(e),
+        Command::UpdateMaxConcurrent { ref value } => edit_response(
+            edit(&state, &download_manager, &command).await,
+            serde_json::json!({"status": "ok", "value": value}),
+        ),
+        Command::UpdateMaxConcurrentPerFolder { ref value } => edit_response(
+            edit(&state, &download_manager, &command).await,
+            serde_json::json!({"status": "ok", "value": value}),
+        ),
+        Command::UpdateMaxActiveFolders { ref value } => edit_response(
+            edit(&state, &download_manager, &command).await,
+            serde_json::json!({"status": "ok", "value": value}),
+        ),
+        Command::UpdateRetryCount { ref value } => edit_response(
+            edit(&state, &download_manager, &command).await,
+            serde_json::json!({"status": "ok", "value": value}),
+        ),
+        Command::UpdateScriptsEnabled { ref value } => edit_response(
+            edit(&state, &download_manager, &command).await,
+            serde_json::json!({"status": "ok", "value": value}),
+        ),
+        Command::UpdateSkipDownloadPreview { ref value } => edit_response(
+            edit(&state, &download_manager, &command).await,
+            serde_json::json!({"status": "ok", "value": value}),
+        ),
+        Command::UpdateLanguage { ref value } => {
+            let result = edit(&state, &download_manager, &command).await;
+            if result.is_ok() {
+                i18n::init(value, Some(&state.config_dir.locales_dir()));
+                // The save signalled before the switch, so a snapshot taken
+                // then still holds the old translator.
+                state.changed.notify_one();
             }
+            edit_response(result, serde_json::json!({"status": "ok", "value": value}))
         }
-
-        Command::UpdateMaxConcurrentPerFolder { value } => {
-            match commit_config_edit(&state, |config| {
-                config.download.max_concurrent_per_folder = value;
-                Ok(())
-            })
-            .await
-            {
-                Ok(()) => CommandResponse::Success {
-                    data: serde_json::json!({"status": "ok", "value": value}),
-                },
-                Err(e) => CommandResponse::Error(e),
-            }
+        Command::UpdateUserAgent { ref value } => edit_response(
+            edit(&state, &download_manager, &command).await,
+            serde_json::json!({"status": "ok", "value": value}),
+        ),
+        Command::UpdateReferrer { .. } => edit_response(
+            edit(&state, &download_manager, &command).await,
+            serde_json::json!({"status": "ok"}),
+        ),
+        Command::UpdateDefaultDirectory { ref value } => edit_response(
+            edit(&state, &download_manager, &command).await,
+            serde_json::json!({"status": "ok", "value": value}),
+        ),
+        Command::UpdateGui { .. } => edit_response(
+            edit(&state, &download_manager, &command).await,
+            serde_json::json!({"status": "ok"}),
+        ),
+        Command::UpdateFolderName {
+            ref folder_id,
+            ref value,
+        } => edit_response(
+            edit(&state, &download_manager, &command).await,
+            serde_json::json!({"status": "ok", "folder_id": folder_id, "value": value.trim()}),
+        ),
+        Command::UpdateFolderSavePath { ref folder_id, .. }
+        | Command::UpdateFolderUserAgent { ref folder_id, .. }
+        | Command::UpdateFolderReferrer { ref folder_id, .. } => edit_response(
+            edit(&state, &download_manager, &command).await,
+            serde_json::json!({"status": "ok", "folder_id": folder_id}),
+        ),
+        Command::UpdateFolderMaxConcurrent {
+            ref folder_id,
+            ref value,
+        } => edit_response(
+            edit(&state, &download_manager, &command).await,
+            serde_json::json!({"status": "ok", "folder_id": folder_id, "value": value}),
+        ),
+        Command::UpdateFolderAutoDateDirectory {
+            ref folder_id,
+            ref value,
         }
-
-        Command::UpdateMaxActiveFolders { value } => {
-            match commit_config_edit(&state, |config| {
-                config.download.parallel_folder_count = value;
-                Ok(())
-            })
-            .await
-            {
-                Ok(()) => CommandResponse::Success {
-                    data: serde_json::json!({"status": "ok", "value": value}),
-                },
-                Err(e) => CommandResponse::Error(e),
-            }
+        | Command::UpdateFolderAutoStartDownloads {
+            ref folder_id,
+            ref value,
         }
-
-        Command::UpdateRetryCount { value } => {
-            match commit_config_edit(&state, |config| {
-                config.download.retry_count = value;
-                Ok(())
-            })
-            .await
-            {
-                Ok(()) => CommandResponse::Success {
-                    data: serde_json::json!({"status": "ok", "value": value}),
-                },
-                Err(e) => CommandResponse::Error(e),
-            }
-        }
-
-        Command::UpdateScriptsEnabled { value } => {
-            match commit_config_edit(&state, |config| {
-                config.scripts.enabled = value;
-                Ok(())
-            })
-            .await
-            {
-                Ok(()) => CommandResponse::Success {
-                    data: serde_json::json!({"status": "ok", "value": value}),
-                },
-                Err(e) => CommandResponse::Error(e),
-            }
-        }
-        Command::UpdateSkipDownloadPreview { value } => {
-            match commit_config_edit(&state, |config| {
-                config.general.skip_download_preview = value;
-                Ok(())
-            })
-            .await
-            {
-                Ok(()) => CommandResponse::Success {
-                    data: serde_json::json!({"status": "ok", "value": value}),
-                },
-                Err(e) => CommandResponse::Error(e),
-            }
-        }
-        Command::UpdateLanguage { value } => {
-            match commit_config_edit(&state, |config| {
-                config.general.language = value.clone();
-                Ok(())
-            })
-            .await
-            {
-                Ok(()) => {
-                    i18n::init(&value, Some(&state.config_dir.locales_dir()));
-                    CommandResponse::Success {
-                        data: serde_json::json!({"status": "ok", "value": value}),
-                    }
-                }
-                Err(e) => CommandResponse::Error(e),
-            }
-        }
-
-        Command::UpdateUserAgent { value } => {
-            match commit_config_edit(&state, |config| {
-                config.download.user_agent = value.clone();
-                Ok(())
-            })
-            .await
-            {
-                Ok(()) => CommandResponse::Success {
-                    data: serde_json::json!({"status": "ok", "value": value}),
-                },
-                Err(e) => CommandResponse::Error(e),
-            }
-        }
-
-        Command::UpdateReferrer { referrer } => {
-            match commit_config_edit(&state, |config| {
-                config.download.referrer = referrer;
-                Ok(())
-            })
-            .await
-            {
-                Ok(()) => CommandResponse::ok(),
-                Err(e) => CommandResponse::Error(e),
-            }
-        }
-
-        Command::UpdateDefaultDirectory { value } => {
-            if value.to_string_lossy().trim().is_empty() {
-                return CommandResponse::Error(CommandError::EmptyDefaultDirectory);
-            }
-
-            match commit_config_edit(&state, |config| {
-                config.download.default_directory = value.clone();
-                Ok(())
-            })
-            .await
-            {
-                Ok(()) => CommandResponse::Success {
-                    data: serde_json::json!({"status": "ok", "value": value}),
-                },
-                Err(e) => CommandResponse::Error(e),
-            }
-        }
-
-        Command::UpdateFolderName { folder_id, value } => {
-            let new_name = value.trim().to_string();
-            if new_name.is_empty() {
-                return CommandResponse::Error(CommandError::EmptyFolderName);
-            }
-
-            let result = commit_config_edit(&state, |config| {
-                // The default folder's name is what config load uses to find it
-                // (`Config::is_default_folder`); renaming it away would make load
-                // recreate a second folder named "default" on the next start. Setting
-                // it to its current name (no-op) is fine and must not error, since
-                // e.g. re-submitting an unchanged field should not be a rejection.
-                if config.is_default_folder(&folder_id) && new_name != DEFAULT_FOLDER_NAME {
-                    return Err(CommandError::DefaultFolderRename);
-                }
-
-                if config
-                    .folders
-                    .iter()
-                    .any(|(id, f)| id.as_str() != folder_id.as_str() && f.name == new_name)
-                {
-                    return Err(CommandError::DuplicateFolderName {
-                        name: new_name.clone(),
-                    });
-                }
-
-                let folder = config.folders.entry(folder_id.clone()).or_default();
-                folder.name = new_name.clone();
-                Ok(())
-            })
-            .await;
-
-            match result {
-                Ok(()) => CommandResponse::Success {
-                    data: serde_json::json!({"status": "ok", "folder_id": folder_id, "value": new_name}),
-                },
-                Err(e) => CommandResponse::Error(e),
-            }
-        }
-
-        Command::UpdateFolderSavePath { folder_id, value } => {
-            let result = commit_config_edit(&state, |config| {
-                let folder = config.folders.entry(folder_id.clone()).or_default();
-                folder.save_path = value.clone();
-                Ok(())
-            })
-            .await;
-
-            match result {
-                Ok(()) => CommandResponse::Success {
-                    data: serde_json::json!({"status": "ok", "folder_id": folder_id}),
-                },
-                Err(e) => CommandResponse::Error(e),
-            }
-        }
-
-        Command::UpdateFolderMaxConcurrent { folder_id, value } => {
-            let result = commit_config_edit(&state, |config| {
-                let folder = config.folders.entry(folder_id.clone()).or_default();
-                folder.max_concurrent = value;
-                Ok(())
-            })
-            .await;
-
-            match result {
-                Ok(()) => CommandResponse::Success {
-                    data: serde_json::json!({"status": "ok", "folder_id": folder_id, "value": value}),
-                },
-                Err(e) => CommandResponse::Error(e),
-            }
-        }
-
-        Command::UpdateFolderUserAgent { folder_id, value } => {
-            let result = commit_config_edit(&state, |config| {
-                let folder = config.folders.entry(folder_id.clone()).or_default();
-                folder.user_agent = value.clone();
-                Ok(())
-            })
-            .await;
-
-            match result {
-                Ok(()) => CommandResponse::Success {
-                    data: serde_json::json!({"status": "ok", "folder_id": folder_id}),
-                },
-                Err(e) => CommandResponse::Error(e),
-            }
-        }
-
-        Command::UpdateFolderReferrer {
-            folder_id,
-            referrer,
-        } => {
-            let result = commit_config_edit(&state, |config| {
-                let folder = config.folders.entry(folder_id.clone()).or_default();
-                folder.referrer = referrer.clone();
-                Ok(())
-            })
-            .await;
-
-            match result {
-                Ok(()) => CommandResponse::Success {
-                    data: serde_json::json!({"status": "ok", "folder_id": folder_id}),
-                },
-                Err(e) => CommandResponse::Error(e),
-            }
-        }
-
-        Command::UpdateFolderAutoDateDirectory { folder_id, value } => {
-            let result = commit_config_edit(&state, |config| {
-                let folder = config.folders.entry(folder_id.clone()).or_default();
-                folder.auto_date_directory = value;
-                Ok(())
-            })
-            .await;
-
-            match result {
-                Ok(()) => CommandResponse::Success {
-                    data: serde_json::json!({"status": "ok", "folder_id": folder_id, "value": value}),
-                },
-                Err(e) => CommandResponse::Error(e),
-            }
-        }
-
-        Command::UpdateFolderAutoStartDownloads { folder_id, value } => {
-            let result = commit_config_edit(&state, |config| {
-                let folder = config.folders.entry(folder_id.clone()).or_default();
-                folder.auto_start_downloads = value;
-                Ok(())
-            })
-            .await;
-
-            match result {
-                Ok(()) => CommandResponse::Success {
-                    data: serde_json::json!({"status": "ok", "folder_id": folder_id, "value": value}),
-                },
-                Err(e) => CommandResponse::Error(e),
-            }
-        }
-
-        Command::UpdateFolderPreventDuplicateUrl { folder_id, value } => {
-            let result = commit_config_edit(&state, |config| {
-                let folder = config.folders.entry(folder_id.clone()).or_default();
-                folder.prevent_duplicate_url = value;
-                Ok(())
-            })
-            .await;
-
-            match result {
-                Ok(()) => CommandResponse::Success {
-                    data: serde_json::json!({"status": "ok", "folder_id": folder_id, "value": value}),
-                },
-                Err(e) => CommandResponse::Error(e),
-            }
-        }
-
-        Command::UpdateFolderScriptsEnabled { folder_id, value } => {
-            let result = commit_config_edit(&state, |config| {
-                let folder = config.folders.entry(folder_id.clone()).or_default();
-                folder.scripts_enabled = value;
-                Ok(())
-            })
-            .await;
-
-            match result {
-                Ok(()) => CommandResponse::Success {
-                    data: serde_json::json!({"status": "ok", "folder_id": folder_id, "value": value}),
-                },
-                Err(e) => CommandResponse::Error(e),
-            }
-        }
+        | Command::UpdateFolderPreventDuplicateUrl {
+            ref folder_id,
+            ref value,
+        } => edit_response(
+            edit(&state, &download_manager, &command).await,
+            serde_json::json!({"status": "ok", "folder_id": folder_id, "value": value}),
+        ),
+        Command::UpdateFolderScriptsEnabled {
+            ref folder_id,
+            ref value,
+        } => edit_response(
+            edit(&state, &download_manager, &command).await,
+            serde_json::json!({"status": "ok", "folder_id": folder_id, "value": value}),
+        ),
 
         Command::CreateFolder => {
             let new_folder_id = Config::generate_folder_id();
-            let result = commit_config_edit(&state, |config| {
+            let result = commit_config_edit(&state, &download_manager, |config| {
                 let mut counter = 1;
                 let mut display_name = format!("folder_{}", counter);
                 while config.folders.values().any(|f| f.name == display_name) {
@@ -765,7 +740,7 @@ pub async fn handle_command(
         }
 
         Command::DeleteFolder { folder_id } => {
-            let result = commit_config_edit(&state, |config| {
+            let result = commit_config_edit(&state, &download_manager, |config| {
                 if config.is_default_folder(&folder_id) {
                     return Err(CommandError::DefaultFolderDelete);
                 }
@@ -790,7 +765,7 @@ pub async fn handle_command(
         Command::ToggleScriptFile { filename } => {
             // Toggle the enabled status (default is true if not in map)
             let mut new_status = true;
-            let result = commit_config_edit(&state, |config| {
+            let result = commit_config_edit(&state, &download_manager, |config| {
                 let current_status = config.scripts.files.get(&filename).copied().unwrap_or(true);
                 new_status = !current_status;
                 config.scripts.files.insert(filename.clone(), new_status);
@@ -814,7 +789,7 @@ pub async fn handle_command(
             folder_id,
             filename,
         } => {
-            let result = commit_config_edit(&state, |config| {
+            let result = commit_config_edit(&state, &download_manager, |config| {
                 // Get application-level status first (before the mutable borrow)
                 let app_status = config.scripts.files.get(&filename).copied().unwrap_or(true);
 
@@ -860,71 +835,27 @@ pub async fn handle_command(
             }
         }
 
-        Command::SetScriptFileEnabled { filename, enabled } => {
-            let result = commit_config_edit(&state, |config| {
-                config.scripts.files.insert(filename.clone(), enabled);
-                Ok(())
-            })
-            .await;
-
-            match result {
-                Ok(()) => CommandResponse::Success {
-                    data: serde_json::json!({
-                        "status": "ok",
-                        "filename": filename,
-                        "enabled": enabled
-                    }),
-                },
-                Err(e) => CommandResponse::Error(e),
-            }
-        }
+        Command::SetScriptFileEnabled {
+            ref filename,
+            ref enabled,
+        } => edit_response(
+            edit(&state, &download_manager, &command).await,
+            serde_json::json!({"status": "ok", "filename": filename, "enabled": enabled}),
+        ),
 
         Command::SetFolderScriptFileOverride {
-            folder_id,
-            filename,
-            value,
-        } => {
-            let result = commit_config_edit(&state, |config| {
-                let folder = config.folders.get_mut(&folder_id).ok_or_else(|| {
-                    CommandError::FolderNotFound {
-                        folder: folder_id.clone(),
-                    }
-                })?;
-
-                match value {
-                    Some(enabled) => {
-                        folder
-                            .script_files
-                            .get_or_insert_with(BTreeMap::new)
-                            .insert(filename.clone(), enabled);
-                    }
-                    None => {
-                        if let Some(script_files) = folder.script_files.as_mut() {
-                            script_files.remove(&filename);
-                            // An empty map means "inherit everything", the same
-                            // state as no map.
-                            if script_files.is_empty() {
-                                folder.script_files = None;
-                            }
-                        }
-                    }
-                }
-                Ok(())
-            })
-            .await;
-
-            match result {
-                Ok(()) => CommandResponse::Success {
-                    data: serde_json::json!({
-                        "status": "ok",
-                        "folder_id": folder_id,
-                        "filename": filename,
-                        "value": value
-                    }),
-                },
-                Err(e) => CommandResponse::Error(e),
-            }
-        }
+            ref folder_id,
+            ref filename,
+            ref value,
+        } => edit_response(
+            edit(&state, &download_manager, &command).await,
+            serde_json::json!({
+                "status": "ok",
+                "folder_id": folder_id,
+                "filename": filename,
+                "value": value
+            }),
+        ),
 
         Command::ReloadScripts => {
             if state.script_sender.is_none() {
@@ -960,7 +891,10 @@ pub async fn handle_command(
                 &new_config.general.language,
                 Some(&state.config_dir.locales_dir()),
             );
-            *state.config.write().await = new_config;
+            let mut config = state.config.write().await;
+            *config = new_config;
+            download_manager.apply_limits(&config);
+            state.changed.notify_one();
             CommandResponse::ok()
         }
     }
@@ -971,6 +905,7 @@ mod tests {
     use super::*;
     use crate::app::referrer::ReferrerPolicy;
     use crate::download::manager::test_support::{TestEnv, test_manager};
+    use futures_util::FutureExt;
     use std::path::PathBuf;
 
     /// A temporary config directory, the state around `config`, and a manager.
@@ -1025,7 +960,7 @@ mod tests {
 
         succeed(Command::UpdateMaxConcurrent { value: 20 }, &state, &manager).await;
         assert_eq!(state.config.read().await.download.max_concurrent, 20);
-        assert_eq!(manager.get_max_concurrent().await, 20);
+        assert_eq!(manager.limits().total, 20);
     }
 
     #[tokio::test]
@@ -1103,6 +1038,47 @@ mod tests {
 
         let missing = error_of(set_folder("nope", None), &state, &manager).await;
         assert!(matches!(missing, CommandError::FolderNotFound { .. }));
+    }
+
+    #[tokio::test]
+    async fn a_blank_folder_save_path_is_refused_and_one_in_the_file_still_loads() {
+        let mut config = Config::default();
+        config
+            .folders
+            .insert("folder-1".to_string(), folder_named("Movies"));
+        let (env, state, manager) = fixture(config);
+        let set = |value: &str| Command::UpdateFolderSavePath {
+            folder_id: "folder-1".to_string(),
+            value: PathBuf::from(value),
+        };
+
+        // The TUI sends the text of its box as it is, so the command refuses
+        // it, and nothing of the config changes.
+        succeed(set("movies"), &state, &manager).await;
+        let file_before = std::fs::read(env.dir.config_file()).unwrap();
+        for blank in ["", "   "] {
+            let refused = error_of(set(blank), &state, &manager).await;
+            assert!(
+                matches!(refused, CommandError::EmptyFolderSavePath),
+                "{blank:?}: {refused:?}"
+            );
+        }
+        assert_eq!(
+            state.config.read().await.folders["folder-1"].save_path,
+            PathBuf::from("movies")
+        );
+        assert_eq!(std::fs::read(env.dir.config_file()).unwrap(), file_before);
+
+        // A file that holds an empty path is not refused when it is read: the
+        // folder takes the default directory, as it did before.
+        std::fs::write(
+            env.dir.config_file(),
+            "[download]\ndefault_directory = \"/data/dl\"\n\n[folders.abc]\nname = \"Abc\"\nsave_path = \"\"\n",
+        )
+        .unwrap();
+        let loaded = Config::load(&env.dir);
+        assert_eq!(loaded.load_error(), None);
+        assert_eq!(loaded.folders["abc"].save_path, PathBuf::from("/data/dl"));
     }
 
     #[tokio::test]
@@ -1334,6 +1310,39 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_folder_edit_for_an_unknown_id_is_refused_and_creates_nothing() {
+        let (env, state, manager) = fixture(Config::default());
+        let id = "missing_folder".to_string();
+        let commands = [
+            Command::UpdateFolderName {
+                folder_id: id.clone(),
+                value: "Name".to_string(),
+            },
+            Command::UpdateFolderSavePath {
+                folder_id: id.clone(),
+                value: PathBuf::from("dir"),
+            },
+            Command::UpdateFolderAutoStartDownloads {
+                folder_id: id.clone(),
+                value: true,
+            },
+            Command::UpdateFolderMaxConcurrent {
+                folder_id: id.clone(),
+                value: Some(1),
+            },
+        ];
+        for command in commands {
+            let refused = error_of(command.clone(), &state, &manager).await;
+            assert!(
+                matches!(&refused, CommandError::FolderNotFound { folder } if *folder == id),
+                "{command:?}: {refused:?}"
+            );
+        }
+        assert!(!state.config.read().await.folders.contains_key(&id));
+        assert!(!env.dir.config_file().exists());
+    }
+
+    #[tokio::test]
     #[serial_test::serial(i18n)]
     async fn reload_config_applies_the_file_and_keeps_state_on_errors() {
         let _restore = RestoreEnglish;
@@ -1349,10 +1358,13 @@ mod tests {
         let busy = error_of(Command::ReloadConfig, &state, &manager).await;
         assert!(matches!(busy, CommandError::ReloadActiveDownloads));
         assert_eq!(state.config.read().await.download.max_concurrent, 3);
+        assert!(state.changed.notified().now_or_never().is_none());
         drop(claim);
 
         succeed(Command::ReloadConfig, &state, &manager).await;
+        assert!(state.changed.notified().now_or_never().is_some());
         assert_eq!(state.config.read().await.download.max_concurrent, 5);
+        assert_eq!(manager.limits().total, 5);
         assert_eq!(state.config.read().await.general.language, "ja");
         assert_eq!(i18n::current().lang(), "ja");
 
@@ -1364,6 +1376,7 @@ mod tests {
             "got {broken:?}"
         );
         assert_eq!(state.config.read().await.download.max_concurrent, 5);
+        assert!(state.changed.notified().now_or_never().is_none());
 
         // No executor is running, so there is nothing to reload.
         let scripts = error_of(Command::ReloadScripts, &state, &manager).await;

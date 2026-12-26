@@ -39,9 +39,9 @@ impl ApplicationSettingsField {
     }
 
     /// Whether changing this field only takes effect after a restart.
-    /// `MaxConcurrent` applies live via `DownloadManager::set_max_concurrent`,
-    /// so it is not in this list; the others are read only at startup (the
-    /// manager and its per-folder queues are built once).
+    /// The three limits on concurrent downloads apply live through
+    /// `DownloadManager::apply_limits`, so they are not in this list; the others
+    /// are read only at startup.
     /// `ScriptsEnabled` is included because the script executor thread is
     /// only spawned when scripts are enabled at startup (`AppState::new_with_scripts`);
     /// turning it on later leaves `script_sender` `None` for the rest of the
@@ -51,13 +51,7 @@ impl ApplicationSettingsField {
     /// `download::manager`), never cached at startup, so an edit applies to
     /// the next download without a restart.
     pub fn requires_restart(&self) -> bool {
-        matches!(
-            self,
-            Self::RetryCount
-                | Self::MaxConcurrentPerFolder
-                | Self::MaxActiveFolders
-                | Self::ScriptsEnabled
-        )
+        matches!(self, Self::RetryCount | Self::ScriptsEnabled)
     }
 
     /// Get translation key for label
@@ -185,8 +179,6 @@ mod tests {
             restart,
             vec![
                 ApplicationSettingsField::RetryCount,
-                ApplicationSettingsField::MaxConcurrentPerFolder,
-                ApplicationSettingsField::MaxActiveFolders,
                 ApplicationSettingsField::ScriptsEnabled,
             ]
         );

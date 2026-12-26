@@ -1,7 +1,7 @@
 # Chrome bridge
 
 `dwso-bridge.exe` is a Chrome Native Messaging host that passes URLs from a
-browser extension to a running dwso (the TUI or the daemon). The setup steps
+browser extension to a running dwso (the window, the TUI or the daemon). The setup steps
 for the bundled extension are in its
 [README](../tools/chrome-extension/README.md) (`chrome-extension/README.md` in
 the release archive).

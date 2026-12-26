@@ -1,5 +1,6 @@
 [workspace]
 members = ["crates/*"]
+exclude = ["vendor"]
 resolver = "3"
 
 [workspace.package]
@@ -13,3 +14,7 @@ lto = true
 codegen-units = 1
 strip = true
 panic = "abort"
+
+# A copy that frees the graphics adapters it does not use; see vendor/README.md.
+[patch.crates-io]
+egui-wgpu = { path = "vendor/egui-wgpu" }

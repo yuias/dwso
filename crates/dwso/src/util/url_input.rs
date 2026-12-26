@@ -22,20 +22,24 @@ pub fn is_valid_download_url(text: &str) -> bool {
 ///
 /// The original text of each URL is kept; it is not re-serialized through
 /// `url::Url`, which would percent-encode range patterns such as `[1-10]`.
+///
+/// Stops at `MAX_URLS_PER_REGISTRATION + 1` URLs: the one beyond the limit
+/// lets the registration see that the input was cut and report it.
 pub fn parse_url_text(text: &str) -> Vec<String> {
     const WRAPPERS: &[char] = &['<', '>', '"', '\'', '(', ')'];
+    const STOP_AT: usize = MAX_URLS_PER_REGISTRATION + 1;
 
     let mut seen: HashSet<String> = HashSet::new();
     let mut out: Vec<String> = Vec::new();
 
     let mut push = |candidate: &str, out: &mut Vec<String>| {
-        if out.len() < MAX_URLS_PER_REGISTRATION && seen.insert(candidate.to_string()) {
+        if out.len() < STOP_AT && seen.insert(candidate.to_string()) {
             out.push(candidate.to_string());
         }
     };
 
     for raw_line in text.split('\n') {
-        if out.len() >= MAX_URLS_PER_REGISTRATION {
+        if out.len() >= STOP_AT {
             break;
         }
         let line = raw_line.strip_suffix('\r').unwrap_or(raw_line).trim();
@@ -226,11 +230,11 @@ mod tests {
     }
 
     #[test]
-    fn parse_stops_at_cap() {
+    fn parse_stops_one_url_past_the_registration_limit() {
         let text: String = (0..MAX_URLS_PER_REGISTRATION + 10)
             .map(|i| format!("https://example.com/{i}\n"))
             .collect();
-        assert_eq!(parse_url_text(&text).len(), MAX_URLS_PER_REGISTRATION);
+        assert_eq!(parse_url_text(&text).len(), MAX_URLS_PER_REGISTRATION + 1);
     }
 
     #[test]

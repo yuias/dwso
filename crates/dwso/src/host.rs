@@ -49,9 +49,9 @@ pub struct Host {
     /// is set, mutating requests are refused: the queue store will not save over
     /// the broken file, so an `ok` reply would promise a change that is lost.
     pub queue_load_error: Option<String>,
-    /// The folder selected in the TUI, when the TUI is the host. An `add` that
-    /// names no folder (the browser bridge sends none) goes there instead of
-    /// to the default folder.
+    /// The folder selected in the window or the TUI, when one of them is the
+    /// host. An `add` that names no folder (the browser bridge sends none) goes
+    /// there instead of to the default folder.
     pub selected_folder: Option<Arc<std::sync::Mutex<String>>>,
 }
 
@@ -228,10 +228,12 @@ async fn dispatch_status(host: &Host) -> ControlResponse {
 /// and lose a change.
 pub async fn update_config(
     state: &AppState,
+    manager: &DownloadManager,
     mutate: impl FnOnce(&mut Config) -> Result<(), Refusal>,
 ) -> Result<(), Refusal> {
     update_config_with(
         state,
+        manager,
         mutate,
         |message| (ControlErrorCode::InvalidInput, message),
         |message| {
@@ -248,6 +250,7 @@ pub async fn update_config(
 /// validation problems and `save_failed` wraps the save error, each as text.
 pub async fn update_config_with<E>(
     state: &AppState,
+    manager: &DownloadManager,
     mutate: impl FnOnce(&mut Config) -> Result<(), E>,
     invalid: impl FnOnce(String) -> E,
     save_failed: impl FnOnce(String) -> E,
@@ -267,11 +270,15 @@ pub async fn update_config_with<E>(
         return Err(save_failed(format!("{e:#}")));
     }
     *current = next;
+    // Under the config guard, so that two edits cannot apply their limits in the
+    // opposite order to the one they were saved in.
+    manager.apply_limits(&current);
+    state.changed.notify_one();
     Ok(())
 }
 
 async fn dispatch_config_set(key: String, value: String, host: &Host) -> ControlResponse {
-    let result = update_config(&host.state, |config| {
+    let result = update_config(&host.state, &host.manager, |config| {
         config
             .set_value(&key, &value)
             .map_err(|e| (ControlErrorCode::InvalidInput, format!("{e:#}")))
@@ -319,7 +326,7 @@ async fn dispatch_set_script_enabled(name: String, enabled: bool, host: &Host) -
         return invalid_input(format!("invalid script name: {name:?}"));
     }
     let dir = &host.state.config_dir;
-    let result = update_config(&host.state, |config| {
+    let result = update_config(&host.state, &host.manager, |config| {
         let path = dir.resolve_relative(&config.scripts.directory).join(&name);
         // Not `Path::is_file`: the loader skips symlinks, so a link is not a
         // script here either.
@@ -546,37 +553,36 @@ async fn dispatch_remove(id: Uuid, host: &Host) -> ControlResponse {
 }
 
 /// Starts every `Pending` and `Paused` task in scope (all folders, or one
-/// resolved folder). The manager's own start-all helpers take only `Pending`
-/// tasks; the control command also resumes paused ones.
+/// resolved folder), in the order of the line for download slots. The manager's
+/// `resume_all` takes only `Paused` and `Error` tasks; this command also starts
+/// pending ones.
 async fn dispatch_start_all(folder: Option<String>, host: &Host) -> ControlResponse {
     let folder_id = match resolve_optional_folder(&folder, host).await {
         Ok(f) => f,
         Err(refused) => return refusal(refused),
     };
-    let mut started = 0;
-    for task in host.manager.get_all_downloads().await {
-        if folder_id.as_deref().is_some_and(|f| task.folder_id != f)
-            || !matches!(
-                task.status,
-                DownloadStatus::Pending | DownloadStatus::Paused
-            )
-        {
-            continue;
-        }
-        let outcome = host
-            .manager
-            .start_download(
-                task.id,
-                host.state.script_sender.clone(),
-                host.state.config.clone(),
-            )
-            .await;
-        match outcome {
-            Ok(StartOutcome::Started) => started += 1,
-            Ok(_) => {}
-            Err(e) => tracing::warn!("Failed to start {}: {}", task.filename, e),
-        }
-    }
+    let tasks: Vec<DownloadTask> = host
+        .manager
+        .get_all_downloads()
+        .await
+        .into_iter()
+        .filter(|task| {
+            folder_id.as_deref().is_none_or(|f| task.folder_id == f)
+                && matches!(
+                    task.status,
+                    DownloadStatus::Pending | DownloadStatus::Paused
+                )
+        })
+        .collect();
+    let started = host
+        .manager
+        .start_in_line_order(
+            tasks,
+            host.state.script_sender.clone(),
+            host.state.config.clone(),
+        )
+        .await
+        .started;
     ok(format!("Started {started} download(s)"))
 }
 
@@ -798,8 +804,12 @@ impl ControlHandler for Host {
         Box::pin(async move {
             // `save_to_store` takes the save lock itself, which orders this
             // save against the periodic and the final one.
-            if needs_save && let Err(e) = self.manager.save_to_store().await {
-                tracing::error!("Failed to save queue after control request: {e:#}");
+            if needs_save {
+                if let Err(e) = self.manager.save_to_store().await {
+                    tracing::error!("Failed to save queue after control request: {e:#}");
+                }
+                // The queue changed in memory whether or not the save worked.
+                self.state.changed.notify_one();
             }
             if is_shutdown {
                 self.shutdown.notify_one();
@@ -814,6 +824,7 @@ mod tests {
     use crate::app::config::Folder;
     use crate::download::manager::ManagerSettings;
     use crate::download::manager::test_support::{TestEnv, mount_user_filename_server};
+    use crate::download::slots::Limits;
     use crate::script::executor::ScriptRequest;
     use std::sync::mpsc;
 
@@ -1011,6 +1022,47 @@ mod tests {
         host.after_response(&add, &reply).await;
         let saved = std::fs::read_to_string(&queue_file).expect("queue.json written");
         assert!(saved.contains(&id.to_string()), "{saved}");
+    }
+
+    /// Whether `changed` holds a permit; asking takes it.
+    fn take_changed(host: &Host) -> bool {
+        use futures_util::FutureExt;
+        host.state.changed.notified().now_or_never().is_some()
+    }
+
+    #[tokio::test]
+    async fn a_change_without_an_engine_event_signals_the_front_end() {
+        let (_env, host) = fixture();
+        assert!(!take_changed(&host));
+
+        // A mutating request that was answered with an error changed nothing.
+        let remove = ControlRequest::Remove { id: Uuid::new_v4() };
+        let resp = dispatch(remove.clone(), &host).await;
+        host.after_response(&remove, &resp).await;
+        assert!(!take_changed(&host));
+
+        let add = add_request("https://example.com/f.zip");
+        let resp = dispatch(add.clone(), &host).await;
+        host.after_response(&add, &resp).await;
+        assert!(take_changed(&host));
+
+        // A refused edit is not applied, so nothing is shown differently.
+        let bad = ControlRequest::ConfigSet {
+            key: "no.such.key".to_string(),
+            value: "1".to_string(),
+        };
+        assert_error(dispatch(bad, &host).await, ControlErrorCode::InvalidInput);
+        assert!(!take_changed(&host));
+
+        let good = ControlRequest::ConfigSet {
+            key: "download.max_concurrent".to_string(),
+            value: "7".to_string(),
+        };
+        let resp = dispatch(good.clone(), &host).await;
+        assert!(matches!(resp, ControlResponse::Ok { .. }), "{resp:?}");
+        // Not a mutating request, so `after_response` adds nothing: the edit
+        // itself signals.
+        assert!(take_changed(&host));
     }
 
     // `notify_one` stores a permit even before anyone waits, so `notified()`
@@ -1284,6 +1336,60 @@ mod tests {
         let (_env, host) = fixture();
         let resp = dispatch(ControlRequest::StartAll { folder: None }, &host).await;
         assert_eq!(resp, ok("Started 0 download(s)"));
+    }
+
+    /// `start-all` starts in the order the downloads were added across folders,
+    /// not folder by folder: with one slot, the download added first holds it
+    /// although its folder sorts after the other one.
+    #[tokio::test]
+    async fn dispatch_start_all_follows_the_order_of_the_line() {
+        use wiremock::matchers::any;
+        use wiremock::{Mock, ResponseTemplate};
+
+        let server = wiremock::MockServer::start().await;
+        Mock::given(any())
+            .respond_with(ResponseTemplate::new(200).set_delay(Duration::from_secs(30)))
+            .mount(&server)
+            .await;
+        let settings = ManagerSettings {
+            limits: Limits {
+                total: 1,
+                ..Limits::default()
+            },
+            ..ManagerSettings::default()
+        };
+        let (env, host) = fixture_with(|_| {}, settings);
+        let base = chrono::Utc::now();
+        let mut ids = Vec::new();
+        for (folder, age) in [("folder-b", 0), ("folder-a", 1)] {
+            let mut task = task_with_status(&env, DownloadStatus::Pending);
+            task.url = format!("{}/{folder}", server.uri());
+            task.folder_id = folder.to_string();
+            task.created_at = base + chrono::Duration::seconds(age);
+            ids.push(task.id);
+            host.manager.add_download(task).await;
+        }
+
+        let resp = dispatch(ControlRequest::StartAll { folder: None }, &host).await;
+        assert_eq!(resp, ok("Started 2 download(s)"));
+
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
+        let mut started = Vec::new();
+        while started.iter().all(|has| !has) {
+            assert!(
+                tokio::time::Instant::now() < deadline,
+                "no download got the slot"
+            );
+            tokio::time::sleep(Duration::from_millis(20)).await;
+            started.clear();
+            for id in &ids {
+                let task = host.manager.get_by_id(*id).await.unwrap();
+                started.push(task.started_at.is_some());
+            }
+        }
+        assert_eq!(started, [true, false]);
+
+        host.manager.pause_all().await;
     }
 
     #[tokio::test]
@@ -1776,6 +1882,8 @@ mod tests {
         // The change reached the file in the injected config directory.
         assert!(env.dir.config_file().exists());
         assert_eq!(Config::load(&env.dir).download.max_concurrent, 7);
+        // The running manager uses the new limit without a restart.
+        assert_eq!(host.manager.limits().total, 7);
 
         let resp = dispatch(
             ControlRequest::ConfigGet {

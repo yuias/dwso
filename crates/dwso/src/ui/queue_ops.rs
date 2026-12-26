@@ -3,7 +3,9 @@
 //! when to persist, because they know whether a batch is complete.
 
 use crate::app::state::AppState;
-use crate::download::enqueue::{EnqueueOptions, EnqueueOutcome, build_task, enqueue};
+use crate::download::enqueue::{
+    EnqueueOptions, EnqueueOutcome, build_task, enqueue, resolve_target_folder,
+};
 use crate::download::manager::{DownloadManager, StartOutcome};
 use crate::download::task::{DownloadStatus, DownloadTask};
 use uuid::Uuid;
@@ -15,13 +17,16 @@ pub struct OpReport {
     pub affected: usize,
     /// Targets skipped because another operation held their claim.
     pub busy: usize,
-    /// Targets whose start was refused (folder limit, circuit breaker, ...).
+    /// Targets whose start was refused (circuit breaker, ...).
     pub failed: usize,
+    /// Targets that were not added again (undo), because the queue holds the
+    /// same URL.
+    pub refused: usize,
 }
 
 /// Start or pause `targets`, decided by `reference` (the focused row).
 ///
-/// If the reference is in flight (downloading, waiting for a permit, in retry
+/// If the reference is in flight (downloading, waiting for a slot, in retry
 /// backoff or mid-start), in-flight targets are paused in one batch so N busy
 /// targets wait one claim-wait budget in total, not N budgets. Otherwise the
 /// targets in Pending/Paused/Error are started. A busy claim or a refused
@@ -161,6 +166,10 @@ fn restored_status(status: DownloadStatus) -> DownloadStatus {
 /// created for it. `affected` counts tasks that were added again; a task
 /// refused as a duplicate is not counted and keeps its history entry, and a
 /// refused auto-start counts as `failed` while the task stays queued.
+///
+/// A task whose folder no longer exists goes to the default folder, because
+/// no list shows the queue of an unknown folder. Its save path and headers
+/// stay as they were.
 pub async fn restore_tasks(
     manager: &DownloadManager,
     state: &AppState,
@@ -169,10 +178,18 @@ pub async fn restore_tasks(
     let mut report = OpReport::default();
     for mut task in batch {
         let id = task.id;
+        {
+            let config = state.config.read().await;
+            if !config.folders.contains_key(&task.folder_id)
+                && let Ok(default_folder) = resolve_target_folder(&config, None)
+            {
+                task.folder_id = default_folder;
+            }
+        }
         let folder_id = task.folder_id.clone();
         task.status = restored_status(task.status);
         match enqueue(manager, state, task, false, true).await {
-            EnqueueOutcome::Duplicate => {}
+            EnqueueOutcome::Duplicate => report.refused += 1,
             EnqueueOutcome::Added {
                 started,
                 start_error,
@@ -202,27 +219,18 @@ pub async fn restore_tasks(
     report
 }
 
-/// Folder "Delete all": remove every task of `folder_id` without writing
-/// history and without an undo batch.
-pub async fn delete_folder_tasks(manager: &DownloadManager, folder_id: &str) -> OpReport {
-    let mut report = OpReport::default();
+/// Folder "Delete all": [`delete_tasks`] over every task of `folder_id`.
+pub async fn delete_folder_tasks(
+    manager: &DownloadManager,
+    folder_id: &str,
+) -> (Vec<DownloadTask>, OpReport) {
     let ids: Vec<Uuid> = manager
         .get_folder_downloads(folder_id)
         .await
         .iter()
         .map(|t| t.id)
         .collect();
-    for (id, result) in ids.iter().copied().zip(manager.remove_many(&ids).await) {
-        match result {
-            Ok(Some(_)) => report.affected += 1,
-            Ok(None) => {}
-            Err(e) => {
-                tracing::warn!("Failed to remove download {}: {}", id, e);
-                report.busy += 1;
-            }
-        }
-    }
-    report
+    delete_tasks(manager, &ids).await
 }
 
 /// URLs to register in one go.
@@ -287,27 +295,20 @@ pub async fn add_urls(manager: &DownloadManager, state: &AppState, req: AddReque
 }
 
 /// Open `path` in the platform file manager. Spawns and returns; the child is
-/// not waited for.
-pub fn open_in_file_manager(path: &std::path::Path) {
+/// not waited for. The caller checks that `path` is a folder: Explorer opens
+/// another folder for a path that does not exist.
+pub fn open_in_file_manager(path: &std::path::Path) -> std::io::Result<()> {
     #[cfg(target_os = "windows")]
-    {
-        let _ = std::process::Command::new("explorer")
-            .arg(path.to_string_lossy().to_string())
-            .spawn();
-    }
+    let program = "explorer";
     #[cfg(target_os = "macos")]
-    {
-        let _ = std::process::Command::new("open")
-            .arg(path.to_string_lossy().to_string())
-            .spawn();
-    }
+    let program = "open";
     #[cfg(target_os = "linux")]
-    {
-        let _ = std::process::Command::new("xdg-open")
-            .arg(path.to_string_lossy().to_string())
-            .spawn();
-    }
+    let program = "xdg-open";
+    std::process::Command::new(program)
+        .arg(path.to_string_lossy().to_string())
+        .spawn()?;
     tracing::info!("Opening folder: {}", path.display());
+    Ok(())
 }
 
 #[cfg(test)]
@@ -495,7 +496,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn delete_folder_tasks_removes_all_without_history() {
+    async fn delete_folder_tasks_is_one_batch_with_history() {
         let (_env, state, manager) = fixture(false);
         let added = add_urls(
             &manager,
@@ -504,7 +505,7 @@ mod tests {
         )
         .await;
 
-        let report = delete_folder_tasks(&manager, FOLDER).await;
+        let (batch, report) = delete_folder_tasks(&manager, FOLDER).await;
 
         assert_eq!(
             report,
@@ -513,9 +514,47 @@ mod tests {
                 ..Default::default()
             }
         );
+        assert_eq!(batch.len(), 2);
         assert!(manager.get_folder_downloads(FOLDER).await.is_empty());
+        for id in &added.added {
+            let entry = manager.get_history_item(*id).await.expect("in history");
+            assert_eq!(entry.status, DownloadStatus::Deleted);
+        }
+    }
+
+    #[tokio::test]
+    async fn restore_moves_a_task_of_a_missing_folder_to_the_default_folder() {
+        let (_env, state, manager) = fixture(false);
+        // The default folder is found by its name, not by the key "default".
+        state.config.write().await.folders.insert(
+            "default_key".to_string(),
+            Folder {
+                name: crate::app::config::DEFAULT_FOLDER_NAME.to_string(),
+                auto_start_downloads: false,
+                ..Folder::default()
+            },
+        );
+        let mut request = request(&["https://example.com/a.bin"]);
+        request.options = EnqueueOptions {
+            referrer: Some("https://ref.example/".to_string()),
+            ..EnqueueOptions::default()
+        };
+        let added = add_urls(&manager, &state, request).await;
+        let (batch, _) = delete_folder_tasks(&manager, FOLDER).await;
+        state.config.write().await.folders.remove(FOLDER);
+
+        let report = restore_tasks(&manager, &state, batch).await;
+
+        assert_eq!(report.affected, 1);
+        let task = manager.get_by_id(added.added[0]).await.expect("restored");
+        assert_eq!(task.folder_id, "default_key");
+        assert_eq!(task.save_path, PathBuf::from("folder-default-dir"));
+        assert_eq!(
+            task.headers.get("Referer").map(String::as_str),
+            Some("https://ref.example/")
+        );
+        assert_eq!(manager.get_folder_downloads("default_key").await.len(), 1);
         assert_eq!(manager.history_len().await, 0);
-        assert!(manager.get_by_id(added.added[0]).await.is_none());
     }
 
     #[tokio::test]

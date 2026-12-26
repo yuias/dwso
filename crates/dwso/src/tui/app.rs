@@ -1,16 +1,18 @@
 use super::events::TuiEvent;
 use super::state::{DeleteTarget, DetailsPosition, FocusPane, TuiState, UiMode};
+use crate::app::console;
 use crate::app::hosted::{self, HostedCore};
 use crate::app::keybindings::{KeyAction, KeyContext};
 use crate::cli;
 use crate::download::task::DownloadStatus;
+use crate::host::Refused;
 use crate::paths::ConfigDir;
 use crate::ui::command_i18n::localize_command_error;
 use crate::ui::item_edit;
 use crate::ui::queue_ops;
 use crate::ui::session::{Outcome, Session};
 use crate::util::i18n;
-use anyhow::Result;
+use anyhow::{Context, Result};
 use crossterm::ExecutableCommand;
 use crossterm::event::{DisableBracketedPaste, EnableBracketedPaste};
 use crossterm::event::{DisableMouseCapture, EnableMouseCapture};
@@ -2365,8 +2367,10 @@ impl TuiApp {
             }
             ContextMenuAction::OpenFolder => {
                 // Open download folder in file explorer
-                if let Some(task) = self.state.get_selected_download() {
-                    queue_ops::open_in_file_manager(&task.save_path);
+                if let Some(task) = self.state.get_selected_download()
+                    && let Err(e) = queue_ops::open_in_file_manager(&task.save_path)
+                {
+                    tracing::warn!("Failed to open {}: {e}", task.save_path.display());
                 }
                 self.state.ui_mode = UiMode::Normal;
             }
@@ -2506,7 +2510,7 @@ impl TuiApp {
     /// Toggle download (start/pause) - supports multi-selection
     async fn toggle_download(&mut self) -> Result<()> {
         // Use the current item's in-flight state (downloading, waiting for a
-        // permit, in retry backoff, or mid-start) as the reference to decide
+        // slot, in retry backoff, or mid-start) as the reference to decide
         // start vs pause.
         let reference_id = self.state.get_selected_download().map(|t| t.id);
 
@@ -2654,31 +2658,19 @@ impl TuiApp {
     /// the caller (the confirm dialog's Yes handler) already took ownership
     /// of the target via `take_delete_target`.
     async fn delete_selected_folder(&mut self, folder_id: &str) -> Result<()> {
-        use crate::ui::commands::{Command, CommandResponse, handle_command};
-
-        let command = Command::DeleteFolder {
-            folder_id: folder_id.to_string(),
-        };
-        let response = handle_command(
-            command,
-            self.state.app_state.clone(),
-            self.session.manager.clone(),
-        )
-        .await;
-
-        match response {
-            CommandResponse::Success { .. } => {
+        match log_failed_save(self.session.delete_folder(folder_id).await) {
+            Ok(_) => {
                 self.state.validation_error = None;
             }
-            CommandResponse::Error(err) => {
+            Err(err) => {
                 tracing::error!("Failed to delete folder '{}': {}", folder_id, err);
                 self.state.validation_error = Some(localize_command_error(&i18n::current(), &err));
                 return Ok(());
             }
         }
 
-        // The command already removed the folder from config and saved; only
-        // adjust the selection once that succeeded.
+        // The folder is already removed from config and saved; only adjust
+        // the selection once that succeeded.
         if self.state.selected_folder_id.as_deref() == Some(folder_id) {
             self.state.selected_folder_id = None;
         }
@@ -2925,9 +2917,8 @@ pub struct HostedTui {
 /// What [`start_hosted`] produced.
 pub enum Start {
     Ready(Box<HostedTui>),
-    /// Start-up ended with a message already on stderr; this is the process
-    /// exit code.
-    Exit(i32),
+    /// Start-up ended before the app existed; the caller shows the message.
+    Refused(Refused),
 }
 
 /// Starts the host (see [`hosted::start`]) and builds the app around it. Needs
@@ -2935,10 +2926,7 @@ pub enum Start {
 pub async fn start_hosted(dir: &ConfigDir, pipe_env: Option<&str>) -> Result<Start> {
     let core = match hosted::start(dir, pipe_env).await? {
         hosted::Start::Ready(core) => *core,
-        hosted::Start::Refused(refused) => {
-            eprintln!("{}", refused.message);
-            return Ok(Start::Exit(refused.code));
-        }
+        hosted::Start::Refused(refused) => return Ok(Start::Refused(refused)),
     };
     let keybindings = core.session.state.config.read().await.keybindings.clone();
     let mut app = TuiApp::from_core(&core, &keybindings);
@@ -2954,13 +2942,26 @@ impl HostedTui {
     }
 }
 
-/// Main TUI entry point. Returns the process exit code.
-pub async fn run_tui(dir: &ConfigDir, pipe_env: Option<&str>) -> Result<i32> {
+/// Main TUI entry point. Returns the process exit code; `report` shows the
+/// message of a refused start.
+pub async fn run_tui(
+    dir: &ConfigDir,
+    pipe_env: Option<&str>,
+    report: &dyn Fn(&str),
+) -> Result<i32> {
     let mut hosted = match start_hosted(dir, pipe_env).await? {
         Start::Ready(hosted) => hosted,
-        Start::Exit(code) => return Ok(code),
+        Start::Refused(refused) => {
+            report(&refused.message);
+            return Ok(refused.code);
+        }
     };
     let app = &mut hosted.app;
+
+    // After the host has started, so that a refused start opens no console;
+    // before the terminal is set up, which needs one. tokio's Ctrl+C handler
+    // must not be used before this.
+    console::ensure_terminal().context("open a console for the terminal")?;
 
     // Setup terminal. The guard undoes it on every exit path, including an
     // error from the loop below, so the shell is never left in raw mode on the
@@ -3324,5 +3325,37 @@ mod tests {
         assert!(app.session.manager.get_all_downloads().await.is_empty());
         assert!(env.dir.queue_file().exists());
         assert!(store::load(&env.dir).unwrap().is_empty());
+    }
+
+    /// A click hits a button only when its click region is on the row where
+    /// the button is drawn.
+    #[tokio::test]
+    #[serial_test::serial(i18n)] // reads the process-wide translator
+    async fn delete_dialog_buttons_are_clickable_where_they_are_drawn() {
+        crate::util::i18n::init("en", None);
+        let env = TestEnv::new();
+        let mut app = test_app(&env, &[]);
+        app.state.ui_mode = UiMode::ConfirmDelete;
+
+        for target in [
+            DeleteTarget::Downloads,
+            DeleteTarget::Folder("default".to_string()),
+        ] {
+            app.state.delete_target = target;
+            let mut terminal = Terminal::new(TestBackend::new(120, 40)).unwrap();
+            terminal
+                .draw(|f| super::super::ui::render(&app, f))
+                .unwrap();
+
+            let buffer = terminal.backend().buffer();
+            let regions = app.state.click_regions.borrow();
+            for (name, rect) in &regions.dialog_buttons {
+                let text: String = (rect.x..rect.x + rect.width)
+                    .map(|x| buffer[(x, rect.y)].symbol())
+                    .collect();
+                assert!(text.to_lowercase().contains(name), "{name}: '{text}'");
+            }
+            assert_eq!(regions.dialog_buttons.len(), 2);
+        }
     }
 }

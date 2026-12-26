@@ -2,18 +2,16 @@
 //!
 //! Each folder maintains its own queue of download tasks with:
 //! - Independent task list (VecDeque for efficient operations)
-//! - Per-folder concurrency semaphore
 //! - Task count tracking (pending/downloading)
 //!
 //! Persistence lives in `store`: one `queue.json` holds every folder's tasks.
-//!
-//! This enables fair round-robin scheduling across folders while
-//! respecting both per-folder and global concurrent download limits.
+//! Which download may run is decided in `slots`, across all folders.
 
 use crate::download::task::{DownloadStatus, DownloadTask};
+use chrono::{DateTime, Utc};
 use std::collections::VecDeque;
 use std::sync::Arc;
-use tokio::sync::{RwLock, Semaphore};
+use tokio::sync::RwLock;
 use uuid::Uuid;
 
 /// Task counts for a folder queue
@@ -37,6 +35,10 @@ impl FolderTaskCounts {
     }
 }
 
+fn queue_ids(tasks: &VecDeque<DownloadTask>) -> Vec<Uuid> {
+    tasks.iter().map(|t| t.id).collect()
+}
+
 /// Per-folder download queue with concurrency control
 #[derive(Clone)]
 pub struct FolderQueue {
@@ -44,8 +46,6 @@ pub struct FolderQueue {
     folder_id: String,
     /// Tasks in this folder's queue
     tasks: Arc<RwLock<VecDeque<DownloadTask>>>,
-    /// Semaphore for per-folder concurrent download limit
-    semaphore: Arc<Semaphore>,
     /// Task counts (pending/downloading) for efficient status checks
     counts: Arc<RwLock<FolderTaskCounts>>,
 }
@@ -55,12 +55,10 @@ impl FolderQueue {
     ///
     /// # Arguments
     /// * `folder_id` - Unique folder identifier
-    /// * `max_concurrent` - Maximum concurrent downloads for this folder
-    pub fn new(folder_id: impl Into<String>, max_concurrent: usize) -> Self {
+    pub fn new(folder_id: impl Into<String>) -> Self {
         Self {
             folder_id: folder_id.into(),
             tasks: Arc::new(RwLock::new(VecDeque::new())),
-            semaphore: Arc::new(Semaphore::new(max_concurrent)),
             counts: Arc::new(RwLock::new(FolderTaskCounts::default())),
         }
     }
@@ -70,9 +68,13 @@ impl FolderQueue {
         &self.folder_id
     }
 
-    /// Get the semaphore for this folder's concurrent downloads
-    pub fn semaphore(&self) -> Arc<Semaphore> {
-        Arc::clone(&self.semaphore)
+    /// Records when the task got its download slot. Unlike `modify` this works
+    /// on a `Downloading` task, which is what a task is while it waits.
+    pub async fn set_started_at(&self, id: Uuid, started_at: DateTime<Utc>) {
+        let mut tasks = self.tasks.write().await;
+        if let Some(task) = tasks.iter_mut().find(|t| t.id == id) {
+            task.started_at = Some(started_at);
+        }
     }
 
     /// Check if a URL already exists in the queue
@@ -213,12 +215,6 @@ impl FolderQueue {
         counts.clone()
     }
 
-    /// Returns true if folder has any active tasks
-    pub async fn has_active_tasks(&self) -> bool {
-        let counts = self.counts.read().await;
-        counts.has_active_tasks()
-    }
-
     /// Increment pending count
     pub async fn increment_pending(&self) {
         let mut counts = self.counts.write().await;
@@ -293,36 +289,52 @@ impl FolderQueue {
         }
     }
 
-    /// Move task to top of queue (highest priority position)
-    pub async fn move_to_top(&self, id: Uuid) -> bool {
+    /// The ids in queue order are given to `f` while the queue is locked, so a
+    /// caller that passes the order on (to the line for download slots) cannot
+    /// be overtaken by a later move.
+    pub async fn with_order<R>(&self, f: impl FnOnce(&[Uuid]) -> R) -> R {
+        let tasks = self.tasks.read().await;
+        f(&queue_ids(&tasks))
+    }
+
+    /// Move task to top of queue (highest priority position). The new order is
+    /// given to `ordered` while the queue is still locked, as in `with_order`.
+    pub async fn move_to_top(&self, id: Uuid, ordered: impl FnOnce(&[Uuid])) -> bool {
         let mut tasks = self.tasks.write().await;
         if let Some(pos) = tasks.iter().position(|t| t.id == id) {
             if pos > 0 {
                 let task = tasks.remove(pos).unwrap();
                 tasks.push_front(task);
             }
+            ordered(&queue_ids(&tasks));
             true
         } else {
             false
         }
     }
 
-    /// Move task to bottom of queue
-    pub async fn move_to_bottom(&self, id: Uuid) -> bool {
+    /// Move task to bottom of queue; see `move_to_top` for `ordered`.
+    pub async fn move_to_bottom(&self, id: Uuid, ordered: impl FnOnce(&[Uuid])) -> bool {
         let mut tasks = self.tasks.write().await;
         if let Some(pos) = tasks.iter().position(|t| t.id == id) {
             if pos < tasks.len() - 1 {
                 let task = tasks.remove(pos).unwrap();
                 tasks.push_back(task);
             }
+            ordered(&queue_ids(&tasks));
             true
         } else {
             false
         }
     }
 
-    /// Move task before another task
-    pub async fn move_before(&self, id: Uuid, before_id: Uuid) -> bool {
+    /// Move task before another task; see `move_to_top` for `ordered`.
+    pub async fn move_before(
+        &self,
+        id: Uuid,
+        before_id: Uuid,
+        ordered: impl FnOnce(&[Uuid]),
+    ) -> bool {
         let mut tasks = self.tasks.write().await;
 
         let from_pos = tasks.iter().position(|t| t.id == id);
@@ -334,6 +346,7 @@ impl FolderQueue {
             let task = tasks.remove(from).unwrap();
             let new_to = if from < to { to - 1 } else { to };
             tasks.insert(new_to, task);
+            ordered(&queue_ids(&tasks));
             return true;
         }
         false
@@ -370,14 +383,14 @@ mod tests {
 
     #[tokio::test]
     async fn test_folder_queue_new() {
-        let queue = FolderQueue::new("test-folder", 3);
+        let queue = FolderQueue::new("test-folder");
         assert_eq!(queue.folder_id(), "test-folder");
         assert!(queue.is_empty().await);
     }
 
     #[tokio::test]
     async fn test_folder_queue_add_and_get() {
-        let queue = FolderQueue::new("test-folder", 3);
+        let queue = FolderQueue::new("test-folder");
         let task = create_test_task(DownloadStatus::Pending);
         let task_id = task.id;
 
@@ -393,7 +406,7 @@ mod tests {
 
     #[tokio::test]
     async fn test_folder_queue_counts() {
-        let queue = FolderQueue::new("test-folder", 3);
+        let queue = FolderQueue::new("test-folder");
 
         queue.add(create_test_task(DownloadStatus::Pending)).await;
         queue.add(create_test_task(DownloadStatus::Pending)).await;
@@ -410,7 +423,7 @@ mod tests {
 
     #[tokio::test]
     async fn test_folder_queue_remove() {
-        let queue = FolderQueue::new("test-folder", 3);
+        let queue = FolderQueue::new("test-folder");
         let task = create_test_task(DownloadStatus::Pending);
         let task_id = task.id;
 
@@ -425,7 +438,7 @@ mod tests {
 
     #[tokio::test]
     async fn test_folder_queue_update_status() {
-        let queue = FolderQueue::new("test-folder", 3);
+        let queue = FolderQueue::new("test-folder");
         let mut task = create_test_task(DownloadStatus::Pending);
         let _task_id = task.id;
 
@@ -450,7 +463,7 @@ mod tests {
 
     #[tokio::test]
     async fn test_folder_queue_next_pending() {
-        let queue = FolderQueue::new("test-folder", 3);
+        let queue = FolderQueue::new("test-folder");
 
         let mut task1 = create_test_task(DownloadStatus::Pending);
         task1.priority = 1;
@@ -473,7 +486,7 @@ mod tests {
 
     #[tokio::test]
     async fn test_folder_queue_move_operations() {
-        let queue = FolderQueue::new("test-folder", 3);
+        let queue = FolderQueue::new("test-folder");
 
         let task1 = create_test_task(DownloadStatus::Pending);
         let task2 = create_test_task(DownloadStatus::Pending);
@@ -488,17 +501,17 @@ mod tests {
         queue.add(task3).await;
 
         // Move task3 to top
-        assert!(queue.move_to_top(id3).await);
+        assert!(queue.move_to_top(id3, |_| {}).await);
         let all = queue.get_all().await;
         assert_eq!(all[0].id, id3);
 
         // Move task3 to bottom
-        assert!(queue.move_to_bottom(id3).await);
+        assert!(queue.move_to_bottom(id3, |_| {}).await);
         let all = queue.get_all().await;
         assert_eq!(all[2].id, id3);
 
         // Move task3 before task1
-        assert!(queue.move_before(id3, id1).await);
+        assert!(queue.move_before(id3, id1, |_| {}).await);
         let all = queue.get_all().await;
         assert_eq!(all[0].id, id3);
         assert_eq!(all[1].id, id1);
@@ -522,7 +535,7 @@ mod tests {
 
     #[tokio::test]
     async fn test_folder_queue_rebuild_counts() {
-        let queue = FolderQueue::new("test-folder", 3);
+        let queue = FolderQueue::new("test-folder");
 
         queue.add(create_test_task(DownloadStatus::Pending)).await;
         queue.add(create_test_task(DownloadStatus::Pending)).await;
@@ -547,7 +560,7 @@ mod tests {
 
     #[tokio::test]
     async fn test_folder_queue_contains_url() {
-        let queue = FolderQueue::new("test-folder", 3);
+        let queue = FolderQueue::new("test-folder");
 
         let task = create_test_task(DownloadStatus::Pending);
         let url = task.url.clone();

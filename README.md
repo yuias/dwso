@@ -1,10 +1,15 @@
 # dwso
 
-dwso is a download manager for Windows with a terminal UI, a command-line
-interface, and a headless mode that runs downloads in the background.
+dwso is a download manager for Windows with a window, a terminal UI, a
+command-line interface, and a headless mode that runs downloads in the
+background.
+
+![The dwso window: the folder tree, the download list, and the details and log of the selected download](docs/images/main-window.png)
 
 ## Features
 
+- A window with a folder tree, a download list, details and a log; links,
+  text and link files that you drag or paste into it become downloads
 - A separate queue for each download folder, with concurrency limits per
   application, per folder, and on the number of active folders
 - Resuming interrupted downloads when the server supports range requests
@@ -15,7 +20,8 @@ interface, and a headless mode that runs downloads in the background.
   `[1-10]` becomes ten downloads
 - A [Chrome extension](#chrome-bridge) that sends links from the right-click
   menu to a running dwso
-- [Configurable key bindings](docs/Keybindings.md)
+- [Configurable key bindings](docs/Keybindings.md) in the TUI, and fixed keys
+  in the window
 - An interface in [English and Japanese](#languages)
 
 ## Install
@@ -31,10 +37,70 @@ contains:
 
 ## Usage
 
-### TUI
+### Window
 
 ```powershell
 dwso
+```
+
+The tree on the left lists the download folders, each with its own queue, and
+History. The list on the right shows the downloads of the selected folder.
+The details and the log of the selected download are below it; either can be
+hidden from the View menu. Press F1 for the keys, or see the
+[Keybindings guide](docs/Keybindings.md#the-window).
+
+**Adding downloads.** There are four ways:
+
+- Drag links onto the window from a browser (a link, an image, a bookmark or
+  the icon in the address bar), drag selected text, or drag `.url` and `.txt`
+  files from Explorer. The folder row under the pointer receives them; on the
+  list, the selected folder does. History is not a target.
+- Paste with Ctrl+V or the Paste links button. dwso reads the URLs in the
+  text of the clipboard; if it has none, it reads the links (`href`) of the
+  clipboard's HTML. In History, pasted and dropped links go to the folder that
+  was selected last.
+- Press Ctrl+N and type one URL, with an optional referrer. Add takes the URL
+  as typed; for a URL with a range, Add as range expands it.
+- Run `dwso add` or use the [Chrome extension](#chrome-bridge).
+
+A drop does not read HTML, so dragged text without a URL in it, such as a
+selection of two link texts, adds nothing, while a paste finds their links.
+From Explorer, dwso reads at most 64 files per drop, only `.url` and `.txt`
+files of up to 1 MiB; other files and folders are skipped and counted. Every URL has to be `http`,
+`https`, `ftp` or `ftps`. A range such as `[1-10]` in a dropped or pasted URL expands to one
+download per number, and one drop or paste adds at most 1000 downloads. The status bar says
+how many were added and to which folder, and how many were left out as
+duplicates, as invalid ranges or as files that were skipped. Windows does not
+allow a drag between a program that runs as administrator and one that does
+not.
+
+**Deleting.** Delete asks first, then moves the downloads to History. Undo
+(Ctrl+Z, or Edit > Undo) restores the last ten deletes, newest first; a
+download whose folder is gone returns to the `default` folder. History holds
+up to 1000 downloads that finished, failed or were deleted, and is empty
+again at the next start. Finished downloads are also in the log that
+`dwso history` reads.
+
+**Closing.** By default, closing the window ends dwso and stops the downloads
+that are running. `on_close` in [`[gui]`](docs/Configuration.md#the-window)
+can ask first while downloads run, or keep dwso running with an icon in the
+notification area. The window remembers its size, panes and columns in
+`gui-state.json`.
+
+**From a shell.** `dwso` does not return the prompt until dwso ends: when the
+window closes or, with `on_close = "tray"`, when you quit it from the icon or the
+File menu. Use `Start-Process dwso` to keep the prompt. Once the window is open, Ctrl+C or
+closing the terminal no longer ends dwso. Only one dwso runs per config
+directory, also while it sits in the notification area: starting another one
+prints a message and exits with code 4, or shows the message in a box when
+there is no terminal. A start that fails before the window opens, for example
+because `config.toml` cannot be read, reports its reason the same way and
+exits with code 1.
+
+### TUI
+
+```powershell
+dwso --tui
 ```
 
 Press `?` for the list of keys, or see the [Keybindings guide](docs/Keybindings.md).
@@ -47,11 +113,14 @@ supports ANSI escape sequences, such as Windows Terminal.
 dwso --headless
 ```
 
-Stop it with Ctrl+C or `dwso daemon stop`.
+Stop it with Ctrl+C or `dwso daemon stop`. Started from a shortcut, it has no
+console window on Windows 11 24H2 and later and can only be stopped with
+`dwso daemon stop`; see the [command-line guide](docs/CLI.md#starting-the-three-modes).
 
 A new download starts at once only if its folder has `auto_start_downloads`
 set; otherwise it waits as Pending until you start it. When the daemon
-launches, it starts the pending downloads of such folders. The TUI does not.
+launches, it starts the pending downloads of such folders. The window and the
+TUI do not.
 
 ### Command line
 
@@ -62,8 +131,8 @@ dwso start <id> --wait
 dwso status <id>
 ```
 
-`dwso --help` lists the commands. When a TUI or daemon is running, commands
-that change downloads are sent to it. The [command-line guide](docs/CLI.md)
+`dwso --help` lists the commands. When the window, the TUI or the daemon is
+running, commands that change downloads are sent to it. The [command-line guide](docs/CLI.md)
 covers every command, how they work with a running instance, and exit codes.
 
 ## Configuration
@@ -81,7 +150,7 @@ The config directory is the first of these that applies:
 If none of them exists, dwso creates `%USERPROFILE%\.config\dwso`.
 
 Settings and folders are in `config.toml`; `examples/config.example.toml`
-lists every setting with its default. Change them in the TUI settings (`x`),
+lists every setting with its default. Change them in the window's Settings (Ctrl+,), in the TUI settings (`x`),
 by editing the file, or with `dwso config set <key> <value>`. The
 [configuration guide](docs/Configuration.md) covers the other files, when
 changes apply, timeouts and proxies, and environment variables.
@@ -113,8 +182,9 @@ registration and the message protocol.
   accepted when they are added and fail when the download starts.
 - There is no bandwidth limit.
 - A script runs with a V8 heap capped at 256 MiB.
-- The control pipe, and with it the TUI, the daemon and the bridge, is
-  Windows-only. Other platforms are not built or tested.
+- The window does not support screen readers.
+- The control pipe, and with it the window, the TUI, the daemon and the
+  bridge, is Windows-only. Other platforms are not built or tested.
 
 ## Build
 
@@ -166,15 +236,18 @@ The workspace has three crates under `crates/`. Paths below `src/` are in
 | `crates/dwso`, `crates/dwso-bridge` | The two programs (`dwso`, `dwso-bridge`) |
 | `crates/dwso-ipc`       | The `dwso-ipc` crate shared by both programs: control protocol, named pipe server and client, config directory, task model, file name rules |
 | `src/cli`               | Command tree, routing, daemon, bridge install |
-| `src/tui`, `src/ui`, `src/app/keybindings.rs` | The terminal UI, the commands it calls, key bindings |
-| `src/host.rs`           | Handles control requests for the engine; used by the TUI and the daemon |
+| `src/gui`               | The window: event loop, drawing, dialogs, fonts, drag and drop, notification area icon |
+| `src/tui`, `src/app/keybindings.rs` | The terminal UI and its key bindings |
+| `src/ui`                | The commands, the session and the controller that the window and the TUI call |
+| `src/host.rs`           | Handles control requests for the engine; used by the window, the TUI and the daemon |
 | `src/download`          | Queues, retries, circuit breaker, one download attempt, HTTP client |
 | `src/file`              | Moving files, file metadata (file names are in `dwso-ipc`) |
 | `src/script`            | Script engine; `vm.rs` is the only interface to the JavaScript runtime, `vm_deno.rs` implements it on deno_core |
-| `src/app`               | Settings, `config.toml`, logging, start-up of the TUI host |
+| `src/app`               | Settings, `config.toml`, logging, start-up of the host |
 | `src/ipc`               | Re-exports the pipe code from `dwso-ipc` |
 | `src/util`, `locales`   | URL helpers, messages (`i18n.rs`; the message files are in the root `locales/`) |
 
 ## License
 
-MIT. See `LICENSE`.
+MIT. See `LICENSE`. The fonts that `dwso.exe` contains have their own
+licenses; see [Font licenses](docs/Font-licenses.md).

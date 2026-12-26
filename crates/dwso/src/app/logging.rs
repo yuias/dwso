@@ -318,6 +318,12 @@ pub fn init(dir: &ConfigDir, verbose: bool) -> Result<()> {
     let file = DailyFile::new(dir.logs_dir(), clock.clone()).context("open log file")?;
     tracing::subscriber::set_global_default(subscriber(file, clock, verbose))
         .context("install logger")?;
+    // The graphics crates report through the `log` crate. Their lower levels
+    // tell about every frame.
+    tracing_log::LogTracer::builder()
+        .with_max_level(tracing_log::log::LevelFilter::Warn)
+        .init()
+        .context("connect the log crate")?;
 
     // Panics otherwise only reach stderr, which the TUI's alternate screen hides.
     let default_hook = std::panic::take_hook();

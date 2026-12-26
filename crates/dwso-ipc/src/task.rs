@@ -265,7 +265,7 @@ impl DownloadTask {
         }
     }
 
-    /// Format ETA as human-readable string (e.g., "2h 15m", "45s")
+    /// The remaining time as `h:mm:ss`
     pub fn eta_display(&self) -> Option<String> {
         let seconds = self.eta_seconds()?;
         Some(format_duration(seconds))
@@ -296,27 +296,14 @@ impl DownloadTask {
     }
 }
 
-/// Format duration in seconds to human-readable string
+/// Formats a duration as `h:mm:ss`, so that values in a column line up.
 pub fn format_duration(seconds: u64) -> String {
-    if seconds < 60 {
-        format!("{}s", seconds)
-    } else if seconds < 3600 {
-        let mins = seconds / 60;
-        let secs = seconds % 60;
-        if secs > 0 {
-            format!("{}m {}s", mins, secs)
-        } else {
-            format!("{}m", mins)
-        }
-    } else {
-        let hours = seconds / 3600;
-        let mins = (seconds % 3600) / 60;
-        if mins > 0 {
-            format!("{}h {}m", hours, mins)
-        } else {
-            format!("{}h", hours)
-        }
-    }
+    format!(
+        "{}:{:02}:{:02}",
+        seconds / 3600,
+        seconds % 3600 / 60,
+        seconds % 60
+    )
 }
 
 #[cfg(test)]
@@ -461,16 +448,13 @@ mod model_tests {
     }
 
     #[test]
-    fn format_duration_units() {
+    fn format_duration_is_hours_minutes_seconds() {
         let cases = [
-            (0, "0s"),
-            (45, "45s"),
-            (60, "1m"),
-            (185, "3m 5s"),
-            (3599, "59m 59s"),
-            (3600, "1h"),
-            (8100, "2h 15m"),
-            (7230, "2h"),
+            (0, "0:00:00"),
+            (45, "0:00:45"),
+            (944, "0:15:44"),
+            (3600, "1:00:00"),
+            (360_005, "100:00:05"),
         ];
         for (secs, want) in cases {
             assert_eq!(format_duration(secs), want, "secs: {secs}");
@@ -492,7 +476,7 @@ mod model_tests {
         let speed = task.speed().expect("speed with progress");
         assert!((10.0..=100.0).contains(&speed), "speed: {speed}");
         assert!(task.eta_seconds().is_some());
-        assert!(task.eta_display().is_some_and(|s| s.ends_with('s')));
+        assert!(task.eta_display().is_some_and(|s| s.starts_with("0:")));
 
         task.downloaded = 0;
         assert_eq!(task.speed(), None);

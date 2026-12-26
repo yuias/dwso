@@ -1,8 +1,12 @@
 pub mod command_i18n;
 pub mod commands;
+pub mod controller;
+pub mod intent;
 pub mod item_edit;
 pub mod queue_ops;
 pub mod queue_view;
 pub mod session;
 pub mod settings_diff;
 pub mod settings_fields;
+pub mod snapshot;
+pub mod url_source;

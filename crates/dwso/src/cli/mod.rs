@@ -70,18 +70,27 @@ impl std::ops::Deref for RedactedArg {
 #[derive(Parser, Debug)]
 #[command(name = "dwso")]
 #[command(version = concat!(env!("CARGO_PKG_VERSION"), " (", env!("GIT_HASH"), ")"))]
-#[command(about, long_about = None)]
+#[command(
+    about = "Classic-style download manager. Without a subcommand it opens the window; \
+             --tui opens the terminal interface and --headless runs the daemon.",
+    long_about = None
+)]
 pub struct Cli {
     /// Override config directory path
     #[arg(long, global = true, value_name = "PATH", value_parser = non_empty_path)]
     pub config: Option<std::path::PathBuf>,
 
     /// Run as a background daemon for this config directory instead of
-    /// launching the TUI. Only takes effect when no subcommand is given;
+    /// opening the window. Only takes effect when no subcommand is given;
     /// other commands route to an already-running daemon automatically and
     /// ignore this flag.
     #[arg(long, global = true)]
     pub headless: bool,
+
+    /// Open the terminal interface instead of the window. Only takes effect
+    /// when no subcommand is given.
+    #[arg(long, global = true, conflicts_with = "headless")]
+    pub tui: bool,
 
     /// Enable verbose logging (TRACE level)
     #[arg(short, long, global = true)]
@@ -633,9 +642,10 @@ pub enum FolderAction {
         set: String,
     },
 
-    /// Delete a folder
+    /// Delete a folder and its downloads
     ///
-    /// Refused while a daemon is running for this config directory.
+    /// Files already saved stay on disk. Refused while a daemon is running
+    /// for this config directory.
     Delete {
         /// Folder ID
         id: String,

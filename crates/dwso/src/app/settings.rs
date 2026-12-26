@@ -1,6 +1,6 @@
 //! The effective settings of one task: task, then folder, then application.
 
-use crate::app::config::{Config, Folder};
+use crate::app::config::{Config, Download, Folder};
 use crate::app::referrer::Referrer;
 use crate::download::task::DownloadTask;
 use std::collections::BTreeMap;
@@ -38,12 +38,7 @@ pub fn resolve(config: &Config, folder_id: &str, task: &DownloadTask) -> Resolve
         .unwrap_or_default();
     headers.extend(task.headers.clone());
 
-    // The folder's own limit, then the application-wide per-folder limit,
-    // then the global one.
-    let max_concurrent = folder
-        .and_then(|f| f.max_concurrent)
-        .or(download.max_concurrent_per_folder)
-        .unwrap_or(download.max_concurrent);
+    let max_concurrent = folder_limit(download, folder);
 
     let referrer = folder
         .and_then(|f| f.referrer.clone())
@@ -59,6 +54,16 @@ pub fn resolve(config: &Config, folder_id: &str, task: &DownloadTask) -> Resolve
         retry_count: download.retry_count,
         referrer,
     }
+}
+
+/// How many downloads of one folder may run at the same time: the folder's own
+/// limit, then the application-wide per-folder limit, then the global one.
+/// `None` stands for a folder that is not in the configuration.
+pub fn folder_limit(download: &Download, folder: Option<&Folder>) -> u32 {
+    folder
+        .and_then(|f| f.max_concurrent)
+        .or(download.max_concurrent_per_folder)
+        .unwrap_or(download.max_concurrent)
 }
 
 /// The task's own save path when it differs from both the folder path and the

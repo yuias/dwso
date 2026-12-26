@@ -298,10 +298,13 @@ handlers. The other scripts still load, and the error is logged.
 
 To pick up edits to scripts without restarting:
 
-- **While dwso runs** (the TUI, or the daemon started with `dwso --headless`):
+- **While dwso runs** (the window, the TUI, or the daemon started with
+  `dwso --headless`):
   run `dwso script reload` from another terminal. The command is sent to the
   running instance for the same config directory. Without a running instance
   the command only prints a notice.
+- **Window:** open Settings (Ctrl+,), switch to the Scripts tab and choose Reload
+  scripts.
 - **TUI:** open Settings (`x`), switch to the Scripts tab and press the
   reload key (`R` by default, see
   [Keybindings](Keybindings.md#default-bindings)). On the other Settings tabs

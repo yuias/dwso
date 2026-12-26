@@ -50,7 +50,8 @@ impl RangePattern {
     /// Get the count of values in this range
     pub fn count(&self) -> u64 {
         if self.end >= self.start {
-            self.end - self.start + 1
+            // The full range of u64 has one value more than fits.
+            (self.end - self.start).saturating_add(1)
         } else {
             0
         }
@@ -175,6 +176,11 @@ mod tests {
             expand_url("https://foo/bar[5-5].jpg"),
             ["https://foo/bar5.jpg"]
         );
+    }
+
+    #[test]
+    fn the_largest_range_is_refused_like_any_other_too_large_one() {
+        assert!(expand_url("https://foo/[0-18446744073709551615]").is_empty());
     }
 
     #[test]

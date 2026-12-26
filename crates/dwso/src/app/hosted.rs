@@ -5,12 +5,14 @@
 use crate::app::bootstrap::{self, Core};
 use crate::app::config::{Config, DEFAULT_FOLDER_NAME};
 use crate::cli::error as exit_code;
+use crate::download::manager::DownloadManager;
 use crate::host::{self, Host, Refused};
 use crate::ipc::server;
 use crate::paths::ConfigDir;
 use crate::ui::session::Session;
 use anyhow::Result;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use tokio::sync::Notify;
 use tokio::task::JoinHandle;
 
@@ -23,7 +25,38 @@ pub struct HostedCore {
     /// Target of a pipe `add` that names no folder. The front end keeps it
     /// current with [`publish_selected_folder`].
     pub selected_folder: Arc<std::sync::Mutex<String>>,
+    final_save: FinalSave,
     server: JoinHandle<()>,
+}
+
+/// The last save of the queue, which happens once whichever way the front end
+/// ends. Clones share the flag, so a second way out finds it done.
+#[derive(Clone)]
+pub struct FinalSave {
+    manager: DownloadManager,
+    done: Arc<AtomicBool>,
+}
+
+impl FinalSave {
+    /// Saves the queue unless it was saved here already. A save that failed
+    /// does not count, so the next way out tries again.
+    pub async fn run(&self) -> Result<()> {
+        if self.done.swap(true, Ordering::SeqCst) {
+            return Ok(());
+        }
+        tracing::info!("saving the queue at the end");
+        let saved = self.manager.save_to_store().await;
+        if saved.is_err() {
+            self.forget();
+        }
+        saved
+    }
+
+    /// Counts the save as not done. For a caller that stopped waiting for one:
+    /// the next `run` waits for the save lock, so it cannot overtake it.
+    pub fn forget(&self) {
+        self.done.store(false, Ordering::SeqCst);
+    }
 }
 
 /// What [`start`] produced.
@@ -76,6 +109,10 @@ pub async fn start(dir: &ConfigDir, pipe_env: Option<&str>) -> Result<Start> {
         }));
     }
     let Core { state, manager, .. } = core;
+    let final_save = FinalSave {
+        manager: manager.clone(),
+        done: Arc::new(AtomicBool::new(false)),
+    };
     let pipe_name = bound.name().to_string();
 
     let initial_folder = initial_folder_id(&*state.config.read().await);
@@ -92,17 +129,23 @@ pub async fn start(dir: &ConfigDir, pipe_env: Option<&str>) -> Result<Start> {
         pipe_name,
         shutdown,
         selected_folder,
+        final_save,
         server,
     })))
 }
 
 impl HostedCore {
-    /// Stops the pipe server, then saves the queue once, so no request can
-    /// race the final save.
+    /// The last save, for a way out that cannot wait for [`HostedCore::finish`].
+    pub fn final_save(&self) -> FinalSave {
+        self.final_save.clone()
+    }
+
+    /// Stops the pipe server, then saves the queue unless the final save was
+    /// done, so no request can race it.
     pub async fn finish(self) -> Result<()> {
         self.server.abort();
         let _ = self.server.await;
-        self.session.manager.save_to_store().await
+        self.final_save.run().await
     }
 }
 
@@ -194,5 +237,47 @@ mod tests {
         host::claim_pipe(&env.dir, Some(&pipe))
             .await
             .expect("the pipe is free again");
+    }
+
+    #[tokio::test]
+    async fn the_final_save_happens_once_however_many_ways_out_ask_for_it() {
+        let env = TestEnv::new();
+        write_config(&env);
+        let core = ready(&env, &unique_pipe()).await;
+        let saver = core.final_save();
+        let task = DownloadTask::new("https://example.com/a.bin".into(), env.dir.path().into());
+        core.session.manager.add_download(task).await;
+
+        saver.run().await.unwrap();
+        let first = std::fs::metadata(env.dir.queue_file())
+            .unwrap()
+            .modified()
+            .unwrap();
+        tokio::time::sleep(std::time::Duration::from_millis(30)).await;
+        saver.run().await.unwrap();
+        core.finish().await.unwrap();
+
+        let last = std::fs::metadata(env.dir.queue_file())
+            .unwrap()
+            .modified()
+            .unwrap();
+        assert_eq!(first, last, "the queue was written again");
+    }
+
+    #[tokio::test]
+    async fn a_save_that_stopped_being_waited_for_is_done_again_at_the_end() {
+        let env = TestEnv::new();
+        write_config(&env);
+        let core = ready(&env, &unique_pipe()).await;
+        let saver = core.final_save();
+
+        saver.run().await.unwrap();
+        saver.forget();
+        let task = DownloadTask::new("https://example.com/b.bin".into(), env.dir.path().into());
+        core.session.manager.add_download(task).await;
+        core.finish().await.unwrap();
+
+        let saved = crate::download::store::load(&env.dir).unwrap();
+        assert_eq!(saved.len(), 1);
     }
 }

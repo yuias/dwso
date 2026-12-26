@@ -473,7 +473,7 @@ fn interrupted_downloads_resume_only_in_auto_start_folders() {
 }
 
 #[test]
-fn a_removed_task_frees_its_slot_and_the_sweep_starts_the_waiting_folder() {
+fn a_removed_task_frees_its_slot_and_the_waiting_download_of_another_folder_starts() {
     let rt = Runtime::new().expect("runtime");
     let slow = rt.block_on(setup_slow_mock_server(
         generate_test_content(1024),
@@ -482,8 +482,8 @@ fn a_removed_task_frees_its_slot_and_the_sweep_starts_the_waiting_folder() {
     let content = generate_test_content(2048);
     let fast = rt.block_on(setup_mock_file_server("/next.bin", content.clone()));
     let env = TestEnv::new();
-    // One active folder at a time: the second folder is refused until the
-    // first one is empty.
+    // One folder with running downloads at a time: the second folder's download
+    // waits in the line until the first one is gone.
     configure(
         &env,
         "parallel_folder_count = 1",
@@ -496,9 +496,13 @@ fn a_removed_task_frees_its_slot_and_the_sweep_starts_the_waiting_folder() {
     daemon.wait_for("the first folder to start", || {
         listed_status(&env, running.id).as_deref() == Some("downloading")
     });
-    assert_eq!(listed_status(&env, waiting.id).as_deref(), Some("pending"));
+    // A waiting download has the status downloading too, but no slot yet.
+    daemon.wait_for("the second folder's download to enter the line", || {
+        listed_status(&env, waiting.id).as_deref() == Some("downloading")
+    });
+    assert!(!env.downloads().join("next.bin").exists());
 
-    // Far inside the 30 s sweep interval: only the removal event can start it.
+    // Far inside the 30 s sweep interval: only the freed slot can start it.
     let output = dwso(&env, &["remove", &running.id.to_string()]);
     assert_eq!(exit_code(&output), 0, "{}", stderr(&output));
     let output = dwso(&env, &["wait", &waiting.id.to_string(), "--timeout", "20"]);
