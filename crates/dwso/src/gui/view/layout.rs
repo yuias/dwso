@@ -82,6 +82,7 @@ impl Panes {
 /// neighbours; its hit area is wider and is made by the part that draws it.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Regions {
+    /// The title bar of the window, with the menus in it.
     pub menu_bar: Rect,
     pub toolbar: Rect,
     pub tree: Rect,
@@ -101,6 +102,15 @@ pub struct Regions {
 /// `value` within `lo..=hi`; where the room is too small for `lo`, `lo` wins.
 fn between(value: f32, lo: f32, hi: f32) -> f32 {
     value.clamp(lo, hi.max(lo))
+}
+
+/// The part of the window that dialogs and menus may cover. The title bar stays
+/// free, so the window can always be moved and closed.
+pub fn below_title_bar(window: Rect, sizes: &Sizes) -> Rect {
+    Rect::from_min_max(
+        pos2(window.left(), window.top() + sizes.menu_bar_height),
+        window.max,
+    )
 }
 
 pub fn regions(window: Rect, panes: &Panes, sizes: &Sizes) -> Regions {

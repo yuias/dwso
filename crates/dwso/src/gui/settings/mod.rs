@@ -23,6 +23,7 @@ use crate::gui::style::tokens::{
 };
 use crate::gui::view::Output;
 use crate::gui::view::dialog::{self, Action, Card, FIXED_GAP, Fixed, Room};
+use crate::gui::view::layout::below_title_bar;
 use crate::ui::command_i18n::localize_command_error;
 use crate::ui::intent::{Intent, Notice};
 use crate::ui::settings_diff::{SettingsError, SettingsTarget};
@@ -646,7 +647,7 @@ impl Settings {
         self.close_list(key);
         request_focus(ctx, &mut self.focus);
 
-        let window = ctx.content_rect();
+        let window = below_title_bar(ctx.content_rect(), &look.sizes);
         let size = vec2(
             SETTINGS_WIDTH.min((window.width() - 2.0 * WINDOW_MARGIN).max(0.0)),
             look.sizes

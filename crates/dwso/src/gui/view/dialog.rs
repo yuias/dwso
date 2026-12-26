@@ -6,6 +6,7 @@
 //! cancel, Tab stays among the controls of the dialog, and a click on the
 //! scrim does nothing.
 
+use super::layout::below_title_bar;
 use crate::gui::fonts::STRONG;
 use crate::gui::icons::Icon;
 use crate::gui::parts;
@@ -146,7 +147,10 @@ fn modal(
             bottom: sizes.dialog_padding as i8,
         });
     // The backdrop's response is ignored: a click beside the card does nothing.
+    // The title bar stays free, so that the window can be moved and closed.
+    let room = below_title_bar(ctx.content_rect(), sizes);
     let shown = Modal::new(card.id)
+        .area(Modal::default_area(card.id).constrain_to(room))
         .backdrop_color(p.scrim.to_color32())
         .frame(frame)
         .show(ctx, |ui| {

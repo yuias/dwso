@@ -170,7 +170,7 @@ link that combines `density=compact` with another non-default state.
 
 ## The main window
 
-`main.html` draws the window at its default size: menu bar and toolbar on top,
+`main.html` draws the window at its default size: the title bar with the menus in it and the toolbar on top,
 the folder tree on the left over the full height, then the summary line, the
 list and, below a splitter, the details and the log side by side, and the status
 bar. It is one page whose states switch parts with `data-when-*` and
@@ -178,6 +178,12 @@ bar. It is one page whose states switch parts with `data-when-*` and
 toolbar, summary line, list, details, log and status bar together; `drag` shows the
 drop target (a folder row, or the list) and names the folder in the status bar;
 `notice` shows a message in the status bar.
+
+The program draws the title bar itself: the icon, the menus, a part that moves the
+window, and the three buttons, which Windows still treats as its own (`title_bar.rs`).
+The page shows a window in use. In one that is not, and under a dialog, the menus
+have the colour `faint`; a dialog and its scrim stay below the bar. A maximised
+window shows `restore` in place of `maximise`.
 
 `lower` names the pane or panes of the lower area that stay: `shown` is details and
 log side by side, `details` and `log` one pane over the full width, `hidden` neither,
@@ -323,7 +329,7 @@ Every control of a page (`main.html`, `settings.html`) says what it does:
   ones by state.
 - `data-ui="<role>"` marks behaviour that stays in the window. The roles are
   `menu`, `dialog`, `tab`, `field`, `check`, `choice`, `selection`, `splitter`,
-  `scroll`, `view`, `copy` and `close`.
+  `scroll`, `view`, `copy`, `close` and `window` (a button of the title bar).
 
 A control is every `<button>`, `<input>`, `<select>` and `<textarea>`, and every
 element whose class is in `CONTROL_CLASSES` in the test (`menu-bar-item`,

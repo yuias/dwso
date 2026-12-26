@@ -12,6 +12,7 @@ pub mod layout;
 pub mod list;
 pub mod log;
 pub mod menu;
+mod title;
 mod toolbar;
 pub mod tree;
 
@@ -26,6 +27,7 @@ use crate::gui::selection::{Selection, Step};
 use crate::gui::settings::{Answer, Settings};
 use crate::gui::style::Look;
 use crate::gui::style::tokens::HAIRLINE;
+use crate::gui::title_bar;
 use crate::ui::intent::{Intent, Notice, UiEvent};
 use crate::ui::item_edit::ItemEditorState;
 use crate::ui::queue_view::{QueueView, matches_search};
@@ -121,6 +123,10 @@ pub struct ViewState {
     pub pointer_moved: bool,
     /// Where the items of the menu bar were drawn in the last frame.
     pub bar_rects: [Rect; 5],
+    /// How the buttons of the window look, which the host sets for a frame.
+    pub title: title_bar::Shown,
+    /// Where the parts of the title bar are after a frame, for the host.
+    pub title_zones: title_bar::Zones,
     /// The folder that was selected last, for what goes to a folder while
     /// History is shown.
     pub last_folder: String,
@@ -172,6 +178,8 @@ impl Default for ViewState {
             pointer: None,
             pointer_moved: false,
             bar_rects: [Rect::NOTHING; 5],
+            title: title_bar::Shown::default(),
+            title_zones: title_bar::Zones::default(),
             last_folder: String::new(),
             dialog: None,
             closing: None,
@@ -873,6 +881,7 @@ pub fn window(ui: &mut Ui, frame: &mut Frame<'_>) {
     bars::summary(ui, regions.summary, frame);
     bars::status(ui, regions.status_bar, frame);
     menu::bar(ui, regions.menu_bar, frame);
+    title::show(ui, regions.menu_bar, frame);
 
     splitters(ui, frame, &regions);
     frame.state.paint_zone_ring(ui, &regions, look);
@@ -880,6 +889,7 @@ pub fn window(ui: &mut Ui, frame: &mut Frame<'_>) {
     menu::overlay(ui.ctx(), frame);
     show_dialog(ui.ctx(), frame);
     frame.state.text_focused = ui.ctx().text_edit_focused();
+    frame.state.title_zones = title::zones(regions.menu_bar, frame);
 }
 
 /// Draws the open dialog over everything else, and closes it when it is done.

@@ -10,6 +10,7 @@ use crate::gui::style::tokens::{
     CHECK_SIZE, HAIRLINE, ICON_SIZE, NUMBER_BOX_WIDTH, RADIUS_LG, RADIUS_MD, SPACE_1, SPACE_3,
     SPACE_5,
 };
+use crate::gui::view::layout::below_title_bar;
 use egui::{
     Align, Area, Context, CornerRadius, Event, Id, Key, Modifiers, Order, Rect, Response, Role,
     ScrollArea, Sense, Stroke, StrokeKind, Ui, UiBuilder, WidgetInfo, pos2, vec2,
@@ -363,7 +364,8 @@ impl<K> Popup<K> {
         // The list is a menu of the mock, with the paddings of one.
         let (p, sizes) = (look.palette, &look.sizes);
         let item = sizes.menu_item_height;
-        let window = ctx.content_rect();
+        let whole = ctx.content_rect();
+        let window = below_title_bar(whole, sizes);
         let frame = HAIRLINE + sizes.menu_padding;
         let width = self.anchor.width();
 
@@ -391,10 +393,10 @@ impl<K> Popup<K> {
             .movable(false)
             .constrain(false)
             .fade_in(false)
-            .fixed_pos(window.min)
+            .fixed_pos(whole.min)
             .sense(Sense::hover())
             .show(ctx, |ui| {
-                let response = ui.allocate_rect(window, Sense::CLICK);
+                let response = ui.allocate_rect(whole, Sense::CLICK);
                 response.widget_info(|| WidgetInfo::labeled(Role::GenericContainer, false, ""));
                 response
             })

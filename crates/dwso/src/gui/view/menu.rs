@@ -6,7 +6,7 @@
 //! One menu is open at most. Its state is `ViewState::menu`; a frame draws it
 //! after the window, over a layer that takes the clicks beside it.
 
-use super::{Frame, Output, ViewState};
+use super::{Frame, Output, ViewState, layout, title};
 use crate::gui::command::{self, CHANGE_FOLDER_LABEL, UiCommand};
 use crate::gui::icons::{self, Icon};
 use crate::gui::keys::{self, Shortcut};
@@ -357,7 +357,7 @@ fn lines_height(lines: &[Line], sizes: &Sizes) -> f32 {
 }
 
 /// Where a context menu goes: at the pointer, on the side of it that has the
-/// room, and always inside the window.
+/// room, and always inside `window`.
 fn place(at: Pos2, size: egui::Vec2, window: Rect) -> Pos2 {
     let fit = |start: f32, length: f32, low: f32, high: f32| {
         if start + length <= high {
@@ -539,12 +539,17 @@ pub fn bar(ui: &mut Ui, rect: Rect, frame: &mut Frame<'_>) {
             input.pointer.any_pressed() || input.pointer.any_released(),
         )
     });
-    let mut x = rect.left() + sizes.bar_padding;
+    let ink = if title::is_muted(ui, frame) {
+        p.faint
+    } else {
+        p.text
+    };
+    let mut x = title::icon_rect(rect, sizes).right() + sizes.bar_gap;
     for bar in Bar::ALL {
         let label = t.t(bar.label_id());
         let galley = ui
             .painter()
-            .layout_no_wrap(label.clone(), font.clone(), p.text.to_color32());
+            .layout_no_wrap(label.clone(), font.clone(), ink.to_color32());
         let item = Rect::from_min_size(
             pos2(x, top),
             vec2(
@@ -693,6 +698,8 @@ pub fn overlay(ctx: &Context, frame: &mut Frame<'_>) {
         return;
     }
 
+    // The layer above covers the title bar too, but a menu does not.
+    let window = layout::below_title_bar(window, sizes);
     let size = vec2(sizes.menu_width, panel_height(&lines, sizes));
     let at = match &menu.kind {
         Kind::Bar(bar) => {

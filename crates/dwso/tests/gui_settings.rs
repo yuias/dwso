@@ -582,7 +582,7 @@ fn no_label_or_button_is_cut_in_japanese_and_the_footer_stays_when_the_panel_scr
     let t = Translator::new("ja", None);
     let small = Screen {
         width: 720.0,
-        height: 480.0,
+        height: 512.0,
         ..PAGE
     };
     let big_text = Gui {
@@ -723,7 +723,7 @@ fn the_controls_keep_clear_of_the_bar_of_a_panel_that_scrolls() {
     };
     let small = Screen {
         width: 720.0,
-        height: 480.0,
+        height: 512.0,
         ..PAGE
     };
     // Where the panel fits, the controls reach the edge; where it scrolls, the bar
@@ -2488,7 +2488,7 @@ fn a_folder_created_after_the_first_request_has_its_edits_in_the_second() {
 fn a_field_that_gets_the_focus_through_an_error_is_scrolled_into_view_in_a_small_window() {
     let small = Screen {
         width: 720.0,
-        height: 480.0,
+        height: 512.0,
         ..PAGE
     };
     let build = || {
@@ -2720,7 +2720,7 @@ fn screens() {
     };
     let small = Screen {
         width: 720.0,
-        height: 480.0,
+        height: 512.0,
         ..page
     };
     for theme in ["dark", "light"] {

@@ -46,6 +46,7 @@ const UI_ROLES: &[&str] = &[
     "choice",
     "selection",
     "splitter",
+    "window",
     "scroll",
     "view",
     "copy",
@@ -130,7 +131,7 @@ const MAIN_REGIONS: &[&str] = &[
 const REQUIRED_SHARED: &str = "font-ui font-log text-sm text-md text-lg leading-md \
     weight-regular weight-strong space-1 space-2 space-3 space-4 space-5 space-6 \
     radius-sm radius-md radius-lg hairline focus-ring selection-bar page-width page-height \
-    window-min-width window-min-height menu-bar-height toolbar-height icon-btn-size icon-size \
+    window-min-width window-min-height menu-bar-height caption-button-width toolbar-height icon-btn-size icon-size \
     control-height number-box-width row-height header-height summary-height \
     status-bar-height tab-height tree-width lower-height splitter-size progress-height \
     scrollbar-width check-size menu-item-height menu-width menu-padding menu-item-padding \
@@ -182,7 +183,7 @@ const DENSITY_TOKENS: &[&str] = &[
 
 const REQUIRED_COLOURS: &str = "frame chrome surface field well popup control selected \
     drop-target line border input-border scrollbar progress-track text muted faint accent \
-    accent-text on-accent status-pending status-downloading status-paused status-completed \
+    accent-text on-accent caption-close on-caption-close status-pending status-downloading status-paused status-completed \
     status-error status-deleted log-info log-warn log-error error error-soft hover press \
     scrim shadow-popup shadow-dialog";
 

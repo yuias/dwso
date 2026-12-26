@@ -446,7 +446,7 @@
   align-items: center;
   gap: var(--bar-gap);
   height: var(--menu-bar-height);
-  padding: 0 var(--bar-padding);
+  padding-left: var(--bar-padding);
   background: var(--chrome);
 }
 .menu-bar-item {
@@ -462,6 +462,42 @@
 .menu-bar-item[aria-expanded='true'] {
   background: var(--press);
   box-shadow: inset 0 0 0 var(--hairline) var(--muted);
+}
+
+/* The picture is above that of the first button of the toolbar */
+.app-icon {
+  display: flex;
+  flex: none;
+  justify-content: center;
+  width: var(--icon-btn-size);
+  color: var(--accent);
+}
+/* What is left of the bar moves the window */
+.title-drag {
+  flex: 1;
+}
+.caption-btn {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: var(--caption-button-width);
+  height: 100%;
+  color: var(--text);
+}
+/* The buttons touch each other, as those of Windows */
+.caption-btn + .caption-btn {
+  margin-left: calc(var(--bar-gap) * -1);
+}
+.caption-btn:is(:hover, [data-force='hover']) {
+  background: var(--hover);
+}
+.caption-btn:is(:active, [data-force='press']) {
+  background: var(--press);
+}
+.caption-btn[data-kind='close']:is(:hover, [data-force='hover']) {
+  background: var(--caption-close);
+  color: var(--on-caption-close);
 }
 
 .toolbar {
@@ -1080,9 +1116,10 @@ button.status-item:is(:active, [data-force='press']) {
 .dialog-footer .push {
   margin-left: auto;
 }
+/* The title bar stays free, so that the window can be moved and closed */
 .dialog-layer {
   position: absolute;
-  inset: 0;
+  inset: var(--menu-bar-height) 0 0;
   z-index: 3;
   display: flex;
   align-items: center;

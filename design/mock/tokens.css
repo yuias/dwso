@@ -42,7 +42,7 @@
   --page-width: 1120px; /* default window width */
   --page-height: 700px; /* default window height */
   --window-min-width: 720px; /* smallest window width */
-  --window-min-height: 480px; /* smallest window height */
+  --window-min-height: 512px; /* smallest window height, with the title bar */
 
   /*
    * Part sizes. A size that follows the density is written here for the
@@ -50,7 +50,8 @@
    * as in the Windows 11 interface. The density "compact" writes it again in
    * the block below.
    */
-  --menu-bar-height: 36px; /* the row of File, Edit, View, Run, Help: the 28 px control with 4 px above and below */
+  --menu-bar-height: 40px; /* the title bar, which holds File, Edit, View, Run, Help: the 28 px control with 6 px above and below */
+  --caption-button-width: 46px; /* a button of the window, as wide as those of Windows */
   --toolbar-height: 48px; /* holds the 36 px icon button with 6 px above and below */
   --icon-btn-size: 36px; /* a toolbar button: the 16 px icon with a 10 px margin */
   --icon-size: 16px; /* the grid of the drawn icons */
@@ -58,7 +59,7 @@
   --number-box-width: 56px; /* the box with the number of simultaneous downloads */
   --row-height: 30px; /* a list or tree row: 12 px text with 9 px above and below */
   --header-height: 32px; /* the column header and the pane title; holds the 28 px close button */
-  --summary-height: 36px; /* the summary line above the list, as high as the menu bar */
+  --summary-height: 36px; /* the summary line above the list */
   --status-bar-height: 32px; /* the bar at the bottom, as high as the column header */
   --tab-height: 36px; /* a tab with room for its underline */
   --tree-width: 216px; /* the folder tree at the default size: the wider paddings still leave the room of a name */
@@ -114,7 +115,7 @@
  * in both. The size of the text and the lines of the log do not change.
  */
 :root[data-density='compact'] {
-  --menu-bar-height: 28px; /* the row of File, Edit, View, Run, Help */
+  --menu-bar-height: 32px; /* the title bar, as high as the one of Windows */
   --toolbar-height: 36px; /* an icon button with a 4 px margin */
   --icon-btn-size: 28px; /* a toolbar button: the 16 px icon with a 6 px margin */
   --control-height: 24px; /* a field, select or small button in the workspace */
@@ -175,6 +176,8 @@
   --accent: oklch(0.70 0.13 255); /* focus ring, selection edge bar, progress fill, primary button and tab underline */
   --accent-text: oklch(0.80 0.10 255); /* accent-coloured text such as a link; lighter so it reads on every surface */
   --on-accent: oklch(0.17 0.03 255); /* ink on the accent fill */
+  --caption-close: oklch(0.536 0.191 30); /* the close button of the window under the pointer: the red of Windows, in both themes */
+  --on-caption-close: oklch(1 0 0); /* its cross */
 
   /* Download status: one colour each, also used as text. Each pair is at least 0.08 apart in OKLab, and every status has its own icon shape as well */
   --status-pending: oklch(0.72 0 0); /* waiting: neutral, so it is the quietest */
@@ -229,6 +232,8 @@
   --accent: oklch(0.52 0.15 255); /* focus ring, selection edge bar, progress fill, primary button and tab underline */
   --accent-text: oklch(0.47 0.14 255); /* accent-coloured text such as a link */
   --on-accent: oklch(1 0 0); /* white ink on the accent fill */
+  --caption-close: oklch(0.536 0.191 30); /* the close button of the window under the pointer: the red of Windows, in both themes */
+  --on-caption-close: oklch(1 0 0); /* its cross */
 
   /* Download status: these colours also carry text, so they are dark enough for 4.5:1 */
   --status-pending: oklch(0.48 0 0); /* waiting: neutral */

@@ -10,6 +10,7 @@ use crate::gui::icons::{self, Icon};
 use crate::gui::style::LookState;
 use crate::gui::style::tokens::{WINDOW_MIN_HEIGHT, WINDOW_MIN_WIDTH};
 use crate::gui::surface::{Starter, Surface, resize_target};
+use crate::gui::title_bar::TitleBar;
 use crate::gui::tray::{self, Tray, TrayCommand};
 use crate::gui::view::{self, AboutInfo, Frame, Output, ViewState};
 use crate::gui::view_state::{self, SavedState};
@@ -57,6 +58,8 @@ pub enum HostEvent {
     GraphicsLost(String),
     /// What the icon in the notification area asks for.
     Tray(TrayCommand),
+    /// A button of the title bar looks different now.
+    TitleBar,
 }
 
 /// Delivers the controller's events to the loop, which also wakes it.
@@ -304,6 +307,9 @@ struct Live {
     /// then a log-off ends the process without a last save.
     /// Held for its drop, which removes the hook.
     _session_end: Option<SessionEnd>,
+    /// `None` when the window could not be hooked: it then has the title bar of
+    /// Windows above its own.
+    title_bar: Option<TitleBar>,
     /// False while a dialog is open: the drop target takes nothing then.
     accepts: Rc<Cell<bool>>,
     /// Pixels per point, for the position of the pointer in a drag.
@@ -460,6 +466,20 @@ impl Host {
                 .create_window(attributes)
                 .map_err(|error| format!("cannot open the window: {error}"))?,
         );
+        // Before the surface, which takes the size of the content.
+        let proxy = self.proxy.clone();
+        let title_bar = hwnd_of(&window).ok().and_then(|hwnd| {
+            TitleBar::install(
+                hwnd,
+                Box::new(move || {
+                    // The loop has ended: nobody is left to tell.
+                    let _ = proxy.send_event(HostEvent::TitleBar);
+                }),
+            )
+        });
+        if title_bar.is_none() {
+            tracing::warn!("the title bar of Windows stays: the window cannot be hooked");
+        }
         // The theme can be asked for only now. The first frame is drawn in it.
         self.system_theme = window.theme().map(egui_theme);
         self.look.update(&self.ctx, &self.gui, self.system_theme);
@@ -509,6 +529,7 @@ impl Host {
         Ok(Live {
             registration,
             _session_end: session_end,
+            title_bar,
             accepts,
             scale,
             surface,
@@ -758,6 +779,9 @@ impl Host {
             return;
         }
         let mut outputs = Vec::new();
+        if let Some(title_bar) = &live.title_bar {
+            self.view.title = title_bar.shown(live.window.is_maximized());
+        }
         let input = live.input.take_egui_input(&live.window);
         let snapshot = self.snapshot.clone();
         let look = self.look.look();
@@ -776,6 +800,9 @@ impl Host {
                 egui::CentralPanel::default_margins().show(ui, |_| {});
             }
         });
+        if let Some(title_bar) = &live.title_bar {
+            title_bar.set_zones(self.view.title_zones, output.pixels_per_point);
+        }
         live.input
             .handle_platform_output(&live.window, output.platform_output);
         let primitives = self.ctx.tessellate(output.shapes, output.pixels_per_point);
@@ -919,6 +946,7 @@ impl ApplicationHandler<HostEvent> for Host {
                     }
                 }
             },
+            HostEvent::TitleBar => self.ask_for_frame(),
             HostEvent::GraphicsLost(message) => {
                 self.fail(
                     event_loop,
@@ -964,7 +992,25 @@ impl ApplicationHandler<HostEvent> for Host {
                     self.pacer.want();
                 }
             }
-            WindowEvent::ScaleFactorChanged { scale_factor, .. } => {
+            WindowEvent::ScaleFactorChanged {
+                scale_factor,
+                mut inner_size_writer,
+            } => {
+                // The window keeps its size in points. A maximised one keeps
+                // its pixels, and another answer would restore it.
+                if let Some(title_bar) = &live.title_bar
+                    && !live.window.is_maximized()
+                {
+                    let size = live
+                        .window
+                        .inner_size()
+                        .to_logical::<f64>(f64::from(live.scale.get()))
+                        .to_physical::<u32>(scale_factor);
+                    let height = title_bar.content_height_for_winit(size.height);
+                    // Fails only after the event, which is not over yet.
+                    let _ =
+                        inner_size_writer.request_inner_size(PhysicalSize::new(size.width, height));
+                }
                 live.scale.set(scale_factor as f32);
             }
             WindowEvent::Focused(false) => {

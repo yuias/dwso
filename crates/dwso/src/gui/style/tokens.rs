@@ -50,7 +50,8 @@ shared! {
     Px PAGE_WIDTH "page-width" 1120.0;
     Px PAGE_HEIGHT "page-height" 700.0;
     Px WINDOW_MIN_WIDTH "window-min-width" 720.0;
-    Px WINDOW_MIN_HEIGHT "window-min-height" 480.0;
+    Px WINDOW_MIN_HEIGHT "window-min-height" 512.0;
+    Px CAPTION_BUTTON_WIDTH "caption-button-width" 46.0;
     Px ICON_SIZE "icon-size" 16.0;
     Px NUMBER_BOX_WIDTH "number-box-width" 56.0;
     Px SPLITTER_SIZE "splitter-size" 5.0;
@@ -156,7 +157,7 @@ macro_rules! sizes {
 }
 
 sizes! {
-    menu menu_bar_height "menu-bar-height" comfortable 36.0, compact 28.0;
+    menu menu_bar_height "menu-bar-height" comfortable 40.0, compact 32.0;
     line toolbar_height "toolbar-height" comfortable 48.0, compact 36.0;
     line icon_btn_size "icon-btn-size" comfortable 36.0, compact 28.0;
     line control_height "control-height" comfortable 28.0, compact 24.0;
@@ -269,6 +270,8 @@ palette! {
         accent,
         accent_text,
         on_accent,
+        caption_close,
+        on_caption_close,
         status_pending,
         status_downloading,
         status_paused,
@@ -316,6 +319,8 @@ pub static DARK: Palette = Palette {
     accent: ok(0.70, 0.13, 255.0),
     accent_text: ok(0.80, 0.10, 255.0),
     on_accent: ok(0.17, 0.03, 255.0),
+    caption_close: ok(0.536, 0.191, 30.0),
+    on_caption_close: ok(1.0, 0.0, 0.0),
     status_pending: ok(0.72, 0.0, 0.0),
     status_downloading: ok(0.74, 0.12, 240.0),
     status_paused: ok(0.76, 0.14, 65.0),
@@ -365,6 +370,8 @@ pub static LIGHT: Palette = Palette {
     accent: ok(0.52, 0.15, 255.0),
     accent_text: ok(0.47, 0.14, 255.0),
     on_accent: ok(1.0, 0.0, 0.0),
+    caption_close: ok(0.536, 0.191, 30.0),
+    on_caption_close: ok(1.0, 0.0, 0.0),
     status_pending: ok(0.48, 0.0, 0.0),
     status_downloading: ok(0.47, 0.105, 245.0),
     status_paused: ok(0.48, 0.10, 70.0),
