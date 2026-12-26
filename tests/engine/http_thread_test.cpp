@@ -15,6 +15,7 @@
 #include <format>
 #include <fstream>
 #include <functional>
+#include <memory>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -37,6 +38,11 @@ using dwso::testing::TestServer;
 
 void writeFile(const std::filesystem::path& path, std::string_view bytes) {
     std::ofstream(path, std::ios::binary) << bytes;
+}
+
+size_t appendBody(char* data, size_t size, size_t count, void* body) {
+    static_cast<std::string*>(body)->append(data, size * count);
+    return size * count;
 }
 
 asio::awaitable<void> fetchInto(HttpThread& http, TransferRequest request, std::function<void(uint64_t)> on_progress,
@@ -206,6 +212,36 @@ TEST_CASE("A file that cannot be opened ends the transfer with a message that na
     CHECK(result.error.contains(std::string(name.begin(), name.end())));
 }
 
+TEST_CASE("A compressed body is saved as the server sends it") {
+    const TestServer server;
+    const TempDir directory;
+    Engine engine;
+    const auto file = directory.file(u8"compressed");
+
+    const TransferResult result = engine.fetch({.id = 1, .url = server.url("/gzip"), .file = file});
+
+    CHECK(result.end == TransferEnd::Complete);
+    CHECK(readFile(file) == TestServer::encodedBody("gzip"));
+}
+
+// HttpThread does not ask for this, so libcurl is used directly.
+TEST_CASE("libcurl decodes a compressed body when asked to") {
+    const TestServer server;
+    const std::string encoding = "gzip";
+    const std::unique_ptr<CURL, decltype(&curl_easy_cleanup)> easy(curl_easy_init(), &curl_easy_cleanup);
+    REQUIRE(easy != nullptr);
+    std::string body;
+    REQUIRE(curl_easy_setopt(easy.get(), CURLOPT_URL, server.url("/" + encoding).c_str()) == CURLE_OK);
+    // An empty string asks for every encoding that this libcurl can decode.
+    REQUIRE(curl_easy_setopt(easy.get(), CURLOPT_ACCEPT_ENCODING, "") == CURLE_OK);
+    curl_easy_setopt(easy.get(), CURLOPT_WRITEFUNCTION, &appendBody);
+    curl_easy_setopt(easy.get(), CURLOPT_WRITEDATA, &body);
+
+    REQUIRE(curl_easy_perform(easy.get()) == CURLE_OK);
+
+    CHECK(body == TestServer::decodedText());
+}
+
 TEST_CASE("Progress is reported at most every 100 ms") {
     const TestServer server;
     const TempDir directory;
@@ -310,6 +346,7 @@ TEST_CASE("libcurl offers only HTTP, and HTTPS on Windows") {
 #else
     CHECK(protocols == std::vector<std::string_view>{"http"});
 #endif
-    // None of these libraries is built yet. libcurl would take the ones installed on the build machine.
-    CHECK((info->features & (CURL_VERSION_LIBZ | CURL_VERSION_BROTLI | CURL_VERSION_ZSTD | CURL_VERSION_HTTP2)) == 0);
+    CHECK((info->features & CURL_VERSION_LIBZ) != 0);
+    // These libraries are not built. libcurl would take the ones installed on the build machine.
+    CHECK((info->features & (CURL_VERSION_BROTLI | CURL_VERSION_ZSTD | CURL_VERSION_HTTP2)) == 0);
 }

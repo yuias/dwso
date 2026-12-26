@@ -22,7 +22,10 @@ namespace dwso::testing {
 //   stall=N            send N bytes of the body and then nothing
 //   range=ignore       answer a range request with 200 and the whole resource
 //   range=shifted      answer a range request with a part that starts one byte too late
-// "/redirect?..." redirects to "/data?...". Every other path is answered with 404 and a body.
+// "/redirect?..." redirects to "/data?...".
+// "/gzip" answers with decodedText() compressed and the matching Content-Encoding, whether or not the request asked
+// for it.
+// Every other path is answered with 404 and a body.
 class TestServer {
 public:
     TestServer();
@@ -36,6 +39,10 @@ public:
 
     // The bytes from begin up to end of a resource.
     static std::string content(uint64_t begin, uint64_t end, uint64_t salt = 0);
+
+    // The body that the server sends with this encoding, and what it decodes to.
+    static std::string_view encodedBody(std::string_view encoding);
+    static std::string decodedText();
 
 private:
     asio::awaitable<void> accept();

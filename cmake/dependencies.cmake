@@ -40,6 +40,23 @@ else()
     target_link_libraries(asio INTERFACE Threads::Threads)
 endif()
 
+# The compression and HTTP/2 libraries of curl come before it, because curl looks for them while it is configured.
+# OVERRIDE_FIND_PACKAGE makes curl's find_package(ZLIB) take this build and not an installed one.
+block()
+    set(ZLIB_BUILD_SHARED OFF)
+    set(ZLIB_BUILD_TESTING OFF)
+    set(ZLIB_INSTALL OFF)
+    FetchContent_Declare(ZLIB
+        GIT_REPOSITORY https://github.com/madler/zlib.git
+        GIT_TAG 99623ef7097352da7993ba614161fd6a311e046e  # v1.4
+        SYSTEM
+        EXCLUDE_FROM_ALL
+        OVERRIDE_FIND_PACKAGE
+    )
+    FetchContent_MakeAvailable(ZLIB)
+    add_library(ZLIB::ZLIB ALIAS zlibstatic)  # zlib gives this name to its shared library only
+endblock()
+
 # curl takes its settings from variables. block() keeps them away from the rest of the project.
 block()
     # curl declares some settings with set(CACHE), which by the old behavior of this policy discards the value set
@@ -57,7 +74,8 @@ block()
     set(PICKY_COMPILER OFF)  # extra warnings meant for the developers of curl
     # Nothing that happens to be installed on the build machine may be linked in.
     set(CURL_USE_PKGCONFIG OFF)
-    set(CURL_ZLIB OFF)
+    set(CURL_USE_CMAKECONFIG OFF)
+    set(CURL_ZLIB ON)
     set(CURL_BROTLI OFF)
     set(CURL_ZSTD OFF)
     set(USE_NGHTTP2 OFF)

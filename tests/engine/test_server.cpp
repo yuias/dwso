@@ -17,6 +17,14 @@ namespace dwso::testing {
 namespace {
 
 using asio::ip::tcp;
+using namespace std::string_view_literals;
+
+// TestServer::decodedText() as gzip, made once with another implementation.
+constexpr std::string_view kGzipBody =
+        "\x1f\x8b\x08\x00\x00\x00\x00\x00\x02\x0a\x73\x54\x48\xcb\xcc\x49\x55\xc8\x2c\x56\x28\x4e\x2c\x4b"
+        "\x4d\x51\x28\xcf\x2c\xc9\x50\x28\xc9\x48\x55\x48\xaa\x2c\x49\x2d\x56\x28\xc9\x48\x2c\x01\x73\x8b"
+        "\x53\x8b\xca\x52\x8b\x14\x8a\x4b\xf2\x8b\x52\x8b\xf5\xb8\x1c\x47\xb5\x8d\x6a\x1b\xd5\x36\xaa\x0d"
+        "\x59\x1b\x00\x79\x2e\xb8\xda\x4c\x04\x00\x00"sv;
 
 // The number that follows key, or fallback when the key is absent.
 uint64_t numberAfter(std::string_view text, std::string_view key, uint64_t fallback) {
@@ -35,6 +43,16 @@ asio::awaitable<void> serve(tcp::socket socket, std::atomic<size_t>& requests) {
     const std::string_view head = request;
     const size_t target_begin = head.find(' ') + 1;
     const std::string_view target = head.substr(target_begin, head.find(' ', target_begin) - target_begin);
+
+    if (target == "/gzip") {
+        const std::string_view encoding = target.substr(1);
+        const std::string_view body = TestServer::encodedBody(encoding);
+        const std::string response = std::format(
+                "HTTP/1.1 200 OK\r\nContent-Encoding: {}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                encoding, body.size(), body);
+        co_await asio::async_write(socket, asio::buffer(response), asio::use_awaitable);
+        co_return;
+    }
 
     std::string header;
     uint64_t begin = 0;
@@ -114,6 +132,14 @@ std::string TestServer::content(uint64_t begin, uint64_t end, uint64_t salt) {
         bytes[i] = static_cast<char>((position * 31 + (position >> 8) + (position >> 16) + salt * 41) & 0xff);
     }
     return bytes;
+}
+
+std::string_view TestServer::encodedBody(std::string_view /*encoding*/) { return kGzipBody; }
+
+std::string TestServer::decodedText() {
+    std::string text;
+    for (int i = 0; i < 20; ++i) text += "A file is saved with the bytes that the server stores.\n";
+    return text;
 }
 
 asio::awaitable<void> TestServer::accept() {
