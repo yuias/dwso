@@ -51,6 +51,15 @@ char32_t decodeUtf8(std::string_view text, size_t& pos) {
     return code;
 }
 
+bool isUtf8(std::string_view text) {
+    for (size_t pos = 0; pos < text.size();) {
+        const size_t start = pos;
+        // The replacement character can also be in the text itself.
+        if (decodeUtf8(text, pos) == kReplacement && text.substr(start, pos - start) != "\xEF\xBF\xBD") return false;
+    }
+    return true;
+}
+
 std::u16string toUtf16(std::string_view text) {
     std::u16string result;
     result.reserve(text.size());

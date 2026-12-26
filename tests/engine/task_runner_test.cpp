@@ -21,7 +21,7 @@
 #include <thread>
 #include <vector>
 
-#include "temp_dir.h"
+#include "support/temp_dir.h"
 #include "test_server.h"
 
 namespace {

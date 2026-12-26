@@ -11,6 +11,9 @@ namespace dwso {
 std::u16string toUtf16(std::string_view text);
 std::string toUtf8(std::u16string_view text);
 
+// Whether the whole text is well formed.
+bool isUtf8(std::string_view text);
+
 // The character at `pos`, which is below the size of the text. Moves `pos` past it.
 char32_t decodeUtf8(std::string_view text, size_t& pos);
 

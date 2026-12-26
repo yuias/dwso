@@ -1,0 +1,31 @@
+#ifndef DWSO_BASE_FILE_H_
+#define DWSO_BASE_FILE_H_
+
+#include <expected>
+#include <filesystem>
+#include <string>
+#include <string_view>
+
+#include "base/error.h"
+
+namespace dwso {
+
+// The path as UTF-8 for messages and keys. An unpaired surrogate becomes U+FFFD.
+std::string pathText(const std::filesystem::path& path);
+
+struct FileError {
+    bool not_found = false;
+    std::string message;
+};
+
+// The bytes of the file.
+std::expected<std::string, FileError> readFile(const std::filesystem::path& path);
+
+// Replaces the content of the file so that a crash leaves either the old or the new content: the data goes to a
+// temporary file in the same directory, which is flushed to the disk and renamed over the target. The directory must
+// exist.
+std::expected<void, Error> writeAtomic(const std::filesystem::path& path, std::string_view data);
+
+}  // namespace dwso
+
+#endif  // DWSO_BASE_FILE_H_

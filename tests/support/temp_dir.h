@@ -1,5 +1,5 @@
-#ifndef DWSO_TESTS_ENGINE_TEMP_DIR_H_
-#define DWSO_TESTS_ENGINE_TEMP_DIR_H_
+#ifndef DWSO_TESTS_SUPPORT_TEMP_DIR_H_
+#define DWSO_TESTS_SUPPORT_TEMP_DIR_H_
 
 #include <filesystem>
 #include <fstream>
@@ -14,7 +14,8 @@ namespace dwso::testing {
 // A directory with a name outside ASCII, because downloads go to such paths too.
 class TempDir {
 public:
-    TempDir() : path_(std::filesystem::temp_directory_path() / u8"dwso-テスト-") {
+    TempDir() : TempDir(std::filesystem::temp_directory_path()) {}
+    explicit TempDir(const std::filesystem::path& parent) : path_(parent / u8"dwso-テスト-") {
         path_ += std::to_string(std::random_device{}());
         std::filesystem::create_directory(path_);
     }
@@ -25,6 +26,7 @@ public:
     TempDir(const TempDir&) = delete;
     TempDir& operator=(const TempDir&) = delete;
 
+    const std::filesystem::path& path() const { return path_; }
     std::filesystem::path file(std::u8string_view name) const { return path_ / name; }
 
 private:
@@ -38,4 +40,4 @@ inline std::string readFile(const std::filesystem::path& path) {
 
 }  // namespace dwso::testing
 
-#endif  // DWSO_TESTS_ENGINE_TEMP_DIR_H_
+#endif  // DWSO_TESTS_SUPPORT_TEMP_DIR_H_

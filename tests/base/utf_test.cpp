@@ -32,6 +32,20 @@ TEST_CASE("Ill-formed UTF-8 becomes replacement characters") {
     CHECK(toUtf16("\xF4\x90\x80\x80") == u"\uFFFD\uFFFD\uFFFD\uFFFD");  // above U+10FFFF
 }
 
+TEST_CASE("Well-formed UTF-8 is told from ill-formed") {
+    CHECK(isUtf8(""));
+    CHECK(isUtf8("aé日😀"));
+    CHECK(isUtf8("a\0b"s));
+    CHECK(isUtf8("\uFFFD"));  // the replacement character itself
+    CHECK_FALSE(isUtf8("a\x80z"));
+    CHECK_FALSE(isUtf8("\xE3\x81"));          // cut off
+    CHECK_FALSE(isUtf8("\xF0\x90\x80"));      // cut off after three bytes, the length of U+FFFD
+    CHECK_FALSE(isUtf8("\xC0\xAF"));          // overlong
+    CHECK_FALSE(isUtf8("\xE0\x80\xAF"));      // overlong
+    CHECK_FALSE(isUtf8("\xED\xA0\x80"));      // encoded surrogate
+    CHECK_FALSE(isUtf8("\xF4\x90\x80\x80"));  // above U+10FFFF
+}
+
 TEST_CASE("A surrogate without its pair becomes a replacement character") {
     const std::u16string high(1, static_cast<char16_t>(0xD83D));
     const std::u16string low(1, static_cast<char16_t>(0xDE00));
