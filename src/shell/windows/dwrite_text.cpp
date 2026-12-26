@@ -134,7 +134,19 @@ std::unique_ptr<TextLayout> DWriteTextSystem::createLayout(std::string_view text
     std::vector<size_t> word_breaks;
     std::ranges::set_intersection(words, boundaries, std::back_inserter(word_breaks));
 
-    return std::make_unique<DWriteTextLayout>(std::move(layout), Utf16Offsets(text), boundaries,
+    // U+FE0F asks for the emoji form of the character before it. DirectWrite takes a character from the base font
+    // when that has it, so a keycap would be a plain digit in a frame.
+    Utf16Offsets offsets(text);
+    for (size_t i = 0; i + 1 < boundaries.size(); ++i) {
+        const size_t begin = boundaries[i];
+        const size_t end = boundaries[i + 1];
+        if (!text.substr(begin, end - begin).contains("\uFE0F")) continue;
+        const auto first = static_cast<UINT32>(offsets.utf16Offset(begin));
+        const auto last = static_cast<UINT32>(offsets.utf16Offset(end));
+        THROW_IF_FAILED(layout->SetFontFamilyName(L"Segoe UI Emoji", {first, last - first}));
+    }
+
+    return std::make_unique<DWriteTextLayout>(std::move(layout), std::move(offsets), boundaries,
                                               std::move(word_breaks));
 }
 

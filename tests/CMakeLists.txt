@@ -11,7 +11,7 @@ dwso_configure_target(dwso_ui_tests)
 catch_discover_tests(dwso_ui_tests)
 
 if(WIN32)
-    add_executable(dwso_shell_tests shell/dwrite_text_test.cpp)
+    add_executable(dwso_shell_tests shell/d2d_canvas_test.cpp shell/dwrite_text_test.cpp)
     target_link_libraries(dwso_shell_tests PRIVATE dwso_shell Catch2::Catch2WithMain)
     dwso_configure_target(dwso_shell_tests)
     catch_discover_tests(dwso_shell_tests)
