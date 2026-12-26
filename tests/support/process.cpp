@@ -114,6 +114,7 @@ Process::Process(const ProcessOptions& options) {
     std::wstring command_line;
     appendQuoted(command_line, options.program.native());
     for (const std::wstring& argument : options.arguments) appendQuoted(command_line, argument);
+    if (!options.raw_arguments.empty()) command_line += L' ' + options.raw_arguments;
     std::wstring environment;
     for (const auto& [name, value] : options.environment) {
         environment += name + L'=' + value;
@@ -166,15 +167,20 @@ bool Process::waitForOutput(std::string_view text) {
     return output_.data.contains(text);
 }
 
-std::optional<uint32_t> Process::wait() {
+std::optional<uint32_t> Process::waitForExit() {
     WaitForSingleObject(process_.get(), INFINITE);  // the watchdog limits it
+    if (timed_out_) return std::nullopt;
+    DWORD code = 0;
+    check(GetExitCodeProcess(process_.get(), &code), "GetExitCodeProcess");
+    return code;
+}
+
+std::optional<uint32_t> Process::wait() {
+    const std::optional<uint32_t> code = waitForExit();
     // What the process left behind would keep the pipes open.
     endJob();
     if (output_.reader.joinable()) output_.reader.join();
     if (error_output_.reader.joinable()) error_output_.reader.join();
-    if (timed_out_) return std::nullopt;
-    DWORD code = 0;
-    check(GetExitCodeProcess(process_.get(), &code), "GetExitCodeProcess");
     return code;
 }
 

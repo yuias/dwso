@@ -36,6 +36,7 @@ struct ProcessOptions {
     std::filesystem::path working_directory;
     Environment environment;  // the whole environment of the process
     std::chrono::milliseconds limit = std::chrono::seconds(30);
+    std::wstring raw_arguments = {};  // after the others, put on the command line as it is
 };
 
 // A process without a console window, in a job that ends it, and whatever it started, with this object or when it has
@@ -56,6 +57,9 @@ public:
 
     // Waits for the end of the process and returns its exit code. Empty when the limit ended it.
     std::optional<uint32_t> wait();
+
+    // The same, but what the process started goes on running until wait() or the end of this object.
+    std::optional<uint32_t> waitForExit();
 
     std::string output() { return text(output_); }
     std::string errorOutput() { return text(error_output_); }

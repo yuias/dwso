@@ -49,10 +49,20 @@ if(WIN32)
     catch_discover_tests(dwso_platform_tests)
 
     # The programs, run as processes.
-    add_executable(dwso_app_tests apps/bridge_test.cpp)
-    target_compile_definitions(dwso_app_tests PRIVATE "DWSO_BRIDGE=\"$<TARGET_FILE:dwso_bridge>\"")
+    # Stands in for dwso.exe in the tests of dwsow.
+    add_executable(dwso_record_arguments support/record_arguments.cpp)
+    target_link_libraries(dwso_record_arguments PRIVATE dwso_platform)
+    dwso_configure_target(dwso_record_arguments)
+
+    add_executable(dwso_app_tests apps/bridge_test.cpp apps/launcher_test.cpp)
+    target_compile_definitions(dwso_app_tests
+        PRIVATE
+            "DWSO_BRIDGE=\"$<TARGET_FILE:dwso_bridge>\""
+            "DWSO_LAUNCHER=\"$<TARGET_FILE:dwsow>\""
+            "DWSO_RECORD_ARGUMENTS=\"$<TARGET_FILE:dwso_record_arguments>\""
+    )
     target_link_libraries(dwso_app_tests PRIVATE dwso_model dwso_test_process Catch2::Catch2WithMain)
-    add_dependencies(dwso_app_tests dwso_bridge)
+    add_dependencies(dwso_app_tests dwso_bridge dwsow dwso_record_arguments)
     dwso_configure_target(dwso_app_tests)
     catch_discover_tests(dwso_app_tests)
 endif()
