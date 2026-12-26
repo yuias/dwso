@@ -4,3 +4,19 @@ add_executable(dwso_base_tests base/utf_test.cpp)
 target_link_libraries(dwso_base_tests PRIVATE dwso_base Catch2::Catch2WithMain)
 dwso_configure_target(dwso_base_tests)
 catch_discover_tests(dwso_base_tests)
+
+add_executable(dwso_ui_tests ui/text_field_test.cpp)
+target_link_libraries(dwso_ui_tests PRIVATE dwso_ui Catch2::Catch2WithMain)
+dwso_configure_target(dwso_ui_tests)
+catch_discover_tests(dwso_ui_tests)
+
+# src/ui must stay free of system headers. ninja knows which headers each of its objects was compiled from.
+if(WIN32)
+    add_test(NAME ui_includes_no_system_header
+        COMMAND ${CMAKE_COMMAND}
+            -DNINJA=${CMAKE_MAKE_PROGRAM}
+            -DBUILD_DIR=${CMAKE_BINARY_DIR}
+            "-DOBJECTS=$<TARGET_OBJECTS:dwso_ui>"
+            -P ${CMAKE_CURRENT_SOURCE_DIR}/ui/check_includes.cmake
+    )
+endif()
