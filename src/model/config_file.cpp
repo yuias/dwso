@@ -60,24 +60,6 @@ std::string floatText(double value) {
     return sign + digits;
 }
 
-// The characters with the Unicode property White_Space.
-bool isWhiteSpace(char32_t c) {
-    return (c >= 0x09 && c <= 0x0D) || c == 0x20 || c == 0x85 || c == 0xA0 || c == 0x1680 ||
-           (c >= 0x2000 && c <= 0x200A) || c == 0x2028 || c == 0x2029 || c == 0x202F || c == 0x205F || c == 0x3000;
-}
-
-std::string_view trim(std::string_view text) {
-    size_t start = text.size();
-    size_t end = 0;
-    for (size_t pos = 0; pos < text.size();) {
-        const size_t before = pos;
-        if (isWhiteSpace(decodeUtf8(text, pos))) continue;
-        start = std::min(start, before);
-        end = pos;
-    }
-    return start < end ? text.substr(start, end - start) : std::string_view();
-}
-
 // A font size from any kind of number or from a text. A value that does not fit does not fail the load: a negative
 // number gives 0, one that is too large the largest, and a text that is no number the default.
 uint32_t sizeFrom(int64_t value) { return static_cast<uint32_t>(std::clamp<int64_t>(value, 0, UINT32_MAX)); }
@@ -88,7 +70,7 @@ uint32_t sizeFrom(double value) {
 }
 
 uint32_t sizeFrom(std::string_view text, uint32_t fallback) {
-    text = trim(text);
+    text = trimWhiteSpace(text);
     if (text.starts_with('+')) text.remove_prefix(1);
     uint32_t value = 0;
     const auto [end, error] = std::from_chars(text.data(), text.data() + text.size(), value);

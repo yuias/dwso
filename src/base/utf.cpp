@@ -1,5 +1,6 @@
 #include "base/utf.h"
 
+#include <algorithm>
 #include <cstddef>
 #include <cstdint>
 
@@ -10,6 +11,12 @@ constexpr char32_t kReplacement = 0xFFFD;
 
 bool isHighSurrogate(char16_t unit) { return unit >= 0xD800 && unit <= 0xDBFF; }
 bool isLowSurrogate(char16_t unit) { return unit >= 0xDC00 && unit <= 0xDFFF; }
+
+// The property White_Space.
+bool isWhiteSpace(char32_t c) {
+    return (c >= 0x09 && c <= 0x0D) || c == 0x20 || c == 0x85 || c == 0xA0 || c == 0x1680 ||
+           (c >= 0x2000 && c <= 0x200A) || c == 0x2028 || c == 0x2029 || c == 0x202F || c == 0x205F || c == 0x3000;
+}
 
 }  // namespace
 
@@ -67,6 +74,18 @@ void appendUtf8(std::string& text, char32_t code) {
         text.push_back(static_cast<char>(0x80 | ((code >> 6) & 0x3F)));
         text.push_back(static_cast<char>(0x80 | (code & 0x3F)));
     }
+}
+
+std::string_view trimWhiteSpace(std::string_view text) {
+    size_t start = text.size();
+    size_t end = 0;
+    for (size_t pos = 0; pos < text.size();) {
+        const size_t before = pos;
+        if (isWhiteSpace(decodeUtf8(text, pos))) continue;
+        start = std::min(start, before);
+        end = pos;
+    }
+    return start < end ? text.substr(start, end - start) : std::string_view();
 }
 
 bool isUtf8(std::string_view text) {

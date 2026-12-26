@@ -21,6 +21,7 @@ add_executable(dwso_model_tests
     model/completion_log_test.cpp
     model/config_file_test.cpp
     model/config_test.cpp
+    model/message_json_test.cpp
     model/pipe_name_test.cpp
     model/queue_file_test.cpp
 )
