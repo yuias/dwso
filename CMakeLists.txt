@@ -2,6 +2,7 @@ cmake_minimum_required(VERSION 4.2)
 project(dwso VERSION 0.1.0 LANGUAGES C CXX)
 
 option(DWSO_ASAN "Build with AddressSanitizer" OFF)
+option(DWSO_TSAN "Build with ThreadSanitizer" OFF)
 
 set(CMAKE_CXX_STANDARD 26)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -20,6 +21,10 @@ endif()
 if(DWSO_ASAN)
     add_compile_options(-fsanitize=address -fno-omit-frame-pointer)
     add_link_options(-fsanitize=address)
+endif()
+if(DWSO_TSAN)
+    add_compile_options(-fsanitize=thread -fno-omit-frame-pointer)
+    add_link_options(-fsanitize=thread)
 endif()
 
 include(cmake/dependencies.cmake)
