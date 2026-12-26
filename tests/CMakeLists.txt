@@ -32,10 +32,21 @@ dwso_configure_target(dwso_model_tests)
 catch_discover_tests(dwso_model_tests)
 
 # What the tests of programs share.
-add_library(dwso_test_process STATIC support/process.cpp)
+add_library(dwso_test_process STATIC support/process.cpp support/pipe_server.cpp)
 target_include_directories(dwso_test_process PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
-target_link_libraries(dwso_test_process PUBLIC WIL::WIL)
+target_link_libraries(dwso_test_process PUBLIC WIL::WIL PRIVATE dwso_base)
 dwso_configure_target(dwso_test_process)
+
+if(WIN32)
+    add_executable(dwso_platform_tests
+        platform/folders_test.cpp
+        platform/pipe_client_test.cpp
+        platform/pipe_owner_test.cpp
+    )
+    target_link_libraries(dwso_platform_tests PRIVATE dwso_platform dwso_test_process Catch2::Catch2WithMain)
+    dwso_configure_target(dwso_platform_tests)
+    catch_discover_tests(dwso_platform_tests)
+endif()
 
 add_executable(dwso_test_child support/child.cpp)
 target_link_libraries(dwso_test_child PRIVATE dwso_base)
