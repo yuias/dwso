@@ -22,6 +22,7 @@ add_executable(dwso_library_tests
     libraries/glaze_test.cpp
     libraries/re2_test.cpp
     libraries/spdlog_test.cpp
+    libraries/tomlplusplus_test.cpp
 )
 target_link_libraries(dwso_library_tests
     PRIVATE
@@ -29,6 +30,7 @@ target_link_libraries(dwso_library_tests
         glaze::glaze
         re2::re2
         spdlog::spdlog
+        tomlplusplus::tomlplusplus
         Catch2::Catch2WithMain
 )
 dwso_configure_target(dwso_library_tests)

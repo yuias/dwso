@@ -200,3 +200,11 @@ FetchContent_Declare(glaze
 FetchContent_MakeAvailable(glaze)
 # glaze turns a warning off in everything that links it. Its headers are system headers, so nothing needs that.
 set_property(TARGET glaze_glaze PROPERTY INTERFACE_COMPILE_OPTIONS "")
+
+FetchContent_Declare(tomlplusplus
+    URL https://github.com/marzer/tomlplusplus/archive/2a9b0e63044640a395b332620f55a31b0468c055.tar.gz  # v3.5.2
+    URL_HASH SHA256=751756bcf5279597cd8dcf648c0982d8c20021a04860d6cf337a651525b7722a
+    SYSTEM
+    EXCLUDE_FROM_ALL
+)
+FetchContent_MakeAvailable(tomlplusplus)
