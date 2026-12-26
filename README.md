@@ -27,8 +27,8 @@ background.
 ## Install
 
 Download `dwso-<version>-<hash>.zip` from the Releases page and extract it.
-Keep `dwso.exe` and `dwso-bridge.exe` in the same directory. The archive also
-contains:
+Keep `dwso.exe`, `dwsow.exe` and `dwso-bridge.exe` in the same directory. The
+archive also contains:
 
 - `docs/`: guides
 - `examples/`: `config.example.toml` and example scripts
@@ -87,9 +87,13 @@ can ask first while downloads run, or keep dwso running with an icon in the
 notification area. The window remembers its size, panes and columns in
 `gui-state.json`.
 
+**Without a console window.** `dwsow.exe` starts dwso with the same arguments and
+ends at once. Use it for shortcuts: no console window opens, also on Windows
+before 11 24H2, and it does not keep a shell waiting.
+
 **From a shell.** `dwso` does not return the prompt until dwso ends: when the
 window closes or, with `on_close = "tray"`, when you quit it from the icon or the
-File menu. Use `Start-Process dwso` to keep the prompt. Once the window is open, Ctrl+C or
+File menu. Use `dwsow` to keep the prompt. Once the window is open, Ctrl+C or
 closing the terminal no longer ends dwso. Only one dwso runs per config
 directory, also while it sits in the notification area: starting another one
 prints a message and exits with code 4, or shows the message in a box when
@@ -195,7 +199,7 @@ supports edition 2024.
 cargo build --release
 ```
 
-This builds `dwso.exe` and `dwso-bridge.exe`. The first build downloads a
+This builds `dwso.exe`, `dwsow.exe` and `dwso-bridge.exe`. The first build downloads a
 prebuilt V8 library from GitHub, so it needs network access. If that download
 fails, build V8 from source in an x64 Visual Studio developer shell, which is
 much slower:
@@ -234,6 +238,7 @@ The workspace has three crates under `crates/`. Paths below `src/` are in
 | Directory               | Role |
 |-------------------------|------|
 | `crates/dwso`, `crates/dwso-bridge` | The two programs (`dwso`, `dwso-bridge`) |
+| `crates/dwsow`          | `dwsow`, which starts `dwso` without a console window |
 | `crates/dwso-ipc`       | The `dwso-ipc` crate shared by both programs: control protocol, named pipe server and client, config directory, task model, file name rules |
 | `src/cli`               | Command tree, routing, daemon, bridge install |
 | `src/gui`               | The window: event loop, drawing, dialogs, fonts, drag and drop, notification area icon |

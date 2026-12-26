@@ -1338,6 +1338,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "dwsow"
+version = "0.2.0"
+dependencies = [
+ "tempfile",
+ "windows",
+]
+
+[[package]]
 name = "ecolor"
 version = "0.38.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
