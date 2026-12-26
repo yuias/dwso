@@ -1,4 +1,4 @@
-add_executable(dwso_ui_trial main.cpp)
+add_executable(dwso_ui_trial main.cpp ui_trial.manifest)
 target_link_libraries(dwso_ui_trial PRIVATE dwso_shell)
 dwso_configure_target(dwso_ui_trial)
 

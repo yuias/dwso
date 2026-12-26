@@ -62,8 +62,12 @@ public:
 
     ID2D1Bitmap1* backBuffer() const { return back_buffer_.get(); }
     void present();
+    // The size is in pixels, and the canvas is the one the chain was made with. Not between beginDraw and endDraw.
+    void resize(D2DCanvas& canvas, UINT width, UINT height);
 
 private:
+    void createBackBuffer(D2DCanvas& canvas);
+
     wil::com_ptr<IDXGISwapChain1> chain_;
     wil::com_ptr<ID2D1Bitmap1> back_buffer_;
 };

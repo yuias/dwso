@@ -158,7 +158,19 @@ SwapChain::SwapChain(D2DCanvas& canvas, HWND window, UINT width, UINT height) {
     description.SwapEffect = DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL;
     THROW_IF_FAILED(
             factory->CreateSwapChainForHwnd(canvas.device(), window, &description, nullptr, nullptr, chain_.put()));
+    createBackBuffer(canvas);
+}
 
+void SwapChain::present() { THROW_IF_FAILED(chain_->Present(0, 0)); }
+
+void SwapChain::resize(D2DCanvas& canvas, UINT width, UINT height) {
+    // The buffers cannot change while something refers to them.
+    back_buffer_.reset();
+    THROW_IF_FAILED(chain_->ResizeBuffers(0, width, height, DXGI_FORMAT_UNKNOWN, 0));
+    createBackBuffer(canvas);
+}
+
+void SwapChain::createBackBuffer(D2DCanvas& canvas) {
     // With Direct3D 11, buffer 0 is always the one to draw into next.
     wil::com_ptr<IDXGISurface> surface;
     THROW_IF_FAILED(chain_->GetBuffer(0, __extension__ __uuidof(IDXGISurface), surface.put_void()));
@@ -166,8 +178,6 @@ SwapChain::SwapChain(D2DCanvas& canvas, HWND window, UINT width, UINT height) {
             surface.get(), bitmapProperties(D2D1_BITMAP_OPTIONS_TARGET | D2D1_BITMAP_OPTIONS_CANNOT_DRAW),
             back_buffer_.put()));
 }
-
-void SwapChain::present() { THROW_IF_FAILED(chain_->Present(0, 0)); }
 
 void writePng(const std::filesystem::path& file, UINT width, UINT height, std::vector<uint32_t> pixels) {
     const auto factory = wil::CoCreateInstance<IWICImagingFactory>(CLSID_WICImagingFactory, CLSCTX_INPROC_SERVER);

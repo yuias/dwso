@@ -1,4 +1,5 @@
-// The trial program of the text field. It shows no window: --png draws one sheet with the states of the field.
+// The trial program of the text field. It opens a window with a few fields. With --png it shows no window, and draws
+// one sheet with the states of the field.
 
 #include <windows.h>
 #include <objbase.h>
@@ -22,6 +23,8 @@
 
 #include "shell/windows/d2d_canvas.h"
 #include "shell/windows/dwrite_text.h"
+#include "shell/windows/input_method.h"
+#include "shell/windows/window.h"
 #include "ui/field_host.h"
 #include "ui/text_field.h"
 
@@ -32,20 +35,26 @@ constexpr float kMargin = 12;
 constexpr float kLabelWidth = 96;
 constexpr float kFieldWidth = 300;
 constexpr float kNarrowFieldWidth = 160;
+constexpr float kWindowNarrowFieldWidth = 80;
 constexpr float kFieldHeight = 28;
 constexpr float kRowHeight = 36;
 // --surface and --muted of the mock.
 constexpr Color kSheetColor{.r = 0x1C / 255.0F, .g = 0x1C / 255.0F, .b = 0x1C / 255.0F};
 constexpr Color kLabelColor{.r = 0xAB / 255.0F, .g = 0xAB / 255.0F, .b = 0xAB / 255.0F};
+// Family, skin tone, heart, keycap, two flags and two faces.
+constexpr std::string_view kEmoji =
+        "\U0001F468\u200D\U0001F469\u200D\U0001F467\u200D\U0001F466 \U0001F44D\U0001F3FD \u2764\uFE0F "
+        "1\uFE0F\u20E3 \U0001F1EF\U0001F1F5\U0001F1FA\U0001F1F8 \U0001F600\U0001F601";
 
 struct Options {
-    std::filesystem::path png;
+    std::filesystem::path png;  // empty for the window
     float dpi = 96;
     Renderer renderer = Renderer::Software;
 };
 
 std::optional<Options> parseOptions(std::span<wchar_t*> arguments) {
     Options options;
+    bool has_dpi = false;
     for (size_t i = 0; i < arguments.size(); ++i) {
         const std::wstring_view argument = arguments[i];
         if (argument == L"--gpu") {
@@ -58,11 +67,13 @@ std::optional<Options> parseOptions(std::span<wchar_t*> arguments) {
             // Windows scales from 96 up, to at most 500 percent.
             if (*end != L'\0' || dpi < 96 || dpi > 480) return std::nullopt;
             options.dpi = static_cast<float>(dpi);
+            has_dpi = true;
         } else {
             return std::nullopt;
         }
     }
-    if (options.png.empty()) return std::nullopt;
+    // A window takes the scaling of its monitor.
+    if (has_dpi && options.png.empty()) return std::nullopt;
     return options;
 }
 
@@ -140,10 +151,7 @@ void writeSheet(const Options& options) {
     scrolled.setFocused(true);
     scrolled.select(kLong.size(), kLong.size());
 
-    // Family, skin tone, heart, keycap, two flags and two faces.
-    add("emoji").setText(
-            "\U0001F468\u200D\U0001F469\u200D\U0001F467\u200D\U0001F466 \U0001F44D\U0001F3FD \u2764\uFE0F "
-            "1\uFE0F\u20E3 \U0001F1EF\U0001F1F5\U0001F1FA\U0001F1F8 \U0001F600\U0001F601");
+    add("emoji").setText(kEmoji);
 
     TextField& disabled = add("disabled");
     disabled.setText("archive.tar.gz の保存先 (gjpqy)");
@@ -167,6 +175,35 @@ void writeSheet(const Options& options) {
     writePng(options.png, pixels(width), pixels(height), canvas.readPixels(bitmap.get()));
 }
 
+// Returns when the window has been closed.
+void runWindow(Renderer renderer) {
+    constexpr int kRows = 4;
+    Window window(L"dwso UI trial", 2 * kMargin + kFieldWidth,
+                  2 * kMargin + kRowHeight * kRows - (kRowHeight - kFieldHeight), renderer,
+                  [](HWND handle) { return std::make_unique<ImmInputContext>(handle); });
+
+    int rows = 0;
+    const auto add = [&](float width = kFieldWidth) -> TextField& {
+        TextField& field = window.addField();
+        const float y = kMargin + kRowHeight * static_cast<float>(rows++);
+        field.setBounds({.x = kMargin, .y = y, .width = width, .height = kFieldHeight});
+        return field;
+    };
+    add().setPlaceholder("URL を入力");
+    add(kWindowNarrowFieldWidth);
+    add().setText(kEmoji);
+    TextField& disabled = add();
+    disabled.setText("archive.tar.gz の保存先");
+    disabled.setEnabled(false);
+
+    ::ShowWindow(window.hwnd(), SW_SHOWDEFAULT);
+    MSG message{};
+    while (window.hwnd() != nullptr && ::GetMessageW(&message, nullptr, 0, 0) > 0) {
+        ::TranslateMessage(&message);
+        ::DispatchMessageW(&message);
+    }
+}
+
 }  // namespace
 }  // namespace dwso
 
@@ -174,13 +211,17 @@ int wmain(int argc, wchar_t* argv[]) {
     const std::optional<dwso::Options> options =
             dwso::parseOptions(std::span(argv, static_cast<size_t>(argc)).subspan(1));
     if (!options) {
-        std::println(stderr, "usage: dwso_ui_trial --png <file> [--dpi <96 to 480>] [--gpu]");
+        std::println(stderr, "usage: dwso_ui_trial [--png <file> [--dpi <96 to 480>]] [--gpu]");
         return 2;
     }
     try {
         // Declared first, so that it outlives every COM object. WIC needs it.
         const auto com = wil::CoInitializeEx(COINIT_APARTMENTTHREADED);
-        dwso::writeSheet(*options);
+        if (options->png.empty()) {
+            dwso::runWindow(options->renderer);
+        } else {
+            dwso::writeSheet(*options);
+        }
     } catch (const std::exception& error) {
         std::println(stderr, "{}", error.what());
         return 1;

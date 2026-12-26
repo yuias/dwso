@@ -198,6 +198,14 @@ TEST_CASE("A swap chain takes frames") {
         CHECK(pixels.back() == pixel);
         chain.present();
     }
+
+    chain.resize(canvas, 2 * kWidth, kHeight / 2);
+    canvas.beginDraw(chain.backBuffer(), 96, kRed);
+    canvas.endDraw();
+    const std::vector<uint32_t> pixels = canvas.readPixels(chain.backBuffer());
+    CHECK(pixels.size() == size_t{2 * kWidth} * (kHeight / 2));
+    CHECK(pixels.back() == kRedPixel);
+    chain.present();
 }
 
 }  // namespace

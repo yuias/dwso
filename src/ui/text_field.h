@@ -30,7 +30,9 @@ public:
     void setText(std::string_view text);
     void setPlaceholder(std::string_view text);
     void setEnabled(bool enabled);
+    bool enabled() const { return enabled_; }
     void setBounds(const Rect& bounds);
+    const Rect& bounds() const { return bounds_; }
     void setOnChange(std::function<void()> on_change) { on_change_ = std::move(on_change); }
 
     size_t anchor() const { return anchor_; }
