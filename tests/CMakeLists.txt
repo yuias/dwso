@@ -21,6 +21,7 @@ add_executable(dwso_library_tests
     libraries/ada_test.cpp
     libraries/argparse_test.cpp
     libraries/glaze_test.cpp
+    libraries/quickjs_test.cpp
     libraries/re2_test.cpp
     libraries/spdlog_test.cpp
     libraries/tomlplusplus_test.cpp
@@ -30,6 +31,7 @@ target_link_libraries(dwso_library_tests
         ada::ada
         argparse::argparse
         glaze::glaze
+        qjs
         re2::re2
         spdlog::spdlog
         tomlplusplus::tomlplusplus

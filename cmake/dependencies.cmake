@@ -216,3 +216,19 @@ FetchContent_Declare(argparse
     EXCLUDE_FROM_ALL
 )
 FetchContent_MakeAvailable(argparse)
+
+block()
+    # QuickJS-ng asks for CMake 3.10, by whose behavior the C runtime chosen for this project is ignored and option()
+    # discards a value set here.
+    set(CMAKE_POLICY_DEFAULT_CMP0091 NEW)
+    set(CMAKE_POLICY_DEFAULT_CMP0077 NEW)
+    set(QJS_ENABLE_INSTALL OFF)
+    set(BUILD_SHARED_LIBS OFF)
+    FetchContent_Declare(quickjs
+        URL https://github.com/quickjs-ng/quickjs/archive/1be9d97be830a174ac53ff64fa3d819d264c62df.tar.gz  # v0.19.0
+        URL_HASH SHA256=c557a3e5df12ad4d25919b6e09d850ec4e62ad43e7b6690a832d090a25c7bb51
+        SYSTEM
+        EXCLUDE_FROM_ALL
+    )
+    FetchContent_MakeAvailable(quickjs)
+endblock()
