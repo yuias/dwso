@@ -190,3 +190,13 @@ block()
     )
     FetchContent_MakeAvailable(spdlog)
 endblock()
+
+FetchContent_Declare(glaze
+    URL https://github.com/stephenberry/glaze/archive/43b175e7446862b84ed07b2e5f5138433777680e.tar.gz  # v9.1.0
+    URL_HASH SHA256=3216baf5b14874a3a833216f5d1a6e55c6eb09c70fc453c012a6b0217de06682
+    SYSTEM
+    EXCLUDE_FROM_ALL
+)
+FetchContent_MakeAvailable(glaze)
+# glaze turns a warning off in everything that links it. Its headers are system headers, so nothing needs that.
+set_property(TARGET glaze_glaze PROPERTY INTERFACE_COMPILE_OPTIONS "")

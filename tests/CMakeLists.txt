@@ -19,12 +19,14 @@ catch_discover_tests(dwso_engine_tests PROPERTIES ENVIRONMENT "no_proxy=127.0.0.
 # Libraries that no part of the program uses yet.
 add_executable(dwso_library_tests
     libraries/ada_test.cpp
+    libraries/glaze_test.cpp
     libraries/re2_test.cpp
     libraries/spdlog_test.cpp
 )
 target_link_libraries(dwso_library_tests
     PRIVATE
         ada::ada
+        glaze::glaze
         re2::re2
         spdlog::spdlog
         Catch2::Catch2WithMain
