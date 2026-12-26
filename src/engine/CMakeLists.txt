@@ -1,0 +1,4 @@
+add_library(dwso_engine STATIC http_thread.cpp)
+target_include_directories(dwso_engine PUBLIC "${PROJECT_SOURCE_DIR}/src")
+target_link_libraries(dwso_engine PUBLIC asio::asio PRIVATE CURL::libcurl)
+dwso_configure_target(dwso_engine)

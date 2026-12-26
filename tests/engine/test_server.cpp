@@ -1,0 +1,119 @@
+#include "test_server.h"
+
+#include <algorithm>
+#include <asio/buffer.hpp>
+#include <asio/co_spawn.hpp>
+#include <asio/detached.hpp>
+#include <asio/read_until.hpp>
+#include <asio/steady_timer.hpp>
+#include <asio/this_coro.hpp>
+#include <asio/use_awaitable.hpp>
+#include <asio/write.hpp>
+#include <charconv>
+#include <chrono>
+#include <format>
+
+namespace dwso::testing {
+namespace {
+
+using asio::ip::tcp;
+
+// The number that follows key, or fallback when the key is absent.
+uint64_t numberAfter(std::string_view text, std::string_view key, uint64_t fallback) {
+    const size_t at = text.find(key);
+    if (at == std::string_view::npos) return fallback;
+    uint64_t value = fallback;
+    std::from_chars(text.data() + at + key.size(), text.data() + text.size(), value);
+    return value;
+}
+
+// An error, such as the client closing the connection, ends the coroutine with an exception that is discarded.
+asio::awaitable<void> serve(tcp::socket socket) {
+    std::string request;
+    co_await asio::async_read_until(socket, asio::dynamic_buffer(request), "\r\n\r\n", asio::use_awaitable);
+    const std::string_view head = request;
+    const size_t target_begin = head.find(' ') + 1;
+    const std::string_view target = head.substr(target_begin, head.find(' ', target_begin) - target_begin);
+
+    std::string header;
+    uint64_t begin = 0;
+    uint64_t end = 0;
+    if (target.starts_with("/redirect?")) {
+        header = std::format("HTTP/1.1 302 Found\r\nLocation: /data?{}\r\nContent-Length: 0\r\n",
+                             target.substr(target.find('?') + 1));
+    } else if (target.starts_with("/data?")) {
+        const uint64_t size = numberAfter(target, "size=", 0);
+        end = size;
+        const bool ranged =
+                head.find("\r\nRange: bytes=") != std::string_view::npos && !target.contains("range=ignore");
+        if (ranged) {
+            begin = numberAfter(head, "\r\nRange: bytes=", 0);
+            if (target.contains("range=shifted")) ++begin;
+            header = std::format("HTTP/1.1 206 Partial Content\r\nContent-Range: bytes {}-{}/{}\r\n", begin, size - 1,
+                                 size);
+        } else {
+            header = "HTTP/1.1 200 OK\r\n";
+        }
+        header += std::format("Content-Length: {}\r\n", end - begin);
+    } else {
+        end = 100;  // a body that must not end up in a file
+        header = "HTTP/1.1 404 Not Found\r\nContent-Length: 100\r\n";
+    }
+    header += "Connection: close\r\n\r\n";
+    co_await asio::async_write(socket, asio::buffer(header), asio::use_awaitable);
+
+    const uint64_t chunk = numberAfter(target, "chunk=", 65536);
+    const std::chrono::milliseconds delay(numberAfter(target, "delay=", 0));
+    const uint64_t stall_at = begin + numberAfter(target, "stall=", end);
+    asio::steady_timer timer(co_await asio::this_coro::executor);
+    for (uint64_t position = begin; position < std::min(end, stall_at);) {
+        const uint64_t next = std::min({end, stall_at, position + chunk});
+        const std::string body = TestServer::content(position, next);
+        co_await asio::async_write(socket, asio::buffer(body), asio::use_awaitable);
+        position = next;
+        if (delay.count() > 0) {
+            timer.expires_after(delay);
+            co_await timer.async_wait(asio::use_awaitable);
+        }
+    }
+    if (stall_at < end) {
+        // Holds the connection open until the server is destroyed.
+        timer.expires_at(asio::steady_timer::time_point::max());
+        co_await timer.async_wait(asio::use_awaitable);
+    }
+}
+
+}  // namespace
+
+TestServer::TestServer() : acceptor_(context_, tcp::endpoint(asio::ip::address_v4::loopback(), 0)) {
+    asio::co_spawn(context_, accept(), asio::detached);
+    thread_ = std::thread([this] { context_.run(); });
+}
+
+TestServer::~TestServer() {
+    context_.stop();
+    thread_.join();
+}
+
+std::string TestServer::url(std::string_view target) const {
+    return std::format("http://127.0.0.1:{}{}", acceptor_.local_endpoint().port(), target);
+}
+
+std::string TestServer::content(uint64_t begin, uint64_t end) {
+    std::string bytes(static_cast<size_t>(end - begin), '\0');
+    for (size_t i = 0; i < bytes.size(); ++i) {
+        // Mixes higher bits in, so that a part that is shifted by 256 or 65536 bytes does not look right.
+        const uint64_t position = begin + i;
+        bytes[i] = static_cast<char>((position * 31 + (position >> 8) + (position >> 16)) & 0xff);
+    }
+    return bytes;
+}
+
+asio::awaitable<void> TestServer::accept() {
+    for (;;) {
+        tcp::socket socket = co_await acceptor_.async_accept(asio::use_awaitable);
+        asio::co_spawn(context_, serve(std::move(socket)), asio::detached);
+    }
+}
+
+}  // namespace dwso::testing
