@@ -19,3 +19,23 @@ if(WIN32)
     )
     FetchContent_MakeAvailable(wil)
 endif()
+
+# Asio's repository has no CMake project, so the target is defined here.
+FetchContent_Declare(asio
+    GIT_REPOSITORY https://github.com/chriskohlhoff/asio.git
+    GIT_TAG b06b5eaf695e255bf3e3807a5596118615c76da6  # 1.40.0
+    SYSTEM
+)
+FetchContent_MakeAvailable(asio)
+add_library(asio INTERFACE)
+add_library(asio::asio ALIAS asio)
+target_include_directories(asio SYSTEM INTERFACE "${asio_SOURCE_DIR}/include")
+target_compile_definitions(asio INTERFACE ASIO_STANDALONE)
+if(WIN32)
+    # Without a target version Asio warns and assumes Windows 7.
+    target_compile_definitions(asio INTERFACE _WIN32_WINNT=0x0A00 WIN32_LEAN_AND_MEAN)
+    target_link_libraries(asio INTERFACE ws2_32 mswsock)
+else()
+    find_package(Threads REQUIRED)
+    target_link_libraries(asio INTERFACE Threads::Threads)
+endif()
