@@ -18,12 +18,12 @@ struct FileError {
     std::string message;
 };
 
-// The bytes of the file.
+// The bytes of the file. Others may replace or delete the file while it is read.
 std::expected<std::string, FileError> readFile(const std::filesystem::path& path);
 
 // Replaces the content of the file so that a crash leaves either the old or the new content: the data goes to a
 // temporary file in the same directory, which is flushed to the disk and renamed over the target. The directory must
-// exist.
+// exist. A reader that runs at the same moment may find no file.
 std::expected<void, Error> writeAtomic(const std::filesystem::path& path, std::string_view data);
 
 }  // namespace dwso

@@ -1,4 +1,13 @@
-add_library(dwso_base STATIC error.cpp file.cpp lowercase.cpp paths.cpp time.cpp utf.cpp utf16_offsets.cpp uuid.cpp)
+add_library(dwso_base STATIC
+    error.cpp
+    lowercase.cpp
+    paths.cpp
+    time.cpp
+    utf.cpp
+    utf16_offsets.cpp
+    uuid.cpp
+    windows/file.cpp
+)
 target_include_directories(dwso_base PUBLIC "${PROJECT_SOURCE_DIR}/src")
 dwso_configure_target(dwso_base)
 # Unoptimized, the test that calls toLowercase for every character takes several seconds.

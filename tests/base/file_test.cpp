@@ -1,12 +1,17 @@
 #include "base/file.h"
 
+#include <windows.h>
 #include <share.h>
 #include <stdio.h>
 
+#include <array>
+#include <atomic>
 #include <catch2/catch_test_macros.hpp>
 #include <filesystem>
 #include <iterator>
 #include <string>
+#include <system_error>
+#include <thread>
 
 #include "support/temp_dir.h"
 
@@ -77,6 +82,107 @@ TEST_CASE("The old content stays while another handle without sharing holds the 
     CHECK(result.error().message.ends_with(": permission denied (os error 5)"));
     CHECK(readFile(path) == "old");
     CHECK(entryCount(directory) == 1);
+}
+
+TEST_CASE("A file is replaced while another handle that shares reading, writing and deleting holds it") {
+    const testing::TempDir temp;
+    const std::filesystem::path directory = japaneseDirectory(temp);
+    const std::filesystem::path path = directory / "file";
+    REQUIRE(writeAtomic(path, "old"));
+
+    const HANDLE holder =
+            CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr,
+                        OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+    REQUIRE(holder != INVALID_HANDLE_VALUE);
+    const auto result = writeAtomic(path, "new");
+    std::array<char, 16> buffer{};
+    DWORD count = 0;
+    const BOOL read = ReadFile(holder, buffer.data(), static_cast<DWORD>(buffer.size()), &count, nullptr);
+    const auto now = readFile(path);
+    const auto entries = entryCount(directory);
+    CloseHandle(holder);
+
+    INFO((result ? std::string() : result.error().message));
+    CHECK(result);
+    REQUIRE(read);
+    CHECK(std::string(buffer.data(), count) == "old");
+    CHECK(now == "new");
+    CHECK(entries == 1);
+}
+
+// Windows may refuse one replacement in a few thousand, or miss the file for a moment, while a reader runs at full
+// speed. So only a reader that stops the writer is a failure.
+TEST_CASE("Reading a file does not stop a writer") {
+    const testing::TempDir temp;
+    const std::filesystem::path path = temp.file(u8"file");
+    const std::string first(100'000, 'a');
+    const std::string second(200'000, 'b');
+    REQUIRE(writeAtomic(path, first));
+
+    std::atomic<int> reads = 0;
+    std::atomic<bool> done = false;
+    std::string read_error;  // written by the reader, read after it has ended
+    std::thread reader([&] {
+        while (!done) {
+            const auto content = readFile(path);
+            if (!content) {
+                if (!content.error().not_found) read_error = content.error().message;
+            } else if (*content != first && *content != second) {
+                read_error = "a content that was never written";
+            }
+            ++reads;
+        }
+    });
+    while (reads == 0) std::this_thread::yield();
+
+    constexpr int kWrites = 300;
+    int failed_writes = 0;
+    for (int i = 0; i < kWrites; ++i) {
+        if (!writeAtomic(path, i % 2 == 0 ? second : first)) ++failed_writes;
+    }
+    done = true;
+    reader.join();
+
+    // A reader that does not share deletion makes most of the writes fail.
+    CHECK(failed_writes < kWrites / 10);
+    CHECK(read_error == "");
+}
+
+// The paths of this test are too long for the calls of Windows unless they begin with `\\?\`.
+TEST_CASE("Files are written and read beyond the length of MAX_PATH") {
+    const testing::TempDir temp;
+    const std::wstring component(100, L'x');
+    const std::filesystem::path top = temp.path() / component;
+    const std::filesystem::path deep = top / component / component;
+    const auto verbatim = [](const std::filesystem::path& path) { return LR"(\\?\)" + path.native(); };
+    std::filesystem::create_directories(verbatim(deep));
+    // TempDir cannot remove paths of this length.
+    struct Remove {
+        std::filesystem::path path;
+        ~Remove() {
+            std::error_code ignored;
+            std::filesystem::remove_all(path, ignored);
+        }
+    } const remove{verbatim(top)};
+
+    const std::filesystem::path path = deep / "file";
+    REQUIRE(path.native().size() > 300);
+    REQUIRE(writeAtomic(path, "old"));
+    CHECK(readFile(path) == "old");
+
+    // The second way of replacing the target takes the long path too.
+    const HANDLE holder =
+            CreateFileW(verbatim(path).c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                        nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+    REQUIRE(holder != INVALID_HANDLE_VALUE);
+    const auto result = writeAtomic(path, "new");
+    CloseHandle(holder);
+    CHECK(result);
+    CHECK(readFile(path) == "new");
+
+    const auto missing = readFile(deep / "missing");
+    REQUIRE_FALSE(missing);
+    CHECK(missing.error().not_found);
 }
 
 TEST_CASE("Reading tells a missing file from a directory") {
