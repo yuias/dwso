@@ -39,3 +39,46 @@ else()
     find_package(Threads REQUIRED)
     target_link_libraries(asio INTERFACE Threads::Threads)
 endif()
+
+# curl takes its settings from variables. block() keeps them away from the rest of the project.
+block()
+    # curl declares some settings with set(CACHE), which by the old behavior of this policy discards the value set
+    # here when the build directory is new. Libraries on the build machine would then be linked in.
+    set(CMAKE_POLICY_DEFAULT_CMP0126 NEW)
+    set(BUILD_SHARED_LIBS OFF)
+    set(BUILD_CURL_EXE OFF)
+    set(BUILD_TESTING OFF)
+    set(BUILD_EXAMPLES OFF)
+    set(BUILD_LIBCURL_DOCS OFF)
+    set(BUILD_MISC_DOCS OFF)
+    set(ENABLE_CURL_MANUAL OFF)
+    set(CURL_DISABLE_INSTALL ON)
+    set(CURL_ENABLE_EXPORT_TARGET OFF)
+    set(PICKY_COMPILER OFF)  # extra warnings meant for the developers of curl
+    # Nothing that happens to be installed on the build machine may be linked in.
+    set(CURL_USE_PKGCONFIG OFF)
+    set(CURL_ZLIB OFF)
+    set(CURL_BROTLI OFF)
+    set(CURL_ZSTD OFF)
+    set(USE_NGHTTP2 OFF)
+    set(USE_LIBIDN2 OFF)
+    set(CURL_USE_LIBPSL OFF)
+    set(CURL_USE_LIBSSH2 OFF)
+    # TLS comes from Windows. Other systems are built without it for now.
+    if(WIN32)
+        set(CURL_USE_SCHANNEL ON)
+    else()
+        set(CURL_ENABLE_SSL OFF)
+    endif()
+    # Only HTTP and HTTPS are needed. curl 8.23 removed HTTP_ONLY, so each protocol is named.
+    foreach(protocol DICT FILE FTP GOPHER IMAP IPFS LDAP MQTT POP3 RTSP SMTP TELNET TFTP WEBSOCKETS)
+        set(CURL_DISABLE_${protocol} ON)
+    endforeach()
+    FetchContent_Declare(curl
+        GIT_REPOSITORY https://github.com/curl/curl.git
+        GIT_TAG e84766b621302deca6061aa5687a24e73bfaabbe  # curl-8_24_0
+        SYSTEM
+        EXCLUDE_FROM_ALL
+    )
+    FetchContent_MakeAvailable(curl)
+endblock()
