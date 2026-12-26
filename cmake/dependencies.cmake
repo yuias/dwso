@@ -152,3 +152,17 @@ block()
     )
     FetchContent_MakeAvailable(abseil)
 endblock()
+
+# RE2 takes the Abseil targets declared above.
+block()
+    set(RE2_INSTALL OFF)
+    set(BUILD_SHARED_LIBS OFF)
+    set(BUILD_TESTING OFF)  # RE2 includes CTest too
+    FetchContent_Declare(re2
+        GIT_REPOSITORY https://github.com/google/re2.git
+        GIT_TAG bacc11854a14cb9dc628f95a489c611a15268431  # 2026-12-08
+        SYSTEM
+        EXCLUDE_FROM_ALL
+    )
+    FetchContent_MakeAvailable(re2)
+endblock()
