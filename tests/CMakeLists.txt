@@ -17,7 +17,13 @@ catch_discover_tests(dwso_base_tests)
 # See the same setting in src/base.
 set_source_files_properties(base/lowercase_test.cpp PROPERTIES COMPILE_OPTIONS "$<$<CONFIG:Debug>:-O2>")
 
-add_executable(dwso_model_tests model/completion_log_test.cpp model/pipe_name_test.cpp model/queue_file_test.cpp)
+add_executable(dwso_model_tests
+    model/completion_log_test.cpp
+    model/config_test.cpp
+    model/pipe_name_test.cpp
+    model/queue_file_test.cpp
+)
+target_compile_definitions(dwso_model_tests PRIVATE "DWSO_TEST_DATA_DIR=\"${CMAKE_CURRENT_SOURCE_DIR}/data\"")
 target_include_directories(dwso_model_tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
 target_link_libraries(dwso_model_tests PRIVATE dwso_model Catch2::Catch2WithMain)
 dwso_configure_target(dwso_model_tests)
