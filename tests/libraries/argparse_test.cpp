@@ -74,7 +74,7 @@ TEST_CASE("argparse takes --name=value for an option of any command") {
     CHECK(parse({"config", "set", "k", "-1"}).value == "-1");
 }
 
-// The next two tests record what argparse cannot do: the choice between it and CLI11 depends on this.
+// The next two tests record what argparse cannot do. No command needs such a value: a file name can be written as ./-x.
 TEST_CASE("argparse rejects an option value that begins with a hyphen, even after '='") {
     CHECK_THROWS_WITH(parse({"add", "u", "--header=--value=x"}), ContainsSubstring("Too few arguments"));
     CHECK_THROWS_WITH(parse({"add", "u", "--header=-x"}), ContainsSubstring("Too few arguments"));
