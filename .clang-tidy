@@ -1,13 +1,13 @@
-# C/C++ naming checks for runtime/ and tools/, the only directories with hand-written C/C++.
-# generated/, externals/ and files generated into the build directory are not checked.
+# C/C++ naming checks for apps/, src/ and tests/, the directories with hand-written C/C++.
+# Libraries and files generated into the build directory are not checked.
 # Naming rules: Google C++ Style Guide with project-specific deviations.
 Checks: '-*,readability-identifier-naming'
 
 # Without a filter, diagnostics from every non-system header are shown, including
 # third-party and generated ones. The exclude filter covers directories named
-# runtime/ or tools/ inside externals/ and generated/.
-HeaderFilterRegex: '(^|[/\\])(runtime|tools)[/\\]'
-ExcludeHeaderFilterRegex: '(^|[/\\])(externals|generated)[/\\]'
+# src/ or tests/ inside the fetched libraries below build/.
+HeaderFilterRegex: '(^|[/\\])(apps|src|tests)[/\\]'
+ExcludeHeaderFilterRegex: '(^|[/\\])(build|externals)[/\\]'
 
 CheckOptions:
   # --- Types (Google) ---
@@ -77,3 +77,5 @@ CheckOptions:
   # --- Others (Google) ---
   readability-identifier-naming.NamespaceCase: lower_case
   readability-identifier-naming.MacroDefinitionCase: UPPER_CASE
+  # Header guards end with an underscore in the Google style.
+  readability-identifier-naming.MacroDefinitionIgnoredRegexp: '^DWSO_[A-Z0-9_]+_H_$'
