@@ -1,4 +1,4 @@
-add_library(dwso_model STATIC pipe_name.cpp)
+add_library(dwso_model STATIC completion_log.cpp pipe_name.cpp queue_file.cpp)
 # The libraries are private, so that a header of model which includes one of them does not compile for a user of
 # model, and the types stay usable without them.
 target_link_libraries(dwso_model
