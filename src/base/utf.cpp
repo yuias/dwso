@@ -11,7 +11,8 @@ constexpr char32_t kReplacement = 0xFFFD;
 bool isHighSurrogate(char16_t unit) { return unit >= 0xD800 && unit <= 0xDBFF; }
 bool isLowSurrogate(char16_t unit) { return unit >= 0xDC00 && unit <= 0xDFFF; }
 
-// Decodes the character at `pos` and advances `pos` past it.
+}  // namespace
+
 char32_t decodeUtf8(std::string_view text, size_t& pos) {
     const auto lead = static_cast<uint8_t>(text[pos++]);
     if (lead < 0x80) return lead;
@@ -49,8 +50,6 @@ char32_t decodeUtf8(std::string_view text, size_t& pos) {
     }
     return code;
 }
-
-}  // namespace
 
 std::u16string toUtf16(std::string_view text) {
     std::u16string result;

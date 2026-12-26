@@ -1,6 +1,6 @@
 include(Catch)
 
-add_executable(dwso_base_tests base/utf_test.cpp)
+add_executable(dwso_base_tests base/utf_test.cpp base/utf16_offsets_test.cpp)
 target_link_libraries(dwso_base_tests PRIVATE dwso_base Catch2::Catch2WithMain)
 dwso_configure_target(dwso_base_tests)
 catch_discover_tests(dwso_base_tests)
@@ -9,6 +9,13 @@ add_executable(dwso_ui_tests ui/text_field_test.cpp)
 target_link_libraries(dwso_ui_tests PRIVATE dwso_ui Catch2::Catch2WithMain)
 dwso_configure_target(dwso_ui_tests)
 catch_discover_tests(dwso_ui_tests)
+
+if(WIN32)
+    add_executable(dwso_shell_tests shell/dwrite_text_test.cpp)
+    target_link_libraries(dwso_shell_tests PRIVATE dwso_shell Catch2::Catch2WithMain)
+    dwso_configure_target(dwso_shell_tests)
+    catch_discover_tests(dwso_shell_tests)
+endif()
 
 # src/ui must stay free of system headers. ninja knows which headers each of its objects was compiled from.
 if(WIN32)
