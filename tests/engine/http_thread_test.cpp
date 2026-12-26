@@ -227,7 +227,7 @@ TEST_CASE("A compressed body is saved as the server sends it") {
 // HttpThread does not ask for this, so libcurl is used directly.
 TEST_CASE("libcurl decodes a compressed body when asked to") {
     const TestServer server;
-    const std::string encoding = "gzip";
+    const std::string encoding = GENERATE("gzip", "br");
     const std::unique_ptr<CURL, decltype(&curl_easy_cleanup)> easy(curl_easy_init(), &curl_easy_cleanup);
     REQUIRE(easy != nullptr);
     std::string body;
@@ -347,6 +347,7 @@ TEST_CASE("libcurl offers only HTTP, and HTTPS on Windows") {
     CHECK(protocols == std::vector<std::string_view>{"http"});
 #endif
     CHECK((info->features & CURL_VERSION_LIBZ) != 0);
+    CHECK((info->features & CURL_VERSION_BROTLI) != 0);
     // These libraries are not built. libcurl would take the ones installed on the build machine.
-    CHECK((info->features & (CURL_VERSION_BROTLI | CURL_VERSION_ZSTD | CURL_VERSION_HTTP2)) == 0);
+    CHECK((info->features & (CURL_VERSION_ZSTD | CURL_VERSION_HTTP2)) == 0);
 }

@@ -23,8 +23,8 @@ namespace dwso::testing {
 //   range=ignore       answer a range request with 200 and the whole resource
 //   range=shifted      answer a range request with a part that starts one byte too late
 // "/redirect?..." redirects to "/data?...".
-// "/gzip" answers with decodedText() compressed and the matching Content-Encoding, whether or not the request asked
-// for it.
+// "/gzip" and "/br" answer with decodedText() compressed and the matching Content-Encoding, whether or not the
+// request asked for it.
 // Every other path is answered with 404 and a body.
 class TestServer {
 public:

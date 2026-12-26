@@ -57,6 +57,19 @@ block()
     add_library(ZLIB::ZLIB ALIAS zlibstatic)  # zlib gives this name to its shared library only
 endblock()
 
+block(PROPAGATE brotli_SOURCE_DIR)
+    set(CMAKE_POLICY_DEFAULT_CMP0126 NEW)  # for set(CACHE) in brotli; see the note at curl
+    set(BUILD_SHARED_LIBS OFF)
+    set(BROTLI_BUILD_TOOLS OFF)
+    FetchContent_Declare(brotli
+        GIT_REPOSITORY https://github.com/google/brotli.git
+        GIT_TAG db24a98aed38a16de78cc05ca15cdd8dc2a0d92d  # v1.2.1
+        SYSTEM
+        EXCLUDE_FROM_ALL
+    )
+    FetchContent_MakeAvailable(brotli)
+endblock()
+
 # curl takes its settings from variables. block() keeps them away from the rest of the project.
 block()
     # curl declares some settings with set(CACHE), which by the old behavior of this policy discards the value set
@@ -76,7 +89,11 @@ block()
     set(CURL_USE_PKGCONFIG OFF)
     set(CURL_USE_CMAKECONFIG OFF)
     set(CURL_ZLIB ON)
-    set(CURL_BROTLI OFF)
+    set(CURL_BROTLI ON)
+    # curl's find module for brotli only takes paths and names. These names are the targets built above.
+    set(BROTLI_INCLUDE_DIR "${brotli_SOURCE_DIR}/c/include")
+    set(BROTLIDEC_LIBRARY brotlidec)
+    set(BROTLICOMMON_LIBRARY brotlicommon)
     set(CURL_ZSTD OFF)
     set(USE_NGHTTP2 OFF)
     set(USE_LIBIDN2 OFF)
