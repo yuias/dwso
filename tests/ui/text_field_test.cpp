@@ -481,6 +481,10 @@ TEST_CASE("Control characters are removed") {
 
     f.field.setText("a\x80");
     CHECK(f.field.text() == "a\uFFFD");
+
+    // Other line breaks of Unicode: next line, line separator, paragraph separator.
+    f.field.setText("a\u0085b\u2028c\u2029d");
+    CHECK(f.field.text() == "abcd");
 }
 
 TEST_CASE("A narrow field scrolls to the caret") {

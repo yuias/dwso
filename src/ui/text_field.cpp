@@ -41,14 +41,12 @@ bool isTarget(const CompositionRun& run) {
     return run.kind == RunKind::TargetConverted || run.kind == RunKind::TargetNotConverted;
 }
 
-// Makes the text well-formed and removes control characters, which includes line breaks.
+// Makes the text well-formed and removes control characters and line breaks. The field has one line.
 std::string sanitize(std::string_view text) {
-    std::string result = toUtf8(toUtf16(text));
-    std::erase_if(result, [](char c) {
-        const auto byte = static_cast<unsigned char>(c);
-        return byte < 0x20 || byte == 0x7F;
-    });
-    return result;
+    std::u16string result = toUtf16(text);
+    std::erase_if(result,
+                  [](char16_t c) { return c < 0x20 || (c >= 0x7F && c <= 0x9F) || c == 0x2028 || c == 0x2029; });
+    return toUtf8(result);
 }
 
 // Characters with the Unicode property White_Space. All of them are one UTF-16 unit.
