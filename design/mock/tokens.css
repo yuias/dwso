@@ -42,7 +42,7 @@
   --page-width: 1120px; /* default window width */
   --page-height: 700px; /* default window height */
   --window-min-width: 720px; /* smallest window width */
-  --window-min-height: 480px; /* smallest window height */
+  --window-min-height: 512px; /* smallest window height, with the title bar */
 
   /*
    * Part sizes. A size that follows the density is written here for the
@@ -50,7 +50,9 @@
    * as in the Windows 11 interface. The density "compact" writes it again in
    * the block below.
    */
-  --menu-bar-height: 36px; /* the row of File, Edit, View, Run, Help: the 28 px control with 4 px above and below */
+  --menu-bar-height: 40px; /* the title bar, which holds File, Edit, View, Run, Help: the 28 px control with 6 px above and below */
+  --menu-bar-item-height: 28px; /* an item of the menu bar */
+  --caption-button-width: 46px; /* a button of the window, as wide as those of Windows */
   --toolbar-height: 48px; /* holds the 36 px icon button with 6 px above and below */
   --icon-btn-size: 36px; /* a toolbar button: the 16 px icon with a 10 px margin */
   --icon-size: 16px; /* the grid of the drawn icons */
@@ -58,7 +60,7 @@
   --number-box-width: 56px; /* the box with the number of simultaneous downloads */
   --row-height: 30px; /* a list or tree row: 12 px text with 9 px above and below */
   --header-height: 32px; /* the column header and the pane title; holds the 28 px close button */
-  --summary-height: 36px; /* the summary line above the list, as high as the menu bar */
+  --summary-height: 36px; /* the summary line above the list */
   --status-bar-height: 32px; /* the bar at the bottom, as high as the column header */
   --tab-height: 36px; /* a tab with room for its underline */
   --tree-width: 216px; /* the folder tree at the default size: the wider paddings still leave the room of a name */
@@ -107,14 +109,14 @@
 
 /*
  * Density "compact": the denser workspace of the first design, for a small
- * screen or a taste for more rows. It writes again every size that the default
- * density sets. Each value is at most the one above, so the nesting of a
- * control in its bar or pane holds in both densities; only an inset is the
- * other way, because a smaller inset is a longer line. The size of the text and
- * the lines of the log do not change.
+ * screen or a taste for more rows. It writes again the sizes that the default
+ * density sets, except those of the title bar and the menus. A menu floats over
+ * the workspace and takes no room from it, and the title bar is what the window
+ * is moved by, so both are as easy to hit in either density. Each value
+ * is at most the one above, so the nesting of a control in its bar or pane holds
+ * in both. The size of the text and the lines of the log do not change.
  */
 :root[data-density='compact'] {
-  --menu-bar-height: 28px; /* the row of File, Edit, View, Run, Help */
   --toolbar-height: 36px; /* an icon button with a 4 px margin */
   --icon-btn-size: 28px; /* a toolbar button: the 16 px icon with a 6 px margin */
   --control-height: 24px; /* a field, select or small button in the workspace */
@@ -125,17 +127,8 @@
   --tab-height: 28px; /* a tab with room for its underline */
   --tree-width: 200px; /* the folder tree at the default size */
   --lower-height: 200px; /* the title, and the details with an error box and six rows of 22 px */
-  --menu-item-height: 24px; /* one menu row */
-  --menu-width: 240px; /* fits the longest label with its shortcut key */
-  --menu-padding: 2px; /* the space between a menu's edge and its rows */
-  --menu-item-padding: 6px; /* each side of the text of a menu row */
-  --menu-item-gap: 6px; /* between the check mark, the label and the shortcut key */
-  --menu-sep-inset: 6px; /* a separator stops short of the menu's edge */
-  --menu-drop: 2px; /* from the menu bar item to the menu below it */
-  --submenu-offset: 2px; /* from the row to its submenu */
   --bar-padding: 4px; /* the edge of the menu bar and the toolbar */
   --bar-gap: 2px; /* between the items of the menu bar and the buttons of the toolbar */
-  --menu-bar-item-padding: 8px; /* inside an item of the menu bar */
   --tool-sep-margin: 4px; /* each side of a separator in the toolbar */
   --tool-label-margin: 2px; /* between a label and the box it names in the toolbar */
   --pane-padding: 6px; /* the left edge of every pane */
@@ -183,6 +176,8 @@
   --accent: oklch(0.70 0.13 255); /* focus ring, selection edge bar, progress fill, primary button and tab underline */
   --accent-text: oklch(0.80 0.10 255); /* accent-coloured text such as a link; lighter so it reads on every surface */
   --on-accent: oklch(0.17 0.03 255); /* ink on the accent fill */
+  --caption-close: oklch(0.536 0.191 30); /* the close button of the window under the pointer: the red of Windows, in both themes */
+  --on-caption-close: oklch(1 0 0); /* its cross */
 
   /* Download status: one colour each, also used as text. Each pair is at least 0.08 apart in OKLab, and every status has its own icon shape as well */
   --status-pending: oklch(0.72 0 0); /* waiting: neutral, so it is the quietest */
@@ -237,6 +232,8 @@
   --accent: oklch(0.52 0.15 255); /* focus ring, selection edge bar, progress fill, primary button and tab underline */
   --accent-text: oklch(0.47 0.14 255); /* accent-coloured text such as a link */
   --on-accent: oklch(1 0 0); /* white ink on the accent fill */
+  --caption-close: oklch(0.536 0.191 30); /* the close button of the window under the pointer: the red of Windows, in both themes */
+  --on-caption-close: oklch(1 0 0); /* its cross */
 
   /* Download status: these colours also carry text, so they are dark enough for 4.5:1 */
   --status-pending: oklch(0.48 0 0); /* waiting: neutral */

@@ -4,3 +4,8 @@
 # Use prebuilt NASM binaries for aws-lc-sys (avoids needing NASM installed locally)
 # For CI/CD, NASM can be installed directly
 AWS_LC_SYS_PREBUILT_NASM = "1"
+
+[target.x86_64-pc-windows-msvc]
+# The prebuilt V8 library is compiled for the static C runtime. Rust defaults to
+# the dynamic one, and the linker warns (LNK4098) when a program mixes them.
+rustflags = ["-C", "target-feature=+crt-static"]

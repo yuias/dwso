@@ -13,8 +13,9 @@ use crate::gui::icons::{self, Icon};
 use crate::gui::parts;
 use crate::gui::style::Look;
 use crate::gui::style::tokens::{
-    HAIRLINE, ICON_SIZE, NUMBER_BOX_WIDTH, RADIUS_MD, SETTING_LABEL_WIDTH, SETTING_SLOT_WIDTH,
-    SETTINGS_FOLDERS_WIDTH, SPACE_1, SPACE_3, SPACE_5, SPACE_6, TEXT_MD, TEXT_SM,
+    CHECK_SIZE, HAIRLINE, ICON_SIZE, NUMBER_BOX_WIDTH, RADIUS_MD, SETTING_LABEL_WIDTH,
+    SETTING_SLOT_WIDTH, SETTINGS_FOLDERS_WIDTH, SPACE_1, SPACE_3, SPACE_5, SPACE_6, TEXT_MD,
+    TEXT_SM,
 };
 use crate::gui::view::dialog::{self, Action, Button, Card};
 use crate::ui::command_i18n::localize_command_error;
@@ -31,6 +32,14 @@ use egui::{
 /// The width of a select that is not as wide as the others: the policy of a
 /// referrer, the state of scripts.
 const NARROW: f32 = NUMBER_BOX_WIDTH * 5.0 / 2.0;
+
+/// The entries of the Scripts select of a folder.
+const SCRIPTS_INHERITED: usize = 0;
+const SCRIPTS_ENABLED: usize = 1;
+const SCRIPTS_DISABLED: usize = 2;
+
+/// How many script files the list of a folder shows before it scrolls.
+const SCRIPT_ROWS: usize = 3;
 
 /// Sets one of the switches of a folder.
 type Switch = fn(&mut Folder, bool);
@@ -93,38 +102,54 @@ impl Settings {
         }
     }
 
-    /// The value that a folder has for scripts, and whether it is its own.
-    fn folder_scripts(&self, id: &str) -> (bool, bool) {
-        let own = self
-            .draft
-            .config
-            .folders
-            .get(id)
-            .and_then(|folder| folder.scripts_enabled);
-        (
-            own.unwrap_or(self.draft.config.scripts.enabled),
-            own.is_some(),
-        )
+    /// Which entry of `SCRIPTS_*` the folder has. A folder that names script
+    /// files of its own but not the switch runs scripts as an enabled one does,
+    /// and its files are to be seen, so it is one.
+    fn folder_scripts(&self, id: &str) -> usize {
+        let folder = self.draft.config.folders.get(id);
+        match folder.and_then(|folder| folder.scripts_enabled) {
+            Some(true) => SCRIPTS_ENABLED,
+            Some(false) => SCRIPTS_DISABLED,
+            None if folder.is_some_and(|folder| folder.script_files.is_some()) => SCRIPTS_ENABLED,
+            None => SCRIPTS_INHERITED,
+        }
     }
 
-    /// The same for one script file.
-    fn folder_script(&self, id: &str, file: &str) -> (bool, bool) {
-        let own = self
-            .draft
+    /// Whether the application runs a script file. One that is not listed is on.
+    fn app_script(&self, file: &str) -> bool {
+        let files = &self.draft.config.scripts.files;
+        files.get(file).copied().unwrap_or(true)
+    }
+
+    /// Whether a folder runs a script file.
+    fn folder_script(&self, id: &str, file: &str) -> bool {
+        self.draft
             .config
             .folders
             .get(id)
             .and_then(|folder| folder.script_files.as_ref())
-            .and_then(|files| files.get(file).copied());
-        let app = self
-            .draft
-            .config
-            .scripts
-            .files
-            .get(file)
-            .copied()
-            .unwrap_or(true);
-        (own.unwrap_or(app), own.is_some())
+            .and_then(|files| files.get(file).copied())
+            .unwrap_or_else(|| self.app_script(file))
+    }
+
+    /// The user switched a script file of a folder. The folder keeps only what
+    /// differs from the application, so the other files follow a change there.
+    fn set_folder_script(&mut self, id: &str, file: &str, on: bool) {
+        let differs = on != self.app_script(file);
+        self.edit_folder(id, |folder| {
+            let mut files = folder.script_files.take().unwrap_or_default();
+            if differs {
+                files.insert(file.to_string(), on);
+            } else {
+                files.remove(file);
+            }
+            folder.script_files = (!files.is_empty()).then_some(files);
+            // Without a file of its own the folder would become an inherited
+            // one, and the list would go away under the pointer.
+            if folder.script_files.is_none() && folder.scripts_enabled.is_none() {
+                folder.scripts_enabled = Some(true);
+            }
+        });
     }
 
     /// The referrer that a folder has, and whether it is its own.
@@ -157,16 +182,16 @@ impl Settings {
         which: &Select,
         t: &Translator,
     ) -> Option<(Vec<String>, Option<usize>)> {
-        let on_off = || {
-            vec![
-                t.t("settings-value-enabled"),
-                t.t("settings-value-disabled"),
-            ]
-        };
-        let at = |on: bool| Some(if on { 0 } else { 1 });
         match which {
-            Select::FolderScripts(id) => Some((on_off(), at(self.folder_scripts(id).0))),
-            Select::FolderScript(id, file) => Some((on_off(), at(self.folder_script(id, file).0))),
+            Select::FolderScripts(id) => Some((
+                // In the order of `SCRIPTS_*`.
+                vec![
+                    t.t("gui-inherited"),
+                    t.t("settings-value-enabled"),
+                    t.t("settings-value-disabled"),
+                ],
+                Some(self.folder_scripts(id)),
+            )),
             Select::FolderReferrer(id) => Some((
                 POLICIES.map(|policy| t.t(policy.display_key())).to_vec(),
                 POLICIES
@@ -182,14 +207,15 @@ impl Settings {
     pub(super) fn choose_in_folder(&mut self, which: &Select, index: usize) {
         match which {
             Select::FolderScripts(id) => {
-                self.edit_folder(id, |folder| folder.scripts_enabled = Some(index == 0));
-            }
-            Select::FolderScript(id, file) => {
-                self.edit_folder(id, |folder| {
-                    folder
-                        .script_files
-                        .get_or_insert_with(Default::default)
-                        .insert(file.clone(), index == 0);
+                self.edit_folder(id, |folder| match index {
+                    SCRIPTS_ENABLED => folder.scripts_enabled = Some(true),
+                    SCRIPTS_DISABLED => folder.scripts_enabled = Some(false),
+                    // Everything is the application's, the files too: their
+                    // list is hidden, and must not hold what still applies.
+                    _ => {
+                        folder.scripts_enabled = None;
+                        folder.script_files = None;
+                    }
                 });
             }
             Select::FolderReferrer(id) => {
@@ -455,8 +481,92 @@ impl Settings {
         pressed
     }
 
+    /// The list of the script files of a folder, each with a check box, under
+    /// the Scripts row and as wide as its fields, `area`.
+    fn script_list(&mut self, ui: &mut Ui, look: &Look, t: &Translator, id: &str, area: Rect) {
+        let (p, control) = (look.palette, look.sizes.control_height);
+        let files = self.script_files.clone();
+        let rows = files.len().clamp(1, SCRIPT_ROWS) as f32;
+        let height = rows * control + 2.0 * (HAIRLINE + SPACE_1);
+        let (row, _) = ui.allocate_exact_size(vec2(ui.available_width(), height), Sense::hover());
+        let list = Rect::from_min_max(
+            pos2(area.left(), row.top()),
+            pos2(area.right(), row.bottom()),
+        );
+        let radius = CornerRadius::same(RADIUS_MD as u8);
+        ui.painter().rect_filled(list, radius, p.field.to_color32());
+        let inner = list.shrink2(vec2(HAIRLINE, HAIRLINE + SPACE_1));
+        form::at(ui, inner, |ui| {
+            if files.is_empty() {
+                let galley = ui.painter().layout_no_wrap(
+                    t.t("settings-scripts-none"),
+                    parts::body_font(ui),
+                    p.muted.to_color32(),
+                );
+                let line = inner.shrink2(vec2(SPACE_3, 0.0));
+                parts::paint_text(ui.painter(), galley, line, Align::Min);
+                return;
+            }
+            ScrollArea::vertical()
+                .id_salt(("settingsfolderscripts", id.to_string()))
+                .auto_shrink(false)
+                .show(ui, |ui| {
+                    ui.spacing_mut().item_spacing = vec2(0.0, 0.0);
+                    for file in &files {
+                        let on = self.folder_script(id, file);
+                        let (row, _) = ui.allocate_exact_size(
+                            vec2(ui.available_width(), control),
+                            Sense::hover(),
+                        );
+                        // The row is a larger target for the box; the box is
+                        // what the keyboard and a screen reader get.
+                        let target = ui.interact(
+                            row,
+                            Id::unique(("settingsfolderscriptrow", id.to_string(), file.clone())),
+                            Sense::CLICK,
+                        );
+                        parts::row_background(ui.painter(), row, look, false, &target);
+                        let start = row.left() + SPACE_3;
+                        let check = form::at(
+                            ui,
+                            Rect::from_min_size(pos2(start, row.top()), vec2(CHECK_SIZE, control)),
+                            |ui| {
+                                let id = check_id(&format!("{id} script {file}"));
+                                parts::check_box(ui, id, on, file, true, look)
+                            },
+                        );
+                        if check.gained_focus() {
+                            ui.scroll_to_rect(row, None);
+                        }
+                        parts::tipped_text(
+                            ui,
+                            Id::unique(("settingsfolderscripttip", id.to_string(), file.clone())),
+                            file,
+                            parts::body_font(ui),
+                            p.text.to_color32(),
+                            Rect::from_min_max(
+                                pos2(start + CHECK_SIZE + SPACE_3, row.top()),
+                                pos2(row.right() - SPACE_3, row.bottom()),
+                            ),
+                            Align::Min,
+                        );
+                        if target.clicked() || check.clicked() {
+                            self.set_folder_script(id, file, !on);
+                        }
+                    }
+                });
+        });
+        ui.painter().rect_stroke(
+            list,
+            radius,
+            Stroke::new(HAIRLINE, p.border.to_color32()),
+            StrokeKind::Inside,
+        );
+    }
+
     /// The editor of the selected folder: a row for each field of
-    /// `SettingsField`, and under Scripts a row for each script file.
+    /// `SettingsField`, and under Scripts the script files of a folder that has
+    /// them enabled.
     fn folder_editor(&mut self, ui: &mut Ui, look: &Look, t: &Translator) {
         let Some(id) = self.selected_folder() else {
             return;
@@ -467,16 +577,7 @@ impl Settings {
             .into_iter()
             .map(|field| (t.t(field.label_key()), false))
             .collect();
-        let files: Vec<(String, bool)> = self
-            .script_files
-            .iter()
-            .map(|name| (name.clone(), false))
-            .collect();
-        // The name of a script file may widen the column, but only up to half of
-        // the room: the controls of the rows need the rest, and a longer name
-        // is cut.
-        let label_width = Form::label_column(ui, &labels, SETTING_LABEL_WIDTH)
-            .max((Form::label_column(ui, &files, 0.0) + SPACE_5).min(ui.available_width() / 2.0));
+        let label_width = Form::label_column(ui, &labels, SETTING_LABEL_WIDTH);
         let form = Form {
             look,
             label_width,
@@ -507,7 +608,7 @@ impl Settings {
         // Name
         {
             let label = t.t(F::FolderName.label_key());
-            let controls = form.row(ui, &label, None, false);
+            let controls = form.row(ui, &label, None);
             let (rest, _) = Self::split_slot(controls, slot_width);
             let message = self.folder_message(t, &id, F::FolderName);
             let field = name_id(&id);
@@ -538,7 +639,7 @@ impl Settings {
         // Save path
         {
             let label = t.t(F::FolderSavePath.label_key());
-            let controls = form.row(ui, &label, None, false);
+            let controls = form.row(ui, &label, None);
             let (rest, _) = Self::split_slot(controls, slot_width);
             let message = self.folder_message(t, &id, F::FolderSavePath);
             let mut text = folder.save_path.to_string_lossy().into_owned();
@@ -587,7 +688,7 @@ impl Settings {
         ];
         for (field, on, set) in switches {
             let label = t.t(field.label_key());
-            let controls = form.row(ui, &label, None, false);
+            let controls = form.row(ui, &label, None);
             let message = self.folder_message(t, &id, field);
             let salt = format!("{id} {}", field.label_key());
             if form
@@ -602,13 +703,13 @@ impl Settings {
             form.gap(ui);
         }
 
-        // Scripts, and each script file
+        // Scripts, and the script files
         {
             let label = t.t(F::FolderScripts.label_key());
-            let controls = form.row(ui, &label, None, false);
-            let (rest, slot) = Self::split_slot(controls, slot_width);
+            let controls = form.row(ui, &label, None);
+            let (rest, _) = Self::split_slot(controls, slot_width);
             let message = self.folder_message(t, &id, F::FolderScripts);
-            let own = self.folder_scripts(&id).1;
+            let scripts = self.folder_scripts(&id);
             self.select(
                 ui,
                 &form,
@@ -617,47 +718,14 @@ impl Settings {
                 Select::FolderScripts(id.clone()),
                 &label,
                 NARROW,
-                !own,
+                scripts == SCRIPTS_INHERITED,
             );
-            if self.slot(
-                ui,
-                &form,
-                t,
-                slot,
-                own,
-                Id::unique(("settingsinherit", id.clone(), "scripts")),
-            ) {
-                self.edit_folder(&id, |folder| folder.scripts_enabled = None);
-            }
             if let Some(message) = message {
                 form.message(ui, controls, &message);
             }
             form.gap(ui);
-            for (file, _) in &files {
-                let controls = form.row(ui, file, None, true);
-                let (rest, slot) = Self::split_slot(controls, slot_width);
-                let own = self.folder_script(&id, file).1;
-                self.select(
-                    ui,
-                    &form,
-                    t,
-                    rest,
-                    Select::FolderScript(id.clone(), file.clone()),
-                    file,
-                    NARROW,
-                    !own,
-                );
-                let salt = Id::unique(("settingsinherit", id.clone(), file.clone()));
-                if self.slot(ui, &form, t, slot, own, salt) {
-                    self.edit_folder(&id, |folder| {
-                        if let Some(overrides) = &mut folder.script_files {
-                            overrides.remove(file);
-                            if overrides.is_empty() {
-                                folder.script_files = None;
-                            }
-                        }
-                    });
-                }
+            if scripts == SCRIPTS_ENABLED {
+                self.script_list(ui, look, t, &id, rest);
                 form.gap(ui);
             }
         }
@@ -665,7 +733,7 @@ impl Settings {
         // Max concurrent
         {
             let label = t.t(F::FolderMaxConcurrent.label_key());
-            let controls = form.row(ui, &label, None, false);
+            let controls = form.row(ui, &label, None);
             let (rest, slot) = Self::split_slot(controls, slot_width);
             let number = Number::FolderMaxConcurrent(id.clone());
             let own = folder.max_concurrent.is_some() || self.draft.is_typed(&number);
@@ -703,7 +771,7 @@ impl Settings {
         // User agent
         {
             let label = t.t(F::FolderUserAgent.label_key());
-            let controls = form.row(ui, &label, None, false);
+            let controls = form.row(ui, &label, None);
             let (rest, slot) = Self::split_slot(controls, slot_width);
             let message = self.folder_message(t, &id, F::FolderUserAgent);
             let own = folder.user_agent.is_some();
@@ -737,7 +805,7 @@ impl Settings {
         // Referrer policy, and the text of a custom one
         {
             let label = t.t(F::FolderReferrerPolicy.label_key());
-            let controls = form.row(ui, &label, None, false);
+            let controls = form.row(ui, &label, None);
             let (rest, slot) = Self::split_slot(controls, slot_width);
             let message = self.folder_message(t, &id, F::FolderReferrerPolicy);
             let (referrer, own) = self.folder_referrer(&id);
@@ -793,7 +861,7 @@ impl Settings {
         // in them: not in the text, a tooltip or a name.
         {
             let label = t.t(F::FolderHeaders.label_key());
-            let controls = form.row(ui, &label, None, false);
+            let controls = form.row(ui, &label, None);
             let rows = folder.default_headers.len().max(1);
             let list =
                 Rect::from_min_size(controls.min, vec2(controls.width(), rows as f32 * control));

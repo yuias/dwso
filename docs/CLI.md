@@ -61,7 +61,8 @@ a shortcut or Explorer, the window and the daemon then have no console window on
 Windows 11 24H2 and later. Stop a daemon that was started that way with
 `dwso daemon stop`. On older Windows the request is ignored and a console window
 opens. For the window it closes as soon as the window exists; for the daemon it
-stays open while the daemon runs. The window also detaches from the console of
+stays open while the daemon runs. `dwsow.exe` starts dwso with the same arguments
+and without a console on every version of Windows. The window also detaches from the console of
 the shell that started it, so Ctrl+C or closing that terminal does not end it.
 
 ## Starting downloads

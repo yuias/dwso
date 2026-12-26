@@ -660,3 +660,76 @@ fn a_window_that_was_maximised_is_not_shown_in_a_test_run_and_its_state_comes_ba
         "{saved}"
     );
 }
+
+#[test]
+fn windows_takes_the_row_of_the_menus_for_the_title_bar() {
+    use windows::Win32::Foundation::{POINT, RECT};
+    use windows::Win32::Graphics::Gdi::ClientToScreen;
+    use windows::Win32::UI::HiDpi::{
+        DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, GetDpiForWindow, SetThreadDpiAwarenessContext,
+    };
+    use windows::Win32::UI::WindowsAndMessaging::{
+        GetClientRect, GetWindowRect, HTCAPTION, HTCLIENT, HTCLOSE, HTMAXBUTTON, HTMINBUTTON,
+        HTSYSMENU, HTTOP, WM_NCHITTEST,
+    };
+    // Without it Windows would give this thread scaled coordinates.
+    // SAFETY: changes only what this thread is told.
+    unsafe { SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) };
+
+    let env = TestEnv::new();
+    write_config(&env);
+    let window = Window::spawn(&env);
+    let hwnd = wait_for_window(&window);
+    // SAFETY: a query of a window handle.
+    let scale = unsafe { GetDpiForWindow(hwnd) } as f32 / 96.0;
+    // What the window calls the point `x`, `y`, in points from the upper left of
+    // its content; from the right edge if `x` is below 0.
+    let hit = |x: f32, y: f32| {
+        let (mut client, mut at) = (RECT::default(), POINT::default());
+        let mut answer = 0;
+        // SAFETY: queries of a window handle with valid out pointers.
+        unsafe {
+            GetClientRect(hwnd, &mut client).expect("client size");
+            at.x = (x * scale) as i32 + if x < 0.0 { client.right } else { 0 };
+            at.y = (y * scale) as i32;
+            let _ = ClientToScreen(hwnd, &mut at);
+            let lparam = LPARAM(((at.y << 16) | (at.x & 0xffff)) as isize);
+            SendMessageTimeoutW(
+                hwnd,
+                WM_NCHITTEST,
+                WPARAM(0),
+                lparam,
+                SMTO_ABORTIFHUNG,
+                5000,
+                Some(&mut answer),
+            );
+        }
+        answer as u32
+    };
+    // The parts are known once a frame was drawn.
+    let deadline = Instant::now() + Duration::from_secs(15);
+    while hit(-20.0, 20.0) != HTCLOSE {
+        assert!(Instant::now() < deadline, "the title bar never answered");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    for (x, y, want) in [
+        (-60.0, 20.0, HTMAXBUTTON),
+        (-110.0, 20.0, HTMINBUTTON),
+        (-200.0, 20.0, HTCAPTION),
+        (-200.0, 1.0, HTTOP),
+        (25.0, 20.0, HTSYSMENU),
+        // The first menu, and the toolbar below.
+        (70.0, 20.0, HTCLIENT),
+        (-200.0, 60.0, HTCLIENT),
+    ] {
+        assert_eq!(hit(x, y), want, "{x} {y}");
+    }
+    // The content begins at the upper edge of the window.
+    let (mut outer, mut origin) = (RECT::default(), POINT::default());
+    // SAFETY: queries of a window handle with valid out pointers.
+    unsafe {
+        GetWindowRect(hwnd, &mut outer).expect("window rectangle");
+        let _ = ClientToScreen(hwnd, &mut origin);
+    }
+    assert_eq!(origin.y, outer.top);
+}

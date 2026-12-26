@@ -93,18 +93,18 @@ fn selected_folder(out: &[Output]) -> Vec<&str> {
 #[test]
 fn the_regions_of_the_page_are_where_the_mock_puts_them() {
     // The numbers are those of `tokens.css` laid out by `window.css`, worked
-    // out by hand: 28, 36 and 24 high bars, a tree of 200, a lower area of 200.
+    // out by hand: 40, 36 and 24 high bars, a tree of 200, a lower area of 200.
     let compact = regions(
         window(1120.0, 700.0),
         &Panes::default(),
         &mock_sizes("compact"),
     );
-    assert_eq!(compact.menu_bar, rect(0.0, 0.0, 1120.0, 28.0));
-    assert_eq!(compact.toolbar, rect(0.0, 28.0, 1120.0, 64.0));
-    assert_eq!(compact.tree, rect(0.0, 64.0, 200.0, 676.0));
-    assert_eq!(compact.tree_splitter, rect(200.0, 64.0, 201.0, 676.0));
-    assert_eq!(compact.summary, rect(201.0, 64.0, 1120.0, 88.0));
-    assert_eq!(compact.list, rect(201.0, 88.0, 1120.0, 475.0));
+    assert_eq!(compact.menu_bar, rect(0.0, 0.0, 1120.0, 40.0));
+    assert_eq!(compact.toolbar, rect(0.0, 40.0, 1120.0, 76.0));
+    assert_eq!(compact.tree, rect(0.0, 76.0, 200.0, 676.0));
+    assert_eq!(compact.tree_splitter, rect(200.0, 76.0, 201.0, 676.0));
+    assert_eq!(compact.summary, rect(201.0, 76.0, 1120.0, 100.0));
+    assert_eq!(compact.list, rect(201.0, 100.0, 1120.0, 475.0));
     assert_eq!(
         compact.lower_splitter,
         Some(rect(201.0, 475.0, 1120.0, 476.0))
@@ -119,18 +119,18 @@ fn the_regions_of_the_page_are_where_the_mock_puts_them() {
     assert_eq!(compact.log, Some(rect(661.0, 476.0, 1120.0, 676.0)));
     assert_eq!(compact.status_bar, rect(0.0, 676.0, 1120.0, 700.0));
 
-    // Comfortable, the default: 36, 48 and 32 high bars, a summary of 36, a tree of
+    // Comfortable, the default: 40, 48 and 32 high bars, a summary of 36, a tree of
     // 216 and a lower area of 264.
     let comfortable = regions(
         window(1120.0, 700.0),
         &Panes::default(),
         &mock_sizes("comfortable"),
     );
-    assert_eq!(comfortable.menu_bar, rect(0.0, 0.0, 1120.0, 36.0));
-    assert_eq!(comfortable.toolbar, rect(0.0, 36.0, 1120.0, 84.0));
-    assert_eq!(comfortable.tree, rect(0.0, 84.0, 216.0, 668.0));
-    assert_eq!(comfortable.summary, rect(217.0, 84.0, 1120.0, 120.0));
-    assert_eq!(comfortable.list, rect(217.0, 120.0, 1120.0, 403.0));
+    assert_eq!(comfortable.menu_bar, rect(0.0, 0.0, 1120.0, 40.0));
+    assert_eq!(comfortable.toolbar, rect(0.0, 40.0, 1120.0, 88.0));
+    assert_eq!(comfortable.tree, rect(0.0, 88.0, 216.0, 668.0));
+    assert_eq!(comfortable.summary, rect(217.0, 88.0, 1120.0, 124.0));
+    assert_eq!(comfortable.list, rect(217.0, 124.0, 1120.0, 403.0));
     assert_eq!(comfortable.lower, Some(rect(217.0, 404.0, 1120.0, 668.0)));
     assert_eq!(comfortable.status_bar, rect(0.0, 668.0, 1120.0, 700.0));
 }
@@ -165,7 +165,7 @@ fn the_four_values_of_lower_give_the_described_regions() {
     // Neither: the list takes the height down to the status bar.
     let hidden = with(false, false);
     assert!(hidden.lower.is_none() && hidden.lower_splitter.is_none());
-    assert_eq!(hidden.list, rect(201.0, 88.0, 1120.0, 676.0));
+    assert_eq!(hidden.list, rect(201.0, 100.0, 1120.0, 676.0));
 }
 
 #[test]
@@ -178,7 +178,7 @@ fn at_the_smallest_window_no_region_is_negative_and_the_list_keeps_five_rows() {
                 log,
                 ..Panes::default()
             };
-            let regions = regions(window(720.0, 480.0), &panes, &sizes);
+            let regions = regions(window(720.0, 512.0), &panes, &sizes);
             for region in all(&regions) {
                 assert!(
                     region.width() >= 0.0 && region.height() >= 0.0,
@@ -188,7 +188,7 @@ fn at_the_smallest_window_no_region_is_negative_and_the_list_keeps_five_rows() {
             let rows = (regions.list.height() - sizes.header_height) / sizes.row_height;
             assert!(rows >= 5.0, "{density} {details} {log}: {rows} rows");
             // Nothing sticks out of the window.
-            assert!(window(720.0, 480.0).contains_rect(regions.list));
+            assert!(window(720.0, 512.0).contains_rect(regions.list));
         }
     }
     // A pane that was dragged far is held back the same way.
@@ -199,7 +199,7 @@ fn at_the_smallest_window_no_region_is_negative_and_the_list_keeps_five_rows() {
         ..Panes::default()
     };
     let compact = sizes("compact");
-    let regions = regions(window(720.0, 480.0), &panes, &compact);
+    let regions = regions(window(720.0, 512.0), &panes, &compact);
     assert!(regions.list.width() >= 321.0);
     assert!((regions.list.height() - compact.header_height) / compact.row_height >= 5.0);
     let (details, log) = (regions.details.unwrap(), regions.log.unwrap());
@@ -850,7 +850,7 @@ fn at_the_smallest_window_the_list_scrolls_sideways_and_the_header_goes_with_the
     world.state.show(QueueView::Folder("k1".to_string()));
     let screen = Screen {
         width: 720.0,
-        height: 480.0,
+        height: 512.0,
         scale: 1.0,
     };
     let mut harness = harness(world, screen, None);
@@ -898,12 +898,12 @@ fn at_the_smallest_window_the_progress_column_is_whole_before_the_bar() {
         world.state.show(QueueView::Folder("k1".to_string()));
         let screen = Screen {
             width: 720.0,
-            height: 480.0,
+            height: 512.0,
             scale: 1.0,
         };
         let mut harness = harness(world, screen, None);
         harness.run();
-        let list = regions(window(720.0, 480.0), &Panes::default(), &sizes(density)).list;
+        let list = regions(window(720.0, 512.0), &Panes::default(), &sizes(density)).list;
         let share = painted_text(&harness)
             .into_iter()
             .find(|painted| painted.text == "17%")
@@ -942,12 +942,12 @@ fn at_the_smallest_window_the_last_row_can_be_scrolled_above_the_horizontal_scro
         world.state.show(view);
         let screen = Screen {
             width: 720.0,
-            height: 480.0,
+            height: 512.0,
             scale: 1.0,
         };
         let mut harness = harness(world, screen, None);
         harness.run();
-        let list = regions(window(720.0, 480.0), &Panes::default(), &sizes(density)).list;
+        let list = regions(window(720.0, 512.0), &Panes::default(), &sizes(density)).list;
         harness.hover_at(pos2(500.0, 150.0));
         for _ in 0..3 {
             harness.event(egui::Event::MouseWheel {
@@ -2163,7 +2163,7 @@ fn the_status_bar_counts_what_runs_and_the_notice_gives_way_to_the_counts() {
 fn the_bars_fit_the_smallest_window_and_the_search_field_shrinks_to_the_room() {
     let screen = Screen {
         width: 720.0,
-        height: 480.0,
+        height: 512.0,
         scale: 1.0,
     };
     for lang in ["en", "ja"] {
@@ -2638,18 +2638,56 @@ fn no_text_of_a_menu_is_cut_at_the_default_font_size() {
 }
 
 #[test]
+fn a_dialog_leaves_the_title_bar_free_and_the_view_tells_where_its_parts_are() {
+    use dwso::gui::title_bar::{CaptionButton, Part};
+    let smallest = Screen {
+        width: 720.0,
+        height: 512.0,
+        scale: 1.0,
+    };
+    let mut harness = harness(World::new(mock()), smallest, None);
+    harness.run();
+    let zones = harness.state().state.title_zones;
+    assert_eq!(zones.bar, rect(0.0, 0.0, 720.0, 40.0));
+    let close = Part::Button(CaptionButton::Close);
+    assert_eq!(zones.part(pos2(719.0, 20.0), 8.0), close);
+    let file = harness.get_by_role_and_label(Role::MenuItem, "File").rect();
+    assert_eq!(zones.part(file.center(), 8.0), Part::Client);
+    assert!(!zones.menu_open && !zones.dialog_open);
+
+    harness.state_mut().state.menu = Some(dwso::gui::view::menu::Menu::bar(
+        dwso::gui::view::menu::Bar::File,
+    ));
+    harness.run();
+    assert!(harness.state().state.title_zones.menu_open);
+    harness.key_press(egui::Key::Escape);
+    harness.run();
+
+    harness.state_mut().state.dialog = Some(dwso::gui::dialogs::Dialog::Shortcuts(
+        dwso::gui::dialogs::Shortcuts,
+    ));
+    harness.run();
+    let zones = harness.state().state.title_zones;
+    assert!(zones.dialog_open && !zones.menu_open);
+    for button in harness.query_all_by_role(Role::Button) {
+        let inside = button.accesskit_node().label().as_deref() == Some("Close");
+        assert!(!inside || button.rect().top() > zones.bar.bottom());
+    }
+}
+
+#[test]
 fn a_menu_near_the_edge_of_the_smallest_window_stays_inside_it() {
     let screen = Screen {
         width: 720.0,
-        height: 480.0,
+        height: 512.0,
         scale: 1.0,
     };
     let mut world = World::new(mock());
     world.state.show(QueueView::Folder("k1".to_string()));
     world.select(gui_fixture::ERROR_ROW);
     world.out.clear();
-    let window = Rect::from_min_size(Pos2::ZERO, vec2(720.0, 480.0));
-    for at in [pos2(715.0, 475.0), pos2(5.0, 475.0), pos2(715.0, 5.0)] {
+    let window = Rect::from_min_size(Pos2::ZERO, vec2(720.0, 512.0));
+    for at in [pos2(715.0, 507.0), pos2(5.0, 507.0), pos2(715.0, 5.0)] {
         let mut world = World::new(mock());
         world.state.show(QueueView::Folder("k1".to_string()));
         world.select(gui_fixture::ERROR_ROW);
@@ -2675,14 +2713,14 @@ fn a_menu_near_the_edge_of_the_smallest_window_stays_inside_it() {
         dwso::gui::view::menu::Bar::Help,
     ));
     let narrow = Screen {
-        width: 300.0,
+        width: 320.0,
         ..screen
     };
     let mut harness = harness(world, narrow, None);
     harness.run();
     for node in harness.query_all_by_role(Role::MenuItem) {
         assert!(
-            node.rect().right() <= 300.0,
+            node.rect().right() <= 320.0,
             "{} {:?}",
             node.accesskit_node().label().unwrap_or_default(),
             node.rect()
@@ -3545,7 +3583,7 @@ fn a_row_that_is_scrolled_out_of_the_tree_is_no_target() {
     world.out.clear();
     let screen = Screen {
         width: 720.0,
-        height: 480.0,
+        height: 512.0,
         scale: 1.0,
     };
     let mut harness = harness(world, screen, None);
@@ -4007,7 +4045,7 @@ fn screens() {
         let screen = if extra.starts_with("small") {
             Screen {
                 width: 720.0,
-                height: 480.0,
+                height: 512.0,
                 ..screen
             }
         } else {
@@ -4313,14 +4351,14 @@ fn screens() {
                 "press",
             ),
             (
-                format!("theme-{theme}_size-720x480"),
+                format!("theme-{theme}_size-720x512"),
                 "comfortable",
                 "folder",
                 "shown",
                 "small",
             ),
             (
-                format!("theme-{theme}_size-720x480-ja"),
+                format!("theme-{theme}_size-720x512-ja"),
                 "comfortable",
                 "folder",
                 "shown",
@@ -4369,14 +4407,14 @@ fn screens() {
                 "error-ja",
             ),
             (
-                format!("theme-{theme}_size-720x480_error-401"),
+                format!("theme-{theme}_size-720x512_error-401"),
                 "comfortable",
                 "folder",
                 "shown",
                 "small-error-401",
             ),
             (
-                format!("theme-{theme}_size-720x480_error-ja_density-compact"),
+                format!("theme-{theme}_size-720x512_error-ja_density-compact"),
                 "compact",
                 "folder",
                 "shown",
@@ -4405,14 +4443,14 @@ fn screens() {
                 "dialog-add",
             ),
             (
-                format!("theme-{theme}_size-720x480_density-compact"),
+                format!("theme-{theme}_size-720x512_density-compact"),
                 "compact",
                 "folder",
                 "shown",
                 "small",
             ),
             (
-                format!("theme-{theme}_size-720x480-ja_density-compact"),
+                format!("theme-{theme}_size-720x512-ja_density-compact"),
                 "compact",
                 "folder",
                 "shown",

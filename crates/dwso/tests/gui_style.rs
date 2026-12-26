@@ -119,8 +119,8 @@ fn parity(css: &str) -> Vec<String> {
         }
     }
 
-    // The density block: the comfortable value, the default, is in `:root` and the
-    // compact one replaces it. They are the same set in the program and in the CSS.
+    // The comfortable value, the default, is in `:root`. The compact one replaces it
+    // where the density block has the token, and is the same where it does not.
     let compact = token_sizes("compact").tokens();
     let comfortable = token_sizes("comfortable").tokens();
     for ((name, compact), (_, comfortable)) in compact.iter().zip(&comfortable) {
@@ -129,7 +129,8 @@ fn parity(css: &str) -> Vec<String> {
             (":root", &tokens.shared, comfortable),
             ("compact", &tokens.compact, compact),
         ] {
-            match map.get(*name).and_then(|t| t.strip_suffix("px")) {
+            let text = map.get(*name).or_else(|| tokens.shared.get(*name));
+            match text.and_then(|t| t.strip_suffix("px")) {
                 Some(text) if text.parse().is_ok_and(|n| close(*value, n)) => {}
                 found => problems.push(format!(
                     "--{name} in {block}: the mirror has {value}px, the CSS has {found:?}"
@@ -321,7 +322,13 @@ fn the_heights_that_hold_text_grow_with_the_font() {
             let by = font_size as f32 - TEXT_MD;
             let menu_by = if font_size > 12 { by - 1.0 } else { by };
             for ((name, base), (_, now)) in base.iter().zip(grown.tokens()) {
-                let expected = if ["menu-bar-height", "menu-item-height"].contains(name) {
+                let expected = if [
+                    "menu-bar-height",
+                    "menu-bar-item-height",
+                    "menu-item-height",
+                ]
+                .contains(name)
+                {
                     base + menu_by
                 } else if GROWING.contains(name) {
                     base + by
@@ -330,10 +337,6 @@ fn the_heights_that_hold_text_grow_with_the_font() {
                 };
                 assert_eq!(now, expected, "{density} {font_size} --{name}");
             }
-            assert_eq!(
-                grown.menu_bar_item_height,
-                token_sizes(density).control_height + menu_by
-            );
             assert_eq!(grown.log_row_height, LOG_ROW_HEIGHT);
         }
         let log = Sizes::new(&gui(density, 12, 20));

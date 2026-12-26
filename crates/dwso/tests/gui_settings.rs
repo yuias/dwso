@@ -582,7 +582,7 @@ fn no_label_or_button_is_cut_in_japanese_and_the_footer_stays_when_the_panel_scr
     let t = Translator::new("ja", None);
     let small = Screen {
         width: 720.0,
-        height: 480.0,
+        height: 512.0,
         ..PAGE
     };
     let big_text = Gui {
@@ -723,7 +723,7 @@ fn the_controls_keep_clear_of_the_bar_of_a_panel_that_scrolls() {
     };
     let small = Screen {
         width: 720.0,
-        height: 480.0,
+        height: 512.0,
         ..PAGE
     };
     // Where the panel fits, the controls reach the edge; where it scrolls, the bar
@@ -896,9 +896,9 @@ fn the_editor_has_every_field_of_a_folder_and_a_value_is_inherited_until_it_is_c
             "the editor has no `{label}`"
         );
     }
-    // A script file has a select of its own.
+    // Its own choice of script files makes it an enabled one, with the list.
     for file in mock_script_files() {
-        harness.get_by_role_and_label(Role::ComboBox, &file);
+        harness.get_by_role_and_label(Role::CheckBox, &file);
     }
     // The default folder's name and its Delete are locked.
     assert!(
@@ -932,44 +932,88 @@ fn the_editor_has_every_field_of_a_folder_and_a_value_is_inherited_until_it_is_c
             .is_none()
     );
     assert!(!settings(&harness).draft().is_changed());
+}
 
-    // The same for a select: the list sets the folder's own value.
+fn choose_scripts(harness: &mut Harness<'_, World>, entry: &str) {
     harness
         .get_by_role_and_label(Role::ComboBox, "Scripts")
         .click();
     harness.run();
     harness
-        .get_by_role_and_label(Role::ListBoxOption, "Disabled")
+        .get_by_role_and_label(Role::ListBoxOption, entry)
         .click();
     harness.run();
-    assert_eq!(draft_folder(&harness, "k1").scripts_enabled, Some(false));
-    harness
-        .get_by_role_and_label(Role::Button, "Inherit")
-        .click();
-    harness.run();
-    assert_eq!(draft_folder(&harness, "k1").scripts_enabled, None);
-    // One script file: its own value is a difference, and Inherit removes it.
-    harness
-        .get_by_role_and_label(Role::ComboBox, "rename-by-date.js")
-        .click();
-    harness.run();
-    harness
-        .get_by_role_and_label(Role::ListBoxOption, "Enabled")
-        .click();
-    harness.run();
+}
+
+#[test]
+fn a_folder_shows_the_script_files_only_while_it_has_scripts_enabled() {
+    let shown = |harness: &Harness<'_, World>| {
+        harness
+            .query_by_role_and_label(Role::CheckBox, "rename-by-date.js")
+            .is_some()
+    };
+    let scripts = |harness: &Harness<'_, World>| {
+        let folder = draft_folder(harness, "k1");
+        let files: Vec<_> = folder.script_files.clone().into_iter().flatten().collect();
+        (folder.scripts_enabled, files)
+    };
+    let toggle = |harness: &mut Harness<'_, World>, file: &str| {
+        harness.get_by_role_and_label(Role::CheckBox, file).click();
+        harness.run();
+    };
+    let mut harness = open_folders("en");
+    choose_folder(&mut harness, "Movies");
+    assert!(!shown(&harness), "Movies inherits");
+    choose_scripts(&mut harness, "Disabled");
+    assert_eq!(scripts(&harness), (Some(false), vec![]));
+    assert!(!shown(&harness));
+    choose_scripts(&mut harness, "Enabled");
+    assert_eq!(scripts(&harness), (Some(true), vec![]));
+    assert!(shown(&harness));
+
+    // Only a difference from the application is the folder's own.
+    toggle(&mut harness, "rename-by-date.js");
+    toggle(&mut harness, "add-referer.js");
+    toggle(&mut harness, "add-referer.js");
     assert_eq!(
-        draft_folder(&harness, "k1")
-            .script_files
-            .as_ref()
-            .and_then(|files| files.get("rename-by-date.js")),
-        Some(&true)
+        scripts(&harness),
+        (Some(true), vec![("rename-by-date.js".to_string(), true)])
     );
-    harness
-        .get_by_role_and_label(Role::Button, "Inherit")
-        .click();
-    harness.run();
-    assert_eq!(draft_folder(&harness, "k1").script_files, None);
+    // Inherited leaves nothing behind that the hidden list would still hold.
+    choose_scripts(&mut harness, "Inherited");
+    assert_eq!(scripts(&harness), (None, vec![]));
+    assert!(!shown(&harness));
     assert!(!settings(&harness).draft().is_changed());
+
+    // The default folder names a file and not the switch. The list stays when
+    // the last file of its own goes.
+    choose_folder(&mut harness, "default");
+    assert_eq!(draft_folder(&harness, "k3").scripts_enabled, None);
+    toggle(&mut harness, "notify-done.js");
+    assert_eq!(draft_folder(&harness, "k3").script_files, None);
+    assert!(shown(&harness));
+}
+
+#[test]
+fn many_script_files_scroll_in_a_list_of_three_rows() {
+    let files: Vec<String> = (0..20).map(|n| format!("script-{n:02}.js")).collect();
+    let mut world = open_world("en");
+    world
+        .state
+        .open_settings(mock_config(), files.clone(), fonts());
+    let mut harness = harness_of(world);
+    click_tab(&mut harness, "Folders");
+    choose_folder(&mut harness, "default");
+    let first = harness
+        .get_by_role_and_label(Role::CheckBox, &files[0])
+        .rect();
+    let limit = harness
+        .get_by_role_and_label(Role::TextInput, "Max concurrent")
+        .rect();
+    assert!(
+        limit.top() - first.top() < 4.5 * first.height(),
+        "the next field is pushed away: {first:?} {limit:?}"
+    );
 }
 
 #[test]
@@ -2307,18 +2351,12 @@ fn a_long_script_name_is_cut_in_its_label_and_does_not_widen_the_column() {
             .right()
     };
 
-    // The folder editor: the select of the file stays inside the dialog, at
-    // the place where the labels of the other rows end.
+    // The folder editor: the name is cut inside the list, which is as wide as
+    // the fields of the other rows.
     let harness = with_long("Folders");
-    let select = harness.get_by_role_and_label(Role::ComboBox, &long).rect();
     let name = harness
         .get_by_role_and_label(Role::TextInput, "Name")
         .rect();
-    assert!(select.right() <= card_right(&harness), "{select:?}");
-    assert!(
-        (select.left() - name.left()).abs() < 1.0,
-        "the select is not under the fields of the other rows: {select:?} {name:?}"
-    );
     // The controls keep the room that the longest of them needs.
     assert!(
         card_right(&harness) - name.left() > 240.0,
@@ -2329,8 +2367,9 @@ fn a_long_script_name_is_cut_in_its_label_and_does_not_widen_the_column() {
         .into_iter()
         .find(|text| text.text == long)
         .expect("the label is drawn");
-    assert!(label.elided, "the label is not cut");
-    assert!(label.rect.right() <= select.left());
+    assert!(label.elided, "the name is not cut");
+    assert!(label.rect.left() > name.left());
+    assert!(label.rect.right() <= name.right(), "{label:?} {name:?}");
 
     // The Scripts tab: the name stops before its check box, and the whole
     // name is the tooltip.
@@ -2449,7 +2488,7 @@ fn a_folder_created_after_the_first_request_has_its_edits_in_the_second() {
 fn a_field_that_gets_the_focus_through_an_error_is_scrolled_into_view_in_a_small_window() {
     let small = Screen {
         width: 720.0,
-        height: 480.0,
+        height: 512.0,
         ..PAGE
     };
     let build = || {
@@ -2681,7 +2720,7 @@ fn screens() {
     };
     let small = Screen {
         width: 720.0,
-        height: 480.0,
+        height: 512.0,
         ..page
     };
     for theme in ["dark", "light"] {

@@ -110,8 +110,9 @@ try {
         New-Item -ItemType Directory -Force -Path $stagingDir | Out-Null
 
         # dwso-bridge.exe must sit next to dwso.exe: "dwso bridge install"
-        # looks in the directory of the dwso executable.
-        foreach ($bin in @('dwso.exe', 'dwso-bridge.exe')) {
+        # looks in the directory of the dwso executable. dwsow.exe starts the
+        # dwso.exe beside it.
+        foreach ($bin in @('dwso.exe', 'dwsow.exe', 'dwso-bridge.exe')) {
             $src = Join-Path $binDir $bin
             if (-not (Test-Path -LiteralPath $src -PathType Leaf)) {
                 throw "Missing build output: $src (run without -SkipBuild)"

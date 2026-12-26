@@ -20,7 +20,7 @@ impl Settings {
         let restart = App::ScriptsEnabled
             .requires_restart()
             .then(|| t.t("gui-restart-required"));
-        let controls = form.row(ui, &label, restart.as_deref(), false);
+        let controls = form.row(ui, &label, restart.as_deref());
         let enabled = self.draft.config.scripts.enabled;
         if form
             .check(ui, controls, check_id("scripts"), enabled, &label)
@@ -90,7 +90,7 @@ impl Settings {
                 parts::paint_text(ui.painter(), galley, line, Align::Min);
             }
             for name in &files {
-                let controls = rows_form.row(ui, name, None, false);
+                let controls = rows_form.row(ui, name, None);
                 // A script that is not listed is on.
                 let on = self
                     .draft

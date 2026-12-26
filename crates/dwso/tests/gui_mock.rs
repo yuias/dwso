@@ -46,6 +46,7 @@ const UI_ROLES: &[&str] = &[
     "choice",
     "selection",
     "splitter",
+    "window",
     "scroll",
     "view",
     "copy",
@@ -110,7 +111,6 @@ const GUI_FIELDS: &[(&str, &str, &str)] = &[
 /// Folder fields that can take the application's value, so they show it and can
 /// go back to it.
 const INHERITING_FOLDER_FIELDS: &[&str] = &[
-    "folder_scripts",
     "folder_max_concurrent",
     "folder_user_agent",
     "folder_referrer_policy",
@@ -131,7 +131,7 @@ const MAIN_REGIONS: &[&str] = &[
 const REQUIRED_SHARED: &str = "font-ui font-log text-sm text-md text-lg leading-md \
     weight-regular weight-strong space-1 space-2 space-3 space-4 space-5 space-6 \
     radius-sm radius-md radius-lg hairline focus-ring selection-bar page-width page-height \
-    window-min-width window-min-height menu-bar-height toolbar-height icon-btn-size icon-size \
+    window-min-width window-min-height menu-bar-height menu-bar-item-height caption-button-width toolbar-height icon-btn-size icon-size \
     control-height number-box-width row-height header-height summary-height \
     status-bar-height tab-height tree-width lower-height splitter-size progress-height \
     scrollbar-width check-size menu-item-height menu-width menu-padding menu-item-padding \
@@ -143,10 +143,9 @@ const REQUIRED_SHARED: &str = "font-ui font-log text-sm text-md text-lg leading-
     settings-width settings-height";
 
 /// The size tokens that the density "compact" writes again: the heights, the
-/// paddings and the gaps of rows, bars, menus and dialogs, and the columns of the
-/// list. Text sizes, the log and colours stay as they are.
+/// paddings and the gaps of rows, bars and dialogs, and the columns of the
+/// list. The title bar, menus, text sizes, the log and colours stay as they are.
 const DENSITY_TOKENS: &[&str] = &[
-    "menu-bar-height",
     "toolbar-height",
     "icon-btn-size",
     "control-height",
@@ -157,17 +156,8 @@ const DENSITY_TOKENS: &[&str] = &[
     "tab-height",
     "tree-width",
     "lower-height",
-    "menu-item-height",
-    "menu-width",
-    "menu-padding",
-    "menu-item-padding",
-    "menu-item-gap",
-    "menu-sep-inset",
-    "menu-drop",
-    "submenu-offset",
     "bar-padding",
     "bar-gap",
-    "menu-bar-item-padding",
     "tool-sep-margin",
     "tool-label-margin",
     "pane-padding",
@@ -189,13 +179,9 @@ const DENSITY_TOKENS: &[&str] = &[
     "settings-height",
 ];
 
-/// Tokens that measure a gap at the edge of a part: the compact density has the
-/// larger one, because a line that is inset less is longer.
-const INSET_TOKENS: &[&str] = &["menu-sep-inset"];
-
 const REQUIRED_COLOURS: &str = "frame chrome surface field well popup control selected \
     drop-target line border input-border scrollbar progress-track text muted faint accent \
-    accent-text on-accent status-pending status-downloading status-paused status-completed \
+    accent-text on-accent caption-close on-caption-close status-pending status-downloading status-paused status-completed \
     status-error status-deleted log-info log-warn log-error error error-soft hover press \
     scrim shadow-popup shadow-dialog";
 
@@ -402,18 +388,11 @@ fn token_problems(css: &str) -> Vec<String> {
             problems.push(format!("compact: --{name} is not in :root"));
             continue;
         };
-        // A part of the compact density never gets larger than the default's. An
-        // inset is the other way round: a smaller one is a longer line.
-        let inset = INSET_TOKENS.contains(&name.as_str());
+        // A part of the compact density never gets larger than the default's.
         match (px_value(value), px_value(roomy)) {
-            (Some(compact_px), Some(roomy_px)) if !inset && compact_px > roomy_px => {
+            (Some(compact_px), Some(roomy_px)) if compact_px > roomy_px => {
                 problems.push(format!(
                     "compact: --{name} is {value}, more than the default {roomy}"
-                ));
-            }
-            (Some(compact_px), Some(roomy_px)) if inset && compact_px < roomy_px => {
-                problems.push(format!(
-                    "compact: --{name} is {value}, less than the default {roomy}"
                 ));
             }
             (Some(_), _) => {}
@@ -430,7 +409,7 @@ fn token_problems(css: &str) -> Vec<String> {
         };
         for (inner, outer, strictly_inside) in [
             ("control-height", "header-height", false),
-            ("control-height", "menu-bar-height", false),
+            ("menu-bar-item-height", "menu-bar-height", false),
             ("icon-btn-size", "toolbar-height", true),
         ] {
             if let (Some(a), Some(b)) = (size(inner), size(outer))
@@ -1640,19 +1619,13 @@ fn settings_problems(html: &str, tabs: &[String]) -> Vec<String> {
         {
             problems.push(format!("the headers of `{folder}` can be edited"));
         }
-        let script_rows: Vec<_> = rows
-            .iter()
-            .filter(|r| attribute(r.open, "data-folder-script").is_some())
-            .collect();
-        for mode in ["inherited", "override"] {
-            if !script_rows
-                .iter()
-                .any(|r| attribute(r.open, "data-inherit").as_deref() == Some(mode))
-            {
-                problems.push(format!(
-                    "the editor of `{folder}` has no script file that is {mode}"
-                ));
-            }
+        // The files are to be seen where they are the folder's own choice only
+        let enabled = named("folder_scripts").is_some_and(|r| r.text.contains(">Enabled<"));
+        if text.contains("data-folder-script=") != enabled {
+            problems.push(format!(
+                "the editor of `{folder}` {} its script files",
+                if enabled { "hides" } else { "shows" }
+            ));
         }
         // The default folder cannot be renamed; any other can
         let name_locked = named("folder_name").is_some_and(|r| r.text.contains(" disabled"));
@@ -2053,14 +2026,14 @@ fn self_test_token_rules_fail_on_a_bad_file() {
         &token_problems(&changed(&css, "--row-height: 22px", "--text-md: 22px")),
         "not a size that the density may change",
     );
-    // An inset is the one size that the compact density has larger
+    // A menu is the same in both densities
     assert_caught(
         &token_problems(&changed(
             &css,
-            "--menu-sep-inset: 0px",
-            "--menu-sep-inset: 8px",
+            "--row-height: 22px",
+            "--menu-item-height: 24px",
         )),
-        "less than the default",
+        "not a size that the density may change",
     );
     assert_caught(
         &token_problems(&changed(&css, "--row-height: 22px", "--row-height: 22.5px")),
@@ -2530,6 +2503,14 @@ fn self_test_a_wrong_settings_page_is_found() {
             "data-folder-field=\"folder_max_concurrent\"",
         ),
         "`folder_max_concurrent` in `default` does not show whether it inherits",
+    );
+    // A folder that does not have scripts enabled shows no script files
+    assert_caught(
+        &broken(
+            "<span class=\"select-value\">Enabled</span>",
+            "<span class=\"select-value\">Inherited</span>",
+        ),
+        "the editor of `default` shows its script files",
     );
     // The default folder must stay locked, and the headers must stay read-only
     assert_caught(

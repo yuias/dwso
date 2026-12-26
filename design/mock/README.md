@@ -12,7 +12,7 @@ log below, a status bar. It is meant for daily use: calm neutral surfaces, one
 accent, and a status colour for each download state. The default density,
 "comfortable", is roomy like the Windows 11 interface (12 px text, 30 px rows, menu
 rows of 32 px). A second density, "compact", is dense (22 px rows, 24 px bars) with the
-same text size and colours; the log is read like a terminal and has 18 px lines in
+same title bar, menus, text size and colours; the log is read like a terminal and has 18 px lines in
 both.
 
 | File | Holds |
@@ -72,12 +72,11 @@ system font on a machine without Segoe UI.
 - `:root[data-theme='dark']` and `:root[data-theme='light']` hold the colours.
   Both blocks have the same names.
 - `:root[data-density='compact']` writes again the sizes that differ in the density
-  "compact": the heights, paddings and gaps of rows, bars, menus and dialogs, and the
+  "compact": the heights, paddings and gaps of rows, bars and dialogs, and the
   columns of the list (the list in `DENSITY_TOKENS` in the test). Every value is
-  whole px and at most the one of `:root`, except an inset (`INSET_TOKENS`), where a
-  smaller value is a longer line; and a control still fits in the bar or pane that
-  holds it, in both densities. Text sizes, the lines of the log and colours are not
-  in it.
+  whole px and at most the one of `:root`, and a control still fits in the bar or
+  pane that holds it, in both densities. The title bar, menus, text sizes, the
+  lines of the log and colours are not in it.
 
 Colours are `oklch(L C H)`, or `oklch(L C H / A)` for the translucent tokens
 (`hover`, `press`, `scrim`, the shadows), and stay inside sRGB. Sizes are whole px.
@@ -171,7 +170,7 @@ link that combines `density=compact` with another non-default state.
 
 ## The main window
 
-`main.html` draws the window at its default size: menu bar and toolbar on top,
+`main.html` draws the window at its default size: the title bar with the menus in it and the toolbar on top,
 the folder tree on the left over the full height, then the summary line, the
 list and, below a splitter, the details and the log side by side, and the status
 bar. It is one page whose states switch parts with `data-when-*` and
@@ -179,6 +178,12 @@ bar. It is one page whose states switch parts with `data-when-*` and
 toolbar, summary line, list, details, log and status bar together; `drag` shows the
 drop target (a folder row, or the list) and names the folder in the status bar;
 `notice` shows a message in the status bar.
+
+The program draws the title bar itself: the icon, the menus, a part that moves the
+window, and the three buttons, which Windows still treats as its own (`title_bar.rs`).
+The page shows a window in use. In one that is not, and under a dialog, the menus
+have the colour `faint`; a dialog and its scrim stay below the bar. A maximised
+window shows `restore` in place of `maximise`.
 
 `lower` names the pane or panes of the lower area that stay: `shown` is details and
 log side by side, `details` and `log` one pane over the full width, `hidden` neither,
@@ -258,10 +263,12 @@ the bottom (`* Restart required`); a tab without such a field has no line. The
 fields are the ones that `requires_restart()` names.
 
 The Folders tab shows a folder's own values and the application's. A field that the
-folder may take from the application (scripts, max concurrent, user agent, referrer
-policy, and each script file) shows the value it has, muted, with `Inherited` at the
-right edge; once the folder sets its own value, the same place holds an `Inherit`
-button that goes back. The default folder has a locked name and a locked Delete
+folder may take from the application (max concurrent, user agent, referrer policy)
+shows the value it has, muted, with `Inherited` at the right edge; once the folder
+sets its own value, the same place holds an `Inherit` button that goes back. Scripts
+is a select of `Inherited`, `Enabled` and `Disabled`. Only `Enabled` shows the script
+files, in a list of check boxes that scrolls after three rows: an inherited folder
+takes every file as the application has it. The default folder has a locked name and a locked Delete
 button. The headers of a folder are listed and cannot be edited. New and Delete act
 at once and not through OK, as the commands behind them do.
 
@@ -322,7 +329,7 @@ Every control of a page (`main.html`, `settings.html`) says what it does:
   ones by state.
 - `data-ui="<role>"` marks behaviour that stays in the window. The roles are
   `menu`, `dialog`, `tab`, `field`, `check`, `choice`, `selection`, `splitter`,
-  `scroll`, `view`, `copy` and `close`.
+  `scroll`, `view`, `copy`, `close` and `window` (a button of the title bar).
 
 A control is every `<button>`, `<input>`, `<select>` and `<textarea>`, and every
 element whose class is in `CONTROL_CLASSES` in the test (`menu-bar-item`,

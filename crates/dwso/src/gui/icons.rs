@@ -37,10 +37,14 @@ pub enum Icon {
     Check,
     ChevronDown,
     ChevronRight,
+    Minimise,
+    Maximise,
+    Restore,
+    CloseWindow,
 }
 
 impl Icon {
-    pub const ALL: [Icon; 24] = [
+    pub const ALL: [Icon; 28] = [
         Self::Add,
         Self::Paste,
         Self::NewFolder,
@@ -65,6 +69,10 @@ impl Icon {
         Self::Check,
         Self::ChevronDown,
         Self::ChevronRight,
+        Self::Minimise,
+        Self::Maximise,
+        Self::Restore,
+        Self::CloseWindow,
     ];
 
     /// The id of the `<symbol>` in `gallery.html`.
@@ -94,10 +102,14 @@ impl Icon {
             Self::Check => "i-check",
             Self::ChevronDown => "i-chevron-down",
             Self::ChevronRight => "i-chevron-right",
+            Self::Minimise => "i-minimise",
+            Self::Maximise => "i-maximise",
+            Self::Restore => "i-restore",
+            Self::CloseWindow => "i-close-window",
         }
     }
 
-    /// The content of the `<symbol>`, which has no stroke or fill of its own.
+    /// The content of the `<symbol>`, which has no colour of its own.
     pub const fn body(self) -> &'static str {
         match self {
             Self::Add => r#"<path d="M8 3v10M3 8h10"/>"#,
@@ -138,6 +150,15 @@ impl Icon {
             Self::Check => r#"<path d="M3.5 8.5l3 3 6-7"/>"#,
             Self::ChevronDown => r#"<path d="M4 6l4 4 4-4"/>"#,
             Self::ChevronRight => r#"<path d="M6 4l4 4-4 4"/>"#,
+            // The buttons of the window have thinner lines, as those of Windows.
+            Self::Minimise => r#"<path stroke-width="1" d="M3 8.5h10"/>"#,
+            Self::Maximise => {
+                r#"<rect stroke-width="1" x="3.5" y="3.5" width="9" height="9" rx="1.5"/>"#
+            }
+            Self::Restore => {
+                r#"<path stroke-width="1" d="M5.5 5.5V5A1.5 1.5 0 0 1 7 3.5h4A1.5 1.5 0 0 1 12.5 5v4a1.5 1.5 0 0 1-1.5 1.5h-.5"/><rect stroke-width="1" x="3.5" y="5.5" width="7" height="7" rx="1.5"/>"#
+            }
+            Self::CloseWindow => r#"<path stroke-width="1" d="M3.5 3.5l9 9M12.5 3.5l-9 9"/>"#,
         }
     }
 }
