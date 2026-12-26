@@ -348,6 +348,7 @@ TEST_CASE("libcurl offers only HTTP, and HTTPS on Windows") {
 #endif
     CHECK((info->features & CURL_VERSION_LIBZ) != 0);
     CHECK((info->features & CURL_VERSION_BROTLI) != 0);
-    // These libraries are not built. libcurl would take the ones installed on the build machine.
-    CHECK((info->features & (CURL_VERSION_ZSTD | CURL_VERSION_HTTP2)) == 0);
+    CHECK((info->features & CURL_VERSION_HTTP2) != 0);
+    // zstd is not built. libcurl would take one installed on the build machine.
+    CHECK((info->features & CURL_VERSION_ZSTD) == 0);
 }

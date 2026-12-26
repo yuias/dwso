@@ -70,6 +70,25 @@ block(PROPAGATE brotli_SOURCE_DIR)
     FetchContent_MakeAvailable(brotli)
 endblock()
 
+block(PROPAGATE nghttp2_SOURCE_DIR)
+    # nghttp2 asks for CMake 3.14, by whose behavior the C runtime chosen for this project is ignored.
+    set(CMAKE_POLICY_DEFAULT_CMP0091 NEW)
+    set(CMAKE_POLICY_DEFAULT_CMP0126 NEW)  # for set(CACHE) in nghttp2; see the note at curl
+    set(ENABLE_LIB_ONLY ON)
+    set(ENABLE_DOC OFF)
+    set(BUILD_TESTING OFF)
+    set(BUILD_SHARED_LIBS OFF)
+    set(BUILD_STATIC_LIBS ON)
+    FetchContent_Declare(nghttp2
+        GIT_REPOSITORY https://github.com/nghttp2/nghttp2.git
+        GIT_TAG f3ba7e87e1c7fa901030199c88bb519ce8f56151  # v1.72.0
+        GIT_SUBMODULES ""  # only the programs and tests of nghttp2 use them
+        SYSTEM
+        EXCLUDE_FROM_ALL
+    )
+    FetchContent_MakeAvailable(nghttp2)
+endblock()
+
 # curl takes its settings from variables. block() keeps them away from the rest of the project.
 block()
     # curl declares some settings with set(CACHE), which by the old behavior of this policy discards the value set
@@ -95,7 +114,9 @@ block()
     set(BROTLIDEC_LIBRARY brotlidec)
     set(BROTLICOMMON_LIBRARY brotlicommon)
     set(CURL_ZSTD OFF)
-    set(USE_NGHTTP2 OFF)
+    set(USE_NGHTTP2 ON)
+    set(NGHTTP2_INCLUDE_DIR "${nghttp2_SOURCE_DIR}/lib/includes")  # found by name, like brotli
+    set(NGHTTP2_LIBRARY nghttp2_static)
     set(USE_LIBIDN2 OFF)
     set(CURL_USE_LIBPSL OFF)
     set(CURL_USE_LIBSSH2 OFF)
