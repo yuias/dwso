@@ -138,3 +138,17 @@ block()
     )
     FetchContent_MakeAvailable(curl)
 endblock()
+
+# Abseil, which RE2 is built on. Its repository is large, so the files of one commit are downloaded as an archive, and
+# the hash pins what is in it.
+block()
+    set(ABSL_MSVC_STATIC_RUNTIME ON)  # Abseil sets the C runtime itself, to the DLL one unless told otherwise
+    set(BUILD_TESTING OFF)  # Abseil includes CTest, which would turn testing on
+    FetchContent_Declare(abseil
+        URL https://github.com/abseil/abseil-cpp/archive/2065f4ded0558c6f89fee67c8e5228feb4eb960e.tar.gz  # 20260817.0
+        URL_HASH SHA256=7f4240fe135c0b0dcdd2efa664f1393b1da7e25031e17560515f452182aa0c5e
+        SYSTEM
+        EXCLUDE_FROM_ALL
+    )
+    FetchContent_MakeAvailable(abseil)
+endblock()
