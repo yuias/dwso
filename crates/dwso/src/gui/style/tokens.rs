@@ -90,7 +90,8 @@ pub const SETTINGS_FOLDERS_WIDTH: f32 = 24.0 * CH;
 pub const ROW_NOTES_WIDTH: f32 = 22.0 * CH;
 
 /// The sizes that the density sets, for one density and font size. Each is a
-/// token of the density block of `tokens.css`; the heights that hold a line of
+/// token of `tokens.css`, which writes a size again in its density block unless
+/// it is the same in `both`, as those of a menu are; the heights that hold a line of
 /// text grow with the interface font (`line`, and `menu` for the menus, which
 /// grow only from the default font size on) and the others keep the token's
 /// value.
@@ -98,7 +99,8 @@ macro_rules! sizes {
     (@grown line $by:expr, $menu_by:expr) => { $by };
     (@grown menu $by:expr, $menu_by:expr) => { $menu_by };
     (@grown fixed $by:expr, $menu_by:expr) => { 0.0 };
-    ($($grows:ident $field:ident $css:literal comfortable $comfortable:expr, compact $compact:expr;)*) => {
+    ($($grows:ident $field:ident $css:literal
+        $(comfortable $comfortable:literal, compact $compact:literal)? $(both $both:literal)?;)*) => {
         #[derive(Debug, Clone, Copy, PartialEq)]
         pub struct Sizes {
             $(pub $field: f32,)*
@@ -111,14 +113,14 @@ macro_rules! sizes {
         }
 
         const COMFORTABLE: Sizes = Sizes {
-            $($field: $comfortable,)*
+            $($field: $($comfortable)? $($both)?,)*
             // Set by `Sizes::new`.
             menu_bar_item_height: 0.0,
             log_row_height: LOG_ROW_HEIGHT,
         };
 
         const COMPACT: Sizes = Sizes {
-            $($field: $compact,)*
+            $($field: $($compact)? $($both)?,)*
             // Set by `Sizes::new`.
             menu_bar_item_height: 0.0,
             log_row_height: LOG_ROW_HEIGHT,
@@ -145,7 +147,7 @@ macro_rules! sizes {
                 }
             }
 
-            /// Every token of the density block with its name in `tokens.css`.
+            /// Every one of these sizes with its name in `tokens.css`.
             pub fn tokens(&self) -> Vec<(&'static str, f32)> {
                 vec![$(($css, self.$field)),*]
             }
@@ -165,14 +167,14 @@ sizes! {
     line tab_height "tab-height" comfortable 36.0, compact 28.0;
     fixed tree_width "tree-width" comfortable 216.0, compact 200.0;
     fixed lower_height "lower-height" comfortable 264.0, compact 200.0;
-    menu menu_item_height "menu-item-height" comfortable 32.0, compact 24.0;
-    fixed menu_width "menu-width" comfortable 288.0, compact 240.0;
-    fixed menu_padding "menu-padding" comfortable 6.0, compact 2.0;
-    fixed menu_item_padding "menu-item-padding" comfortable 16.0, compact 6.0;
-    fixed menu_item_gap "menu-item-gap" comfortable 12.0, compact 6.0;
-    fixed menu_sep_inset "menu-sep-inset" comfortable 0.0, compact 6.0;
-    fixed menu_drop "menu-drop" comfortable 4.0, compact 2.0;
-    fixed submenu_offset "submenu-offset" comfortable 8.0, compact 2.0;
+    menu menu_item_height "menu-item-height" both 32.0;
+    fixed menu_width "menu-width" both 288.0;
+    fixed menu_padding "menu-padding" both 6.0;
+    fixed menu_item_padding "menu-item-padding" both 16.0;
+    fixed menu_item_gap "menu-item-gap" both 12.0;
+    fixed menu_sep_inset "menu-sep-inset" both 0.0;
+    fixed menu_drop "menu-drop" both 4.0;
+    fixed submenu_offset "submenu-offset" both 8.0;
     fixed bar_padding "bar-padding" comfortable 8.0, compact 4.0;
     fixed bar_gap "bar-gap" comfortable 4.0, compact 2.0;
     fixed menu_bar_item_padding "menu-bar-item-padding" comfortable 12.0, compact 8.0;

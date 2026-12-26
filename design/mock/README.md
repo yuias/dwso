@@ -12,7 +12,7 @@ log below, a status bar. It is meant for daily use: calm neutral surfaces, one
 accent, and a status colour for each download state. The default density,
 "comfortable", is roomy like the Windows 11 interface (12 px text, 30 px rows, menu
 rows of 32 px). A second density, "compact", is dense (22 px rows, 24 px bars) with the
-same text size and colours; the log is read like a terminal and has 18 px lines in
+same menus, text size and colours; the log is read like a terminal and has 18 px lines in
 both.
 
 | File | Holds |
@@ -72,12 +72,11 @@ system font on a machine without Segoe UI.
 - `:root[data-theme='dark']` and `:root[data-theme='light']` hold the colours.
   Both blocks have the same names.
 - `:root[data-density='compact']` writes again the sizes that differ in the density
-  "compact": the heights, paddings and gaps of rows, bars, menus and dialogs, and the
+  "compact": the heights, paddings and gaps of rows, bars and dialogs, and the
   columns of the list (the list in `DENSITY_TOKENS` in the test). Every value is
-  whole px and at most the one of `:root`, except an inset (`INSET_TOKENS`), where a
-  smaller value is a longer line; and a control still fits in the bar or pane that
-  holds it, in both densities. Text sizes, the lines of the log and colours are not
-  in it.
+  whole px and at most the one of `:root`, and a control still fits in the bar or
+  pane that holds it, in both densities. Menus, text sizes, the lines of the log and
+  colours are not in it.
 
 Colours are `oklch(L C H)`, or `oklch(L C H / A)` for the translucent tokens
 (`hover`, `press`, `scrim`, the shadows), and stay inside sRGB. Sizes are whole px.

@@ -107,11 +107,11 @@
 
 /*
  * Density "compact": the denser workspace of the first design, for a small
- * screen or a taste for more rows. It writes again every size that the default
- * density sets. Each value is at most the one above, so the nesting of a
- * control in its bar or pane holds in both densities; only an inset is the
- * other way, because a smaller inset is a longer line. The size of the text and
- * the lines of the log do not change.
+ * screen or a taste for more rows. It writes again the sizes that the default
+ * density sets, except those of a menu: a menu floats over the workspace and
+ * takes no room from it, so it is as easy to hit in both densities. Each value
+ * is at most the one above, so the nesting of a control in its bar or pane holds
+ * in both. The size of the text and the lines of the log do not change.
  */
 :root[data-density='compact'] {
   --menu-bar-height: 28px; /* the row of File, Edit, View, Run, Help */
@@ -125,14 +125,6 @@
   --tab-height: 28px; /* a tab with room for its underline */
   --tree-width: 200px; /* the folder tree at the default size */
   --lower-height: 200px; /* the title, and the details with an error box and six rows of 22 px */
-  --menu-item-height: 24px; /* one menu row */
-  --menu-width: 240px; /* fits the longest label with its shortcut key */
-  --menu-padding: 2px; /* the space between a menu's edge and its rows */
-  --menu-item-padding: 6px; /* each side of the text of a menu row */
-  --menu-item-gap: 6px; /* between the check mark, the label and the shortcut key */
-  --menu-sep-inset: 6px; /* a separator stops short of the menu's edge */
-  --menu-drop: 2px; /* from the menu bar item to the menu below it */
-  --submenu-offset: 2px; /* from the row to its submenu */
   --bar-padding: 4px; /* the edge of the menu bar and the toolbar */
   --bar-gap: 2px; /* between the items of the menu bar and the buttons of the toolbar */
   --menu-bar-item-padding: 8px; /* inside an item of the menu bar */

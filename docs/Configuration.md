@@ -39,7 +39,7 @@ value of `general.theme` gives.
 | Key | Values | Default |
 |-----|--------|---------|
 | `theme` | `system` (follow Windows), `light`, `dark` | `system` |
-| `density` | `comfortable` (roomy rows, bars and menus), `compact` (denser) | `comfortable` |
+| `density` | `comfortable` (roomy rows and bars), `compact` (denser; menus stay the same) | `comfortable` |
 | `on_close` | `exit`, `ask` (asks while downloads run), `tray` (keeps running with an icon) | `exit` |
 | `font_family` | A font family; empty is the Windows message font | empty |
 | `font_size` | Size of normal text in logical pixels at 100 % scaling, 8 to 32 | 13 |

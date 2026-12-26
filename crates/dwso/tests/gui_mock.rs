@@ -143,8 +143,8 @@ const REQUIRED_SHARED: &str = "font-ui font-log text-sm text-md text-lg leading-
     settings-width settings-height";
 
 /// The size tokens that the density "compact" writes again: the heights, the
-/// paddings and the gaps of rows, bars, menus and dialogs, and the columns of the
-/// list. Text sizes, the log and colours stay as they are.
+/// paddings and the gaps of rows, bars and dialogs, and the columns of the
+/// list. Menus, text sizes, the log and colours stay as they are.
 const DENSITY_TOKENS: &[&str] = &[
     "menu-bar-height",
     "toolbar-height",
@@ -157,14 +157,6 @@ const DENSITY_TOKENS: &[&str] = &[
     "tab-height",
     "tree-width",
     "lower-height",
-    "menu-item-height",
-    "menu-width",
-    "menu-padding",
-    "menu-item-padding",
-    "menu-item-gap",
-    "menu-sep-inset",
-    "menu-drop",
-    "submenu-offset",
     "bar-padding",
     "bar-gap",
     "menu-bar-item-padding",
@@ -188,10 +180,6 @@ const DENSITY_TOKENS: &[&str] = &[
     "col-retries",
     "settings-height",
 ];
-
-/// Tokens that measure a gap at the edge of a part: the compact density has the
-/// larger one, because a line that is inset less is longer.
-const INSET_TOKENS: &[&str] = &["menu-sep-inset"];
 
 const REQUIRED_COLOURS: &str = "frame chrome surface field well popup control selected \
     drop-target line border input-border scrollbar progress-track text muted faint accent \
@@ -402,18 +390,11 @@ fn token_problems(css: &str) -> Vec<String> {
             problems.push(format!("compact: --{name} is not in :root"));
             continue;
         };
-        // A part of the compact density never gets larger than the default's. An
-        // inset is the other way round: a smaller one is a longer line.
-        let inset = INSET_TOKENS.contains(&name.as_str());
+        // A part of the compact density never gets larger than the default's.
         match (px_value(value), px_value(roomy)) {
-            (Some(compact_px), Some(roomy_px)) if !inset && compact_px > roomy_px => {
+            (Some(compact_px), Some(roomy_px)) if compact_px > roomy_px => {
                 problems.push(format!(
                     "compact: --{name} is {value}, more than the default {roomy}"
-                ));
-            }
-            (Some(compact_px), Some(roomy_px)) if inset && compact_px < roomy_px => {
-                problems.push(format!(
-                    "compact: --{name} is {value}, less than the default {roomy}"
                 ));
             }
             (Some(_), _) => {}
@@ -2053,14 +2034,14 @@ fn self_test_token_rules_fail_on_a_bad_file() {
         &token_problems(&changed(&css, "--row-height: 22px", "--text-md: 22px")),
         "not a size that the density may change",
     );
-    // An inset is the one size that the compact density has larger
+    // A menu is the same in both densities
     assert_caught(
         &token_problems(&changed(
             &css,
-            "--menu-sep-inset: 0px",
-            "--menu-sep-inset: 8px",
+            "--row-height: 22px",
+            "--menu-item-height: 24px",
         )),
-        "less than the default",
+        "not a size that the density may change",
     );
     assert_caught(
         &token_problems(&changed(&css, "--row-height: 22px", "--row-height: 22.5px")),
