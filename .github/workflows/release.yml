@@ -1,0 +1,102 @@
+name: Release
+
+# A version tag builds the Windows archive and publishes a GitHub release with
+# it attached. A manual run, or a pull request that changes the packaging, the
+# version or the dependencies, only builds; the archive is then on the run's
+# summary page.
+on:
+  push:
+    # Globs, not regular expressions; the build job checks the exact form.
+    tags:
+      - '[0-9]+.[0-9]+.[0-9]+'
+      - '[0-9]+.[0-9]+.[0-9]+-*'
+  pull_request:
+    paths:
+      - .github/workflows/release.yml
+      - .cargo/config.toml
+      - tools/build-release.ps1
+      # Changes with the version. A stale one stops the --locked build, which
+      # should show before the tag exists.
+      - Cargo.toml
+      - Cargo.lock
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: build (Windows)
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      # The crate version has no pre-release part, because the manifest of the
+      # Chrome extension gets the same version and Chrome accepts only numbers:
+      # 1.2.3-rc.1 is a candidate for version 1.2.3.
+      - name: Check that the tag is a semantic version and matches the crate version
+        if: github.ref_type == 'tag'
+        run: |
+          number='(0|[1-9][0-9]*)'
+          identifier='(0|[1-9][0-9]*|[0-9]*[a-zA-Z-][0-9a-zA-Z-]*)'
+          if ! [[ "$GITHUB_REF_NAME" =~ ^$number\.$number\.$number(-$identifier(\.$identifier)*)?$ ]]; then
+            echo "::error::Tag $GITHUB_REF_NAME is not a semantic version such as 1.2.3 or 1.2.3-rc.1."
+            exit 1
+          fi
+          version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml)
+          if [ "$version" != "${GITHUB_REF_NAME%%-*}" ]; then
+            echo "::error::Tag $GITHUB_REF_NAME does not match version \"$version\" in Cargo.toml."
+            exit 1
+          fi
+
+      - name: Set up Rust
+        run: |
+          rustup update stable
+          rustup default stable
+
+      # Built here and not by build-release.ps1, which does not pass --locked.
+      - name: Build
+        run: |
+          cargo build --release --locked
+          target/release/dwso --version
+
+      - name: Package
+        shell: pwsh
+        run: tools/build-release.ps1 -SkipBuild
+
+      # build-release.ps1 names the archive after the crate version, which would
+      # give a candidate the name of the final release.
+      - name: Name the archive after the pre-release tag
+        if: github.ref_type == 'tag' && contains(github.ref_name, '-')
+        run: mv dist/*.zip "dist/dwso-$GITHUB_REF_NAME-$(git rev-parse --short HEAD).zip"
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: dwso-Windows
+          path: dist/*.zip
+          if-no-files-found: error
+
+  release:
+    if: github.event_name == 'push'
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          path: dist
+          merge-multiple: true
+
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          flags=()
+          if [[ "$GITHUB_REF_NAME" == *-* ]]; then flags+=(--prerelease); fi
+          gh release create "$GITHUB_REF_NAME" dist/* --verify-tag --title "v$GITHUB_REF_NAME" \
+            --generate-notes "${flags[@]}"

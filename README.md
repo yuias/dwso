@@ -232,6 +232,13 @@ binary.
 workspace `Cargo.toml`; the script copies it into the extension's
 `manifest.json` in the archive.
 
+To publish a release, set the version in `Cargo.toml`, run `cargo build` to
+update `Cargo.lock`, merge both, and push a tag with the same number, such as
+`1.2.3`. The
+[release workflow](.github/workflows/release.yml) then builds the archive and
+attaches it to a new GitHub release. A tag such as `1.2.3-rc.1` publishes a
+pre-release of version `1.2.3`.
+
 The workspace has three crates under `crates/`. Paths below `src/` are in
 `crates/dwso/`.
 
