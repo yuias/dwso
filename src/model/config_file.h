@@ -2,8 +2,11 @@
 #define DWSO_MODEL_CONFIG_FILE_H_
 
 #include <expected>
+#include <filesystem>
+#include <optional>
 #include <string>
 #include <string_view>
+#include <utility>
 
 #include "base/error.h"
 #include "model/config.h"
@@ -14,6 +17,42 @@ namespace dwso {
 // that of the key of the same name. `source` names the text in error messages.
 std::expected<Config, Error> decodeConfig(std::string_view text, std::string_view source,
                                           std::string_view default_directory);
+
+// The text of config.toml, always laid out in the same way. Comments and unknown keys of an earlier file are not kept.
+// Does not validate.
+std::expected<std::string, Error> encodeConfig(const Config& config);
+
+// config.toml of one config directory, which must exist. A file that did not load is never overwritten by `save`.
+// Used by one owner; not thread-safe.
+class ConfigFile {
+public:
+    ConfigFile(std::filesystem::path path, std::string default_directory)
+        : path_(std::move(path)), default_directory_(std::move(default_directory)) {}
+
+    // A missing file gives the defaults. When no folder is named `default`, one is added and the file is saved, so
+    // that the folder keeps its key. A file that cannot be used gives the defaults with such a folder and sets
+    // `error`.
+    Config load();
+
+    // Why the last load could not use the file.
+    const std::optional<std::string>& error() const { return error_; }
+    // Why the last load could not save the folder it added.
+    const std::optional<std::string>& saveError() const { return save_error_; }
+
+    // Validates and writes. Refuses after a failed load.
+    std::expected<void, Error> save(const Config& config);
+    // Like `save`, but also after a failed load, for a configuration that does not come from this file. Ends the
+    // refusal of `save`.
+    std::expected<void, Error> replace(const Config& config);
+
+private:
+    Config unusable(std::string cause);
+
+    std::filesystem::path path_;
+    std::string default_directory_;
+    std::optional<std::string> error_ = std::nullopt;
+    std::optional<std::string> save_error_ = std::nullopt;
+};
 
 }  // namespace dwso
 

@@ -9,7 +9,9 @@
 #include <cstdint>
 #include <cstdlib>
 #include <expected>
+#include <filesystem>
 #include <format>
+#include <initializer_list>
 #include <limits>
 #include <map>
 #include <optional>
@@ -24,7 +26,9 @@
 #include <toml++/toml.hpp>
 
 #include "base/error.h"
+#include "base/file.h"
 #include "base/utf.h"
+#include "base/uuid.h"
 #include "model/config.h"
 
 namespace dwso {
@@ -90,6 +94,14 @@ uint32_t sizeFrom(std::string_view text, uint32_t fallback) {
     const auto [end, error] = std::from_chars(text.data(), text.data() + text.size(), value);
     return error == std::errc() && end == text.data() + text.size() ? value : fallback;
 }
+
+constexpr std::array<std::pair<std::string_view, ReferrerPolicy>, 5> kPolicies{{
+        {"none", ReferrerPolicy::None},
+        {"same_as_url", ReferrerPolicy::SameAsUrl},
+        {"url_path", ReferrerPolicy::UrlPath},
+        {"url_origin", ReferrerPolicy::UrlOrigin},
+        {"custom", ReferrerPolicy::Custom},
+}};
 
 // Takes the values out of a parsed document. The first value that does not fit is kept as the error, and the members
 // keep their values for what is absent. Every value is checked for its kind: the conversions of toml++ would take a
@@ -182,13 +194,6 @@ private:
     }
 
     void assign(const toml::node& node, ReferrerPolicy& value) {
-        static constexpr std::array<std::pair<std::string_view, ReferrerPolicy>, 5> kPolicies{{
-                {"none", ReferrerPolicy::None},
-                {"same_as_url", ReferrerPolicy::SameAsUrl},
-                {"url_path", ReferrerPolicy::UrlPath},
-                {"url_origin", ReferrerPolicy::UrlOrigin},
-                {"custom", ReferrerPolicy::Custom},
-        }};
         std::string text;
         assign(node, text);
         if (error_) return;
@@ -308,6 +313,139 @@ private:
     std::optional<Error> error_;
 };
 
+// A basic string where it needs no escape, else a literal string where that can hold the text, else a basic string
+// with escapes.
+std::string quotedToml(std::string_view text) {
+    const auto is_control = [](char c) {
+        const auto byte = static_cast<unsigned char>(c);
+        return (byte < 0x20 && c != '\t') || byte == 0x7F;
+    };
+    const bool control = std::ranges::any_of(text, is_control);
+    if (!control && text.find_first_of("\"\\") != std::string_view::npos && !text.contains('\'')) {
+        return std::format("'{}'", text);
+    }
+
+    std::string result = "\"";
+    for (const char c : text) {
+        switch (c) {
+            case '\b': result += "\\b"; break;
+            case '\t': result += "\\t"; break;
+            case '\n': result += "\\n"; break;
+            case '\f': result += "\\f"; break;
+            case '\r': result += "\\r"; break;
+            case '"': result += "\\\""; break;
+            case '\\': result += "\\\\"; break;
+            default:
+                if (is_control(c)) {
+                    std::format_to(std::back_inserter(result), "\\u{:04X}", static_cast<unsigned char>(c));
+                } else {
+                    result += c;
+                }
+        }
+    }
+    result += '"';
+    return result;
+}
+
+std::string tomlKey(std::string_view key) {
+    const auto is_bare = [](char c) {
+        return (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '_' || c == '-';
+    };
+    if (!key.empty() && std::ranges::all_of(key, is_bare)) return std::string(key);
+    return quotedToml(key);
+}
+
+// Builds the text of a document: in each table the plain values come first, then the tables.
+class Writer {
+public:
+    void header(std::initializer_list<std::string_view> names) {
+        if (!text_.empty()) text_ += '\n';
+        char separator = '[';
+        for (const std::string_view name : names) {
+            text_ += separator;
+            text_ += tomlKey(name);
+            separator = '.';
+        }
+        text_ += "]\n";
+    }
+
+    void value(std::string_view key, std::string_view text) { line(key, quotedToml(text)); }
+    // Without this a string literal would be taken for a bool.
+    void value(std::string_view key, const char* text) { value(key, std::string_view(text)); }
+    void value(std::string_view key, bool boolean) { line(key, boolean ? "true" : "false"); }
+    void value(std::string_view key, uint64_t number) {
+        // toml++ and TOML itself have 64 bits with a sign, so a larger number could not be read again.
+        if (number > static_cast<uint64_t>(INT64_MAX) && !error_) {
+            error_ = Error{std::format("encode config: {} = {} is too large", key, number)};
+        }
+        line(key, std::to_string(number));
+    }
+    // With `.0` for a whole number, so that it stays a float.
+    void value(std::string_view key, double number) {
+        if (!std::isfinite(number) && !error_) {
+            error_ = Error{std::format("encode config: {} is not a finite number", key)};
+        }
+        std::string text = floatText(number);
+        if (!text.contains('.')) text += ".0";
+        line(key, text);
+    }
+    void value(std::string_view key, const std::vector<std::string>& texts) {
+        std::string array = "[";
+        for (const std::string& text : texts) {
+            if (array.size() > 1) array += ", ";
+            array += quotedToml(text);
+        }
+        line(key, array + "]");
+    }
+    template <class T>
+    void value(std::string_view key, const std::optional<T>& optional) {
+        if (optional) value(key, *optional);
+    }
+    void value(std::string_view key, uint32_t number) { value(key, uint64_t{number}); }
+
+    template <class T>
+    void entries(const std::map<std::string, T>& values) {
+        for (const auto& [key, entry] : values) value(key, entry);
+    }
+
+    std::expected<std::string, Error> finish() && {
+        if (error_) return std::unexpected(*error_);
+        // toml++ would refuse the file.
+        if (!isUtf8(text_)) return std::unexpected(Error{"encode config: a text is not UTF-8"});
+        return std::move(text_);
+    }
+
+private:
+    void line(std::string_view key, std::string_view value) {
+        text_ += tomlKey(key);
+        text_ += " = ";
+        text_ += value;
+        text_ += '\n';
+    }
+
+    std::string text_;
+    std::optional<Error> error_;
+};
+
+std::string_view policyName(ReferrerPolicy policy) {
+    for (const auto& [name, value] : kPolicies) {
+        if (value == policy) return name;
+    }
+    return kPolicies.front().first;
+}
+
+void writeReferrer(Writer& writer, const Referrer& referrer) {
+    writer.value("policy", policyName(referrer.policy));
+    if (!referrer.custom.empty()) writer.value("custom", referrer.custom);
+}
+
+void addDefaultFolder(Config& config) {
+    const auto is_default = [](const auto& entry) { return entry.second.name == kDefaultFolderName; };
+    if (std::ranges::any_of(config.folders, is_default)) return;
+    config.folders.emplace(Uuid::random().text(), Folder{.name = std::string(kDefaultFolderName),
+                                                         .save_path = config.download.default_directory});
+}
+
 std::string joined(const std::vector<std::string>& lines) {
     std::string text;
     for (const std::string& line : lines) {
@@ -315,6 +453,15 @@ std::string joined(const std::vector<std::string>& lines) {
         text += line;
     }
     return text;
+}
+
+// The text to save.
+std::expected<std::string, Error> validText(const Config& config) {
+    const std::vector<std::string> problems = validateConfig(config);
+    if (!problems.empty()) {
+        return std::unexpected(Error{std::format("cannot save invalid config: {}", joined(problems))});
+    }
+    return encodeConfig(config);
 }
 
 }  // namespace
@@ -342,6 +489,137 @@ std::expected<Config, Error> decodeConfig(std::string_view text, std::string_vie
     if (!problems.empty()) {
         return std::unexpected(Error{std::format("invalid configuration in {}: {}", source, joined(problems))});
     }
+    return config;
+}
+
+std::expected<std::string, Error> encodeConfig(const Config& config) {
+    Writer writer;
+
+    writer.header({"general"});
+    writer.value("language", config.general.language);
+    writer.value("theme", config.general.theme);
+    writer.value("skip_download_preview", config.general.skip_download_preview);
+
+    const Download& download = config.download;
+    writer.header({"download"});
+    writer.value("default_directory", download.default_directory);
+    writer.value("max_concurrent", download.max_concurrent);
+    writer.value("max_concurrent_per_folder", download.max_concurrent_per_folder);
+    writer.value("parallel_folder_count", download.parallel_folder_count);
+    writer.value("retry_count", download.retry_count);
+    writer.value("retry_delay_secs", download.retry_delay_secs);
+    writer.value("user_agent", download.user_agent);
+    writer.value("claim_wait_ms", download.claim_wait_ms);
+    writer.header({"download", "referrer"});
+    writeReferrer(writer, download.referrer);
+
+    writer.header({"network"});
+    writer.value("connect_timeout_secs", config.network.connect_timeout_secs);
+    writer.value("request_timeout_secs", config.network.request_timeout_secs);
+
+    const Scripts& scripts = config.scripts;
+    writer.header({"scripts"});
+    writer.value("enabled", scripts.enabled);
+    writer.value("directory", scripts.directory);
+    writer.value("timeout_secs", scripts.timeout_secs);
+    writer.value("heap_limit_factor", scripts.heap_limit_factor);
+    writer.header({"scripts", "files"});
+    writer.entries(scripts.files);
+
+    const Gui& gui = config.gui;
+    writer.header({"gui"});
+    writer.value("theme", gui.theme);
+    writer.value("density", gui.density);
+    writer.value("on_close", gui.on_close);
+    writer.value("font_family", gui.font_family);
+    writer.value("font_size", gui.font_size);
+    writer.value("log_font_family", gui.log_font_family);
+    writer.value("log_font_size", gui.log_font_size);
+
+    writer.header({"keybindings"});
+    writer.entries(config.keybindings);
+
+    // With a folder, the headers of the folders imply `[folders]`.
+    if (config.folders.empty()) writer.header({"folders"});
+    for (const auto& [id, folder] : config.folders) {
+        writer.header({"folders", id});
+        writer.value("name", folder.name);
+        writer.value("save_path", folder.save_path);
+        writer.value("auto_date_directory", folder.auto_date_directory);
+        writer.value("auto_start_downloads", folder.auto_start_downloads);
+        writer.value("prevent_duplicate_url", folder.prevent_duplicate_url);
+        writer.value("scripts_enabled", folder.scripts_enabled);
+        writer.value("max_concurrent", folder.max_concurrent);
+        writer.value("user_agent", folder.user_agent);
+        if (folder.script_files) {
+            writer.header({"folders", id, "script_files"});
+            writer.entries(*folder.script_files);
+        }
+        if (folder.referrer) {
+            writer.header({"folders", id, "referrer"});
+            writeReferrer(writer, *folder.referrer);
+        }
+        if (!folder.default_headers.empty()) {
+            writer.header({"folders", id, "default_headers"});
+            writer.entries(folder.default_headers);
+        }
+    }
+    return std::move(writer).finish();
+}
+
+Config ConfigFile::load() {
+    error_.reset();
+    save_error_.reset();
+    // More than one attempt is made only when the file appears after it was found to be missing.
+    constexpr int kAttempts = 3;
+    for (int attempt = 0; attempt < kAttempts; ++attempt) {
+        const auto content = readFile(path_);
+        if (content) {
+            auto config = decodeConfig(*content, pathText(path_), default_directory_);
+            if (!config) return unusable(config.error().message);
+            const size_t folders = config->folders.size();
+            addDefaultFolder(*config);
+            if (config->folders.size() != folders) {
+                const auto saved = save(*config);
+                if (!saved) save_error_ = saved.error().message;
+            }
+            return std::move(*config);
+        }
+        if (!content.error().not_found) return unusable(content.error().message);
+
+        Config config = defaultConfig(default_directory_);
+        addDefaultFolder(config);
+        const auto text = validText(config);
+        const auto created = text ? createAtomic(path_, *text) : std::unexpected(text.error());
+        if (!created) save_error_ = created.error().message;
+        // Not created: another program has made the file meanwhile, which is read in the next attempt.
+        if (!created || *created) return config;
+    }
+    return unusable(std::format("read {}: the file exists but cannot be opened", pathText(path_)));
+}
+
+std::expected<void, Error> ConfigFile::save(const Config& config) {
+    if (error_) {
+        return std::unexpected(
+                Error{std::format("config.toml failed to load; fix it and reload before saving: {}", *error_)});
+    }
+    const auto text = validText(config);
+    if (!text) return std::unexpected(text.error());
+    return writeAtomic(path_, *text);
+}
+
+std::expected<void, Error> ConfigFile::replace(const Config& config) {
+    const auto text = validText(config);
+    if (!text) return std::unexpected(text.error());
+    const auto written = writeAtomic(path_, *text);
+    if (written) error_.reset();
+    return written;
+}
+
+Config ConfigFile::unusable(std::string cause) {
+    error_ = std::move(cause);
+    Config config = defaultConfig(default_directory_);
+    addDefaultFolder(config);
     return config;
 }
 
