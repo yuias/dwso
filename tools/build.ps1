@@ -3,9 +3,8 @@
   Configures, builds and tests one CMake preset.
 
 .DESCRIPTION
-  clang takes the Windows SDK and the MSVC standard library from the environment
-  of the Visual Studio developer shell. This script enters that shell when it
-  does not run inside one already.
+  Runs inside the Visual Studio developer shell, which tools/devshell.ps1 enters
+  when necessary.
 
 .PARAMETER Preset
   Name of the preset in CMakePresets.json.
@@ -30,18 +29,7 @@ param(
 Set-StrictMode -Version 2.0
 $ErrorActionPreference = 'Stop'
 
-if (-not $env:VSCMD_VER) {
-    if (-not (Get-Module -ListAvailable -Name VSSetup)) {
-        throw 'The VSSetup module is missing. Install it with: Install-Module VSSetup -Scope CurrentUser'
-    }
-    Import-Module VSSetup
-    $vsInstance = Get-VSSetupInstance | Select-VSSetupInstance -Version '[18.0,19.0)' -Latest
-    if ($null -eq $vsInstance) {
-        throw 'Visual Studio 18.x (VS 2026) with the Windows SDK was not found.'
-    }
-    Import-Module (Join-Path $vsInstance.InstallationPath 'Common7/Tools/Microsoft.VisualStudio.DevShell.dll')
-    Enter-VsDevShell $vsInstance.InstanceId -SkipAutomaticLocation -DevCmdArguments '-arch=x64 -host_arch=x64' | Out-Null
-}
+. (Join-Path $PSScriptRoot 'devshell.ps1')
 
 function Invoke-Native {
     param([string]$Command, [string[]]$Arguments)
