@@ -208,3 +208,11 @@ FetchContent_Declare(tomlplusplus
     EXCLUDE_FROM_ALL
 )
 FetchContent_MakeAvailable(tomlplusplus)
+
+FetchContent_Declare(argparse
+    GIT_REPOSITORY https://github.com/p-ranav/argparse.git
+    GIT_TAG 3eda91b2e1ce7d569f84ba295507c4cd8fd96910  # v3.2
+    SYSTEM
+    EXCLUDE_FROM_ALL
+)
+FetchContent_MakeAvailable(argparse)
