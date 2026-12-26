@@ -236,4 +236,6 @@ std::expected<Response, Error> decodeResponse(std::string_view line) {
     return decodeLine<Response>(line, "response", kResponseNames);
 }
 
+std::string_view responseType(const Response& response) { return kResponseNames[response.index()]; }
+
 }  // namespace dwso

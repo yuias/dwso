@@ -18,6 +18,9 @@ std::expected<Request, Error> decodeRequest(std::string_view line);
 std::string encodeResponse(const Response& response);
 std::expected<Response, Error> decodeResponse(std::string_view line);
 
+// The value of `type` of the response.
+std::string_view responseType(const Response& response);
+
 }  // namespace dwso
 
 #endif  // DWSO_MODEL_MESSAGE_JSON_H_
