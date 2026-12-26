@@ -232,3 +232,16 @@ block()
     )
     FetchContent_MakeAvailable(quickjs)
 endblock()
+
+block()
+    set(CMAKE_POLICY_DEFAULT_CMP0091 NEW)  # FTXUI asks for CMake 3.12; see the note at QuickJS-ng
+    set(FTXUI_ENABLE_INSTALL OFF)
+    set(BUILD_SHARED_LIBS OFF)
+    FetchContent_Declare(ftxui
+        URL https://github.com/ArthurSonzogni/FTXUI/archive/f921fad208912747c17d129a8ef75ec7624b6eec.tar.gz  # v7.0.3
+        URL_HASH SHA256=00e1426f5b13d7748af44925768cca3bc4f64aa3b02e4c82567fd85716911a5b
+        SYSTEM
+        EXCLUDE_FROM_ALL
+    )
+    FetchContent_MakeAvailable(ftxui)
+endblock()

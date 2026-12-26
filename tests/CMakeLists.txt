@@ -20,6 +20,7 @@ catch_discover_tests(dwso_engine_tests PROPERTIES ENVIRONMENT "no_proxy=127.0.0.
 add_executable(dwso_library_tests
     libraries/ada_test.cpp
     libraries/argparse_test.cpp
+    libraries/ftxui_test.cpp
     libraries/glaze_test.cpp
     libraries/quickjs_test.cpp
     libraries/re2_test.cpp
@@ -30,6 +31,7 @@ target_link_libraries(dwso_library_tests
     PRIVATE
         ada::ada
         argparse::argparse
+        ftxui::dom
         glaze::glaze
         qjs
         re2::re2
