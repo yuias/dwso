@@ -15,15 +15,14 @@
 #include <format>
 #include <fstream>
 #include <functional>
-#include <iterator>
 #include <optional>
-#include <random>
 #include <string>
 #include <string_view>
 #include <thread>
 #include <utility>
 #include <vector>
 
+#include "temp_dir.h"
 #include "test_server.h"
 
 namespace {
@@ -32,32 +31,9 @@ using dwso::HttpThread;
 using dwso::TransferEnd;
 using dwso::TransferRequest;
 using dwso::TransferResult;
+using dwso::testing::readFile;
+using dwso::testing::TempDir;
 using dwso::testing::TestServer;
-
-// A directory with a name outside ASCII, because downloads go to such paths too.
-class TempDir {
-public:
-    TempDir() : path_(std::filesystem::temp_directory_path() / u8"dwso-テスト-") {
-        path_ += std::to_string(std::random_device{}());
-        std::filesystem::create_directory(path_);
-    }
-    ~TempDir() {
-        std::error_code ignored;
-        std::filesystem::remove_all(path_, ignored);
-    }
-    TempDir(const TempDir&) = delete;
-    TempDir& operator=(const TempDir&) = delete;
-
-    std::filesystem::path file(std::u8string_view name) const { return path_ / name; }
-
-private:
-    std::filesystem::path path_;
-};
-
-std::string readFile(const std::filesystem::path& path) {
-    std::ifstream file(path, std::ios::binary);
-    return {std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>()};
-}
 
 void writeFile(const std::filesystem::path& path, std::string_view bytes) {
     std::ofstream(path, std::ios::binary) << bytes;

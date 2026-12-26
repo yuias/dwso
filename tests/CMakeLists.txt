@@ -10,7 +10,7 @@ target_link_libraries(dwso_ui_tests PRIVATE dwso_ui Catch2::Catch2WithMain)
 dwso_configure_target(dwso_ui_tests)
 catch_discover_tests(dwso_ui_tests)
 
-add_executable(dwso_engine_tests engine/http_thread_test.cpp engine/test_server.cpp)
+add_executable(dwso_engine_tests engine/http_thread_test.cpp engine/task_runner_test.cpp engine/test_server.cpp)
 target_link_libraries(dwso_engine_tests PRIVATE dwso_engine CURL::libcurl Catch2::Catch2WithMain)
 dwso_configure_target(dwso_engine_tests)
 # libcurl takes a proxy from the environment, which must not apply to the server inside the tests.
