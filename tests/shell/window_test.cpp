@@ -63,40 +63,24 @@ private:
     HWND window_;
 };
 
-// Holds Shift down for the messages of this thread only.
-class HeldShift {
-public:
-    HeldShift() { set(0x80); }
-    ~HeldShift() { set(0); }
-    HeldShift(const HeldShift&) = delete;
-    HeldShift& operator=(const HeldShift&) = delete;
-
-private:
-    static void set(BYTE state) {
-        BYTE keys[256]{};
-        ::GetKeyboardState(keys);
-        keys[VK_SHIFT] = state;
-        ::SetKeyboardState(keys);
-    }
-};
-
 struct Fixture {
     FakeInputContext* input = nullptr;
-    Window window{L"dwso test", 324, 124, Renderer::Software, [this](HWND handle) {
+    bool shift = false;
+    Window window{L"dwso test",
+                  324,
+                  124,
+                  Renderer::Software,
+                  [this](HWND handle) {
                       auto context = std::make_unique<FakeInputContext>(handle);
                       input = context.get();
                       return context;
-                  }};
+                  },
+                  [this](int key) { return key == VK_SHIFT && shift; }};
     TextField& first = add(kFirstArea);
     TextField& narrow = add(kNarrowArea);
     TextField& disabled = add(kDisabledArea);
 
-    Fixture() {
-        disabled.setEnabled(false);
-        // Keys that are held on the keyboard while the tests run must not count.
-        BYTE keys[256]{};
-        ::SetKeyboardState(keys);
-    }
+    Fixture() { disabled.setEnabled(false); }
 
     TextField& add(const Rect& area) {
         TextField& field = window.addField();
@@ -375,10 +359,8 @@ TEST_CASE("Tab and Shift+Tab pass over a disabled field") {
     tabAndType(u'a');
     tabAndType(u'b');
     tabAndType(u'c');
-    {
-        const HeldShift shift;
-        tabAndType(u'd');
-    }
+    f.shift = true;
+    tabAndType(u'd');
     CHECK(f.first.text() == "ac");
     CHECK(f.narrow.text() == "bd");
     CHECK(f.disabled.text().empty());

@@ -22,8 +22,6 @@ constexpr UINT_PTR kCaretTimer = 1;
 // --surface of the mock.
 constexpr Color kBackgroundColor{.r = 0x1C / 255.0F, .g = 0x1C / 255.0F, .b = 0x1C / 255.0F};
 
-bool isDown(int key) { return ::GetKeyState(key) < 0; }
-
 // VK_PROCESSKEY, a key that the input method takes, gives Other, which a field leaves alone.
 Key toKey(WPARAM code) {
     switch (code) {
@@ -47,8 +45,9 @@ POINT pointOf(LPARAM lparam) { return {.x = GET_X_LPARAM(lparam), .y = GET_Y_LPA
 
 }  // namespace
 
-Window::Window(const wchar_t* title, float width, float height, Renderer renderer, const InputContextFactory& input)
-    : renderer_(renderer) {
+Window::Window(const wchar_t* title, float width, float height, Renderer renderer, const InputContextFactory& input,
+               KeyState key_down)
+    : renderer_(renderer), key_down_(std::move(key_down)) {
     static const ATOM window_class = [] {
         WNDCLASSEXW description{};
         description.cbSize = sizeof(description);
@@ -171,9 +170,9 @@ LRESULT Window::onMessage(UINT message, WPARAM wparam, LPARAM lparam) {
             updateInputEnabled();
             return 0;
         case WM_KEYDOWN: {
-            const bool shift = isDown(VK_SHIFT);
-            const bool ctrl = isDown(VK_CONTROL);
-            const bool alt = isDown(VK_MENU);
+            const bool shift = key_down_(VK_SHIFT);
+            const bool ctrl = key_down_(VK_CONTROL);
+            const bool alt = key_down_(VK_MENU);
             if (wparam == VK_TAB && !ctrl && !alt) {
                 moveFocusByTab(shift);
                 return 0;
@@ -215,7 +214,7 @@ LRESULT Window::onMessage(UINT message, WPARAM wparam, LPARAM lparam) {
             leave.hwndTrack = window;
             ::TrackMouseEvent(&leave);
             if (focus_ != nullptr) {
-                focus_->pointerMove({.position = toUnits(pixel), .shift = isDown(VK_SHIFT), .click_count = 1});
+                focus_->pointerMove({.position = toUnits(pixel), .shift = key_down_(VK_SHIFT), .click_count = 1});
             }
             return 0;
         }
@@ -290,7 +289,7 @@ void Window::onPointerDown(LPARAM lparam) {
     moveFocus(field);
     if (field == nullptr) return;
     ::SetCapture(window_);
-    field->pointerDown({.position = toUnits(pixel), .shift = isDown(VK_SHIFT), .click_count = click_count_});
+    field->pointerDown({.position = toUnits(pixel), .shift = key_down_(VK_SHIFT), .click_count = click_count_});
 }
 
 void Window::paint() {

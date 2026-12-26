@@ -25,10 +25,13 @@ namespace dwso {
 class Window final : public FieldHost {
 public:
     using InputContextFactory = std::function<std::unique_ptr<InputContext>(HWND)>;
+    using KeyState = std::function<bool(int key)>;  // whether the key with this VK_ code is held down
 
     // The size of the client area is in units of 1/96 inch. The window is not shown. input makes the input method of
-    // the new window.
-    Window(const wchar_t* title, float width, float height, Renderer renderer, const InputContextFactory& input);
+    // the new window. Tests replace key_down, because the state of the real keyboard reaches every window.
+    Window(
+            const wchar_t* title, float width, float height, Renderer renderer, const InputContextFactory& input,
+            KeyState key_down = [](int key) { return ::GetKeyState(key) < 0; });
     ~Window() override;
     Window(const Window&) = delete;
     Window& operator=(const Window&) = delete;
@@ -67,6 +70,7 @@ private:
 
     DWriteTextSystem text_;
     Renderer renderer_;
+    KeyState key_down_;
     HWND window_ = nullptr;
     UINT dpi_ = USER_DEFAULT_SCREEN_DPI;
     std::unique_ptr<InputContext> input_;
