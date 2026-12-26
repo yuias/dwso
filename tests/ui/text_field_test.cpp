@@ -2,9 +2,13 @@
 
 #include <catch2/catch_test_macros.hpp>
 
+#include <algorithm>
 #include <chrono>
+#include <cstdint>
 #include <string>
 #include <string_view>
+#include <utility>
+#include <vector>
 
 #include "fakes.h"
 
@@ -576,6 +580,517 @@ TEST_CASE("Only visible changes request a redraw") {
     f.field.setHovered(true);
     f.field.setPlaceholder("search");
     CHECK(f.host.redraws == before + 2);
+}
+
+// The colours of the look, from the design.
+constexpr Color rgb(uint32_t value) {
+    return {.r = static_cast<float>((value >> 16) & 0xFF) / 255,
+            .g = static_cast<float>((value >> 8) & 0xFF) / 255,
+            .b = static_cast<float>(value & 0xFF) / 255};
+}
+constexpr Color kText = rgb(0xE8E8E8);
+constexpr Color kPlaceholder = rgb(0xABABAB);
+constexpr Color kDisabledText = rgb(0x7A7A7A);
+constexpr Color kBackground = rgb(0x141414);
+constexpr Color kBorder = rgb(0x868686);
+constexpr Color kDisabledBorder = rgb(0x2B2B2B);
+constexpr Color kHoverBorder = rgb(0xABABAB);
+constexpr Color kHover{1, 1, 1, 0.07F};
+constexpr Color kFocusLine = rgb(0x64A1EE);
+constexpr Color kSelected = rgb(0x203550);
+constexpr Rect kClip{kTextLeft, 50, 200, 28};
+
+DrawCall fill(Rect rect, Color color, float radius = 0) {
+    return {.type = DrawCall::Type::Fill, .rect = rect, .color = color, .radius = radius};
+}
+
+DrawCall stroke(Color color, float width) {
+    return {.type = DrawCall::Type::Stroke, .rect = kBounds, .color = color, .width = width, .radius = 4};
+}
+
+DrawCall textAt(std::string text, Color color, float x = kTextLeft) {
+    return {.type = DrawCall::Type::Text, .rect = {x, kTextTop}, .color = color, .text = std::move(text)};
+}
+
+DrawCall pushClip(Rect rect = kClip) { return {.type = DrawCall::Type::PushClip, .rect = rect}; }
+DrawCall popClip() { return {.type = DrawCall::Type::PopClip}; }
+
+// x is relative to the left edge of the visible text.
+DrawCall caretAt(float x) { return fill({kTextLeft + x, kTextTop, 1, kFakeHeight}, kText); }
+DrawCall underline(float x, float width, float thickness) {
+    return fill({kTextLeft + x, kTextTop + kFakeHeight - thickness, width, thickness}, kText);
+}
+
+std::vector<DrawCall> drawn(const TextField& field) {
+    FakeCanvas canvas;
+    field.draw(canvas);
+    return canvas.calls;
+}
+
+// The text that is on the screen.
+std::string shownText(const TextField& field) {
+    for (const DrawCall& call : drawn(field)) {
+        if (call.type == DrawCall::Type::Text) return call.text;
+    }
+    return {};
+}
+
+std::vector<DrawCall> underlines(const TextField& field) {
+    std::vector<DrawCall> result;
+    for (const DrawCall& call : drawn(field)) {
+        const bool low = call.rect.y + call.rect.height == kTextTop + kFakeHeight && call.rect.height <= 2;
+        if (call.type == DrawCall::Type::Fill && low) result.push_back(call);
+    }
+    return result;
+}
+
+// One run of unconverted input with the caret at its end.
+Composition input(const std::string& text) {
+    return {.text = text, .runs = {{.begin = 0, .end = text.size(), .kind = RunKind::Input}}, .caret = text.size()};
+}
+
+// Completes as an input method does: the result and the end arrive before finishComposition returns.
+void completeWith(Fixture& f, std::string result) {
+    f.host.on_finish = [&f, result = std::move(result)](CompositionEnd how) {
+        if (how == CompositionEnd::Complete) f.field.commitComposition(result);
+        f.field.endComposition();
+    };
+}
+
+TEST_CASE("A composition after a commit is inserted after the committed text") {
+    Fixture f;
+    f.field.startComposition();
+    f.field.updateComposition(input("に"));
+    f.field.commitComposition("日");
+    CHECK(f.field.composing());
+    CHECK(f.changes == 1);
+    f.field.updateComposition(input("ほ"));
+
+    CHECK(f.field.text() == "日");
+    CHECK(shownText(f.field) == "日ほ");
+    CHECK(f.caretLeft() == 20);
+    CHECK(f.changes == 1);
+
+    f.field.commitComposition("本");
+    f.field.endComposition();
+    CHECK(f.field.text() == "日本");
+    CHECK_FALSE(f.field.composing());
+}
+
+TEST_CASE("Cancelling a composition restores the replaced selection") {
+    Fixture f;
+    f.field.setText("abcdef");
+    f.field.select(4, 1);
+
+    f.field.startComposition();
+    CHECK(shownText(f.field) == "abcdef");
+    f.field.updateComposition(input("XY"));
+    CHECK(shownText(f.field) == "aXYef");
+    CHECK(f.field.text() == "abcdef");
+    f.field.endComposition();
+
+    CHECK(shownText(f.field) == "abcdef");
+    CHECK(f.field.text() == "abcdef");
+    CHECK(f.field.anchor() == 4);
+    CHECK(f.field.caret() == 1);
+    CHECK(drawn(f.field).at(2) == pushClip());
+    CHECK(drawn(f.field).at(3) == fill({kTextLeft + 10, kTextTop, 30, kFakeHeight}, kSelected));
+    CHECK(f.changes == 0);
+}
+
+TEST_CASE("A press while composing completes the composition") {
+    Fixture f;
+    f.field.setText("abcd");
+    f.field.select(2, 2);
+    f.field.updateComposition(input("XY"));
+    completeWith(f, "XY");
+
+    f.field.pointerDown(pointer(51));
+    CHECK(f.host.finishes == std::vector{CompositionEnd::Complete});
+    CHECK_FALSE(f.field.composing());
+    CHECK(f.field.text() == "abXYcd");
+    CHECK(f.field.caret() == 5);
+    CHECK(f.field.anchor() == 5);
+}
+
+TEST_CASE("A press in scrolled text lands where it was seen after completing") {
+    Fixture f;
+    f.field.setBounds(kNarrowBounds);
+    type(f.field, "abcdefghij");
+    press(f.field, Key::Home);
+    Composition composition = input("123456");
+    composition.caret = 0;
+    f.field.updateComposition(composition);
+    completeWith(f, "123456");
+
+    // Completing puts the caret after the six characters, which would scroll the text.
+    f.field.pointerDown(pointer(11));
+    CHECK(f.field.text() == "123456abcdefghij");
+    CHECK(f.field.caret() == 1);
+}
+
+TEST_CASE("A composition that the host does not complete is discarded") {
+    Fixture f;
+    f.field.setText("abcd");
+    f.field.updateComposition(input("XY"));
+    f.field.pointerDown(pointer(31));
+    CHECK(f.host.finishes == std::vector{CompositionEnd::Complete});
+    CHECK_FALSE(f.field.composing());
+    CHECK(f.field.text() == "abcd");
+    CHECK(f.field.caret() == 3);
+    CHECK(shownText(f.field) == "abcd");
+}
+
+TEST_CASE("Keys that the field handles complete the composition first") {
+    Fixture f;
+    f.field.setText("ab");
+    press(f.field, Key::End);
+    f.field.updateComposition(input("cd"));
+    completeWith(f, "cd");
+
+    CHECK(press(f.field, Key::Backspace));
+    CHECK(f.host.finishes == std::vector{CompositionEnd::Complete});
+    CHECK(f.field.text() == "abc");
+    CHECK(f.field.caret() == 3);
+
+    f.field.updateComposition(input("x"));
+    completeWith(f, "x");
+    ctrlPress(f.field, Key::Z);
+    CHECK(f.field.text() == "abc");
+    CHECK_FALSE(f.field.composing());
+    ctrlPress(f.field, Key::Y);
+    CHECK(f.field.text() == "abcx");
+}
+
+TEST_CASE("Keys that the field does not handle leave the composition") {
+    Fixture f;
+    f.field.updateComposition(input("に"));
+    CHECK_FALSE(press(f.field, Key::Other));
+    CHECK_FALSE(press(f.field, Key::A));
+    CHECK_FALSE(press(f.field, Key::V, false, true, true));
+    f.field.insertText("\b");
+    CHECK(f.host.finishes.empty());
+    CHECK(shownText(f.field) == "に");
+}
+
+TEST_CASE("Text that is typed while composing goes after the composition") {
+    Fixture f;
+    f.field.updateComposition(input("に"));
+    completeWith(f, "に");
+    f.field.insertText("a");
+    CHECK(f.field.text() == "にa");
+    CHECK_FALSE(f.field.composing());
+}
+
+TEST_CASE("A selection made while composing completes the composition first") {
+    Fixture f;
+    f.field.setText("ab");
+    f.field.updateComposition(input("cd"));
+    completeWith(f, "cd");
+    f.field.select(3, 4);
+    CHECK(f.field.text() == "cdab");
+    CHECK(f.field.anchor() == 3);
+    CHECK(f.field.caret() == 4);
+}
+
+TEST_CASE("Setting the text cancels the composition") {
+    Fixture f;
+    f.field.setText("abc");
+    f.field.updateComposition(input("x"));
+    completeWith(f, "x");
+    f.field.setText("abc");
+    CHECK(f.host.finishes == std::vector{CompositionEnd::Cancel});
+    CHECK_FALSE(f.field.composing());
+    CHECK(shownText(f.field) == "abc");
+
+    f.field.updateComposition(input("x"));
+    f.field.setText("def");
+    CHECK(f.host.finishes.size() == 2);
+    CHECK(shownText(f.field) == "def");
+}
+
+TEST_CASE("A field that loses the focus discards a composition that is left") {
+    Fixture f;
+    f.field.setText("abc");
+    f.field.select(0, 3);
+    f.field.updateComposition(input("x"));
+    f.field.setFocused(false);
+    CHECK_FALSE(f.field.composing());
+    CHECK(f.host.finishes.empty());
+    CHECK(shownText(f.field) == "abc");
+    CHECK(f.field.anchor() == 0);
+    CHECK(f.field.caret() == 3);
+}
+
+TEST_CASE("Disabling a field cancels the composition, and a disabled field takes none") {
+    Fixture f;
+    f.field.updateComposition(input("x"));
+    f.field.setEnabled(false);
+    CHECK(f.host.finishes == std::vector{CompositionEnd::Cancel});
+    CHECK_FALSE(f.field.composing());
+
+    f.field.startComposition();
+    f.field.updateComposition(input("y"));
+    f.field.commitComposition("y");
+    CHECK_FALSE(f.field.composing());
+    CHECK(f.field.text().empty());
+    CHECK(shownText(f.field).empty());
+}
+
+TEST_CASE("Several updates and then a commit are one undo step") {
+    Fixture f;
+    type(f.field, "ab");
+    f.field.startComposition();
+    f.field.updateComposition(input("n"));
+    f.field.updateComposition(input("に"));
+    f.field.updateComposition(input("にほ"));
+    CHECK(shownText(f.field) == "abにほ");
+    CHECK(f.changes == 2);
+    f.field.commitComposition("日本");
+    f.field.endComposition();
+    CHECK(f.field.text() == "ab日本");
+    CHECK(f.field.caret() == 8);
+    CHECK(f.changes == 3);
+    type(f.field, "c");
+
+    for (const std::string_view expected : {"ab日本"sv, "ab"sv, ""sv}) {
+        ctrlPress(f.field, Key::Z);
+        CHECK(f.field.text() == expected);
+    }
+}
+
+TEST_CASE("An update with empty text shows the committed text") {
+    Fixture f;
+    f.field.setText("abc");
+    f.field.select(0, 2);
+    f.field.updateComposition(input("x"));
+    f.field.updateComposition({});
+    CHECK(f.field.composing());
+    CHECK(shownText(f.field) == "abc");
+    CHECK(f.caretLeft() == 20);
+}
+
+TEST_CASE("Undo after a commit returns the replaced selection") {
+    Fixture f;
+    f.field.setText("abcdef");
+    f.field.select(4, 1);
+    f.field.updateComposition(input("x"));
+    f.field.commitComposition("X");
+    f.field.endComposition();
+    CHECK(f.field.text() == "aXef");
+    CHECK(f.field.caret() == 2);
+
+    ctrlPress(f.field, Key::Z);
+    CHECK(f.field.text() == "abcdef");
+    CHECK(f.field.anchor() == 4);
+    CHECK(f.field.caret() == 1);
+}
+
+TEST_CASE("A commit without a start inserts the text and starts nothing") {
+    Fixture f;
+    f.field.commitComposition("a\tb");
+    CHECK(f.field.text() == "ab");
+    CHECK_FALSE(f.field.composing());
+    CHECK(f.changes == 1);
+}
+
+TEST_CASE("An empty result keeps the selection") {
+    Fixture f;
+    f.field.setText("abc");
+    f.field.select(0, 2);
+    f.field.updateComposition(input("x"));
+    f.field.commitComposition("");
+    CHECK(f.field.text() == "abc");
+    CHECK(shownText(f.field) == "abc");
+    CHECK(f.field.anchor() == 0);
+    CHECK(f.field.caret() == 2);
+    CHECK(f.changes == 0);
+}
+
+TEST_CASE("The offsets of a composition stay inside its text") {
+    Fixture f;
+    f.field.updateComposition({.text = "ab", .runs = {{.begin = 5, .end = 9, .kind = RunKind::Input}}, .caret = 9});
+    CHECK(f.caretLeft() == 20);
+    CHECK(underlines(f.field).empty());  // the run is empty once it is inside the text
+
+    // Removing a control character moves the offsets, so the text becomes one run.
+    f.field.updateComposition({.text = "a\tb", .runs = {{.begin = 2, .end = 3, .kind = RunKind::Input}}, .caret = 0});
+    CHECK(shownText(f.field) == "ab");
+    CHECK(f.caretLeft() == 20);
+    CHECK(underlines(f.field) == std::vector{underline(0, 20, 1)});
+}
+
+TEST_CASE("Each clause has its own underline") {
+    Fixture f;
+    f.field.setText("ab");
+    press(f.field, Key::End);
+    f.field.updateComposition({.text = "cdefgh",
+                               .runs = {{.begin = 0, .end = 2, .kind = RunKind::Converted},
+                                        {.begin = 2, .end = 3, .kind = RunKind::TargetConverted},
+                                        {.begin = 3, .end = 4, .kind = RunKind::TargetNotConverted},
+                                        {.begin = 4, .end = 5, .kind = RunKind::InputError},
+                                        {.begin = 5, .end = 6, .kind = RunKind::Input}},
+                               .caret = 0});
+    CHECK(underlines(f.field) == std::vector{underline(20, 19, 1), underline(40, 9, 2), underline(50, 9, 2),
+                                             underline(60, 9, 1), underline(70, 10, 1)});
+}
+
+TEST_CASE("The caret is inside the composition") {
+    Fixture f;
+    f.field.setText("ab");
+    press(f.field, Key::Home);
+    press(f.field, Key::Right);
+    Composition composition = input("xyz");
+    composition.caret = 1;
+    f.field.updateComposition(composition);
+
+    CHECK(f.field.caret() == 1);
+    CHECK(f.field.caretRect() == Rect{kTextLeft + 20, kTextTop, 1, kFakeHeight});
+    CHECK(drawn(f.field) == std::vector{fill(kBounds, kBackground, 4), stroke(kFocusLine, 2), pushClip(),
+                                        textAt("axyzb", kText), underline(10, 30, 1), caretAt(20), popClip()});
+
+    // It does not blink while composing.
+    f.host.time += milliseconds(700);
+    CHECK(f.field.untilBlink() == std::nullopt);
+    CHECK(drawn(f.field).at(5) == caretAt(20));
+}
+
+TEST_CASE("The composition rectangle covers the target clause") {
+    Fixture f;
+    f.field.setText("ab");
+    press(f.field, Key::End);
+    CHECK(f.field.compositionRect() == f.field.caretRect());
+    f.field.startComposition();
+    CHECK(f.field.compositionRect() == f.field.caretRect());
+
+    f.field.updateComposition(input("cdef"));
+    CHECK(f.field.compositionRect() == Rect{kTextLeft + 20, kTextTop, 40, kFakeHeight});
+
+    f.field.updateComposition({.text = "cdef",
+                               .runs = {{.begin = 0, .end = 1, .kind = RunKind::Converted},
+                                        {.begin = 1, .end = 3, .kind = RunKind::TargetConverted},
+                                        {.begin = 3, .end = 4, .kind = RunKind::Converted}},
+                               .caret = 1});
+    CHECK(f.field.compositionRect() == Rect{kTextLeft + 30, kTextTop, 20, kFakeHeight});
+}
+
+TEST_CASE("A narrow field follows the caret of the composition") {
+    Fixture f;
+    f.field.setBounds(kNarrowBounds);
+    type(f.field, "abc");
+    f.field.updateComposition(input("defghij"));
+    CHECK(f.caretLeft() == 49);
+    // The composition begins left of the field.
+    CHECK(f.field.compositionRect() == Rect{kTextLeft, kTextTop, 49, kFakeHeight});
+
+    f.field.updateComposition(
+            {.text = "defghij", .runs = {{.begin = 4, .end = 7, .kind = RunKind::TargetConverted}}, .caret = 7});
+    CHECK(f.field.compositionRect() == Rect{kTextLeft + 19, kTextTop, 30, kFakeHeight});
+    CHECK(drawn(f.field).at(2) == pushClip({kTextLeft, 50, 50, 28}));
+    CHECK(drawn(f.field).at(3) == textAt("abcdefghij", kText, kTextLeft - 51));
+
+    f.field.endComposition();
+    CHECK(f.caretLeft() == 30);
+}
+
+TEST_CASE("A composition ends a drag") {
+    Fixture f;
+    f.field.setText("abcd");
+    f.field.pointerDown(pointer(11));
+    f.field.updateComposition(input("x"));
+    f.field.pointerMove(pointer(31));
+    CHECK(f.host.finishes.empty());
+    CHECK(shownText(f.field) == "axbcd");
+}
+
+TEST_CASE("The look of a normal, hovered and focused field") {
+    Fixture f;
+    f.field.setText("abc");
+    f.field.setFocused(false);
+    CHECK(drawn(f.field) ==
+          std::vector{fill(kBounds, kBackground, 4), stroke(kBorder, 1), pushClip(), textAt("abc", kText), popClip()});
+
+    f.field.setHovered(true);
+    CHECK(drawn(f.field) == std::vector{fill(kBounds, kBackground, 4), fill(kBounds, kHover, 4),
+                                        stroke(kHoverBorder, 1), pushClip(), textAt("abc", kText), popClip()});
+
+    f.field.setHovered(false);
+    f.field.setFocused(true);
+    CHECK(drawn(f.field) == std::vector{fill(kBounds, kBackground, 4), stroke(kFocusLine, 2), pushClip(),
+                                        textAt("abc", kText), caretAt(0), popClip()});
+}
+
+TEST_CASE("The selection is shown only in a focused field") {
+    Fixture f;
+    f.field.setText("abc");
+    f.field.select(1, 3);
+    CHECK(drawn(f.field) == std::vector{fill(kBounds, kBackground, 4), stroke(kFocusLine, 2), pushClip(),
+                                        fill({kTextLeft + 10, kTextTop, 20, kFakeHeight}, kSelected),
+                                        textAt("abc", kText), caretAt(30), popClip()});
+    f.field.setFocused(false);
+    CHECK(drawn(f.field).size() == 5);
+}
+
+TEST_CASE("The look of a disabled field") {
+    Fixture f;
+    f.field.setText("abc");
+    f.field.select(0, 3);
+    f.field.setHovered(true);
+    f.field.setEnabled(false);
+    CHECK(drawn(f.field) ==
+          std::vector{stroke(kDisabledBorder, 1), pushClip(), textAt("abc", kDisabledText), popClip()});
+}
+
+TEST_CASE("The placeholder is shown while nothing else is") {
+    Fixture f;
+    f.field.setPlaceholder("search");
+    CHECK(drawn(f.field) == std::vector{fill(kBounds, kBackground, 4), stroke(kFocusLine, 2), pushClip(),
+                                        textAt("search", kPlaceholder), caretAt(0), popClip()});
+
+    f.field.updateComposition(input("x"));
+    CHECK(shownText(f.field) == "x");
+    f.field.endComposition();
+    CHECK(shownText(f.field) == "search");
+
+    f.field.setEnabled(false);
+    CHECK(drawn(f.field) ==
+          std::vector{stroke(kDisabledBorder, 1), pushClip(), textAt("search", kDisabledText), popClip()});
+
+    f.field.setPlaceholder("");
+    CHECK(shownText(f.field).empty());
+}
+
+TEST_CASE("The caret is drawn every other blink interval") {
+    Fixture f;
+    const auto draws_caret = [&f] {
+        const std::vector<DrawCall> calls = drawn(f.field);
+        return std::ranges::find(calls, caretAt(0)) != calls.end();
+    };
+    CHECK(draws_caret());
+    f.host.time += milliseconds(500);
+    CHECK_FALSE(draws_caret());
+    f.host.time += milliseconds(500);
+    CHECK(draws_caret());
+
+    f.host.time += milliseconds(500);
+    f.host.blink_interval.reset();
+    CHECK(draws_caret());
+}
+
+TEST_CASE("Drawing does not change the field") {
+    Fixture f;
+    f.field.setPlaceholder("search");
+    f.field.setText("abc");
+    f.field.select(0, 2);
+    f.field.updateComposition(input("x"));
+    const std::vector<DrawCall> first = drawn(f.field);
+    const int redraws = f.host.redraws;
+    const int layouts = f.host.text_system.layouts;
+
+    CHECK(drawn(f.field) == first);
+    CHECK(f.host.redraws == redraws);
+    CHECK(f.host.text_system.layouts == layouts);
+    CHECK(f.host.finishes.empty());
 }
 
 }  // namespace

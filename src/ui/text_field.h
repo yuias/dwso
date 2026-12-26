@@ -11,6 +11,7 @@
 #include <utility>
 #include <vector>
 
+#include "ui/canvas.h"
 #include "ui/event.h"
 #include "ui/field_host.h"
 #include "ui/geometry.h"
@@ -24,6 +25,7 @@ public:
     explicit TextField(FieldHost& host);
 
     const std::string& text() const { return text_; }  // committed text only
+    // Cancels a composition, also when the text does not change.
     // Forgets the undo history and does not call the change callback.
     void setText(std::string_view text);
     void setPlaceholder(std::string_view text);
@@ -33,7 +35,7 @@ public:
 
     size_t anchor() const { return anchor_; }
     size_t caret() const { return caret_; }
-    // Offsets inside a character move to its end.
+    // Completes a composition first. Offsets inside a character move to its end.
     void select(size_t anchor, size_t caret);
 
     bool keyDown(const KeyEvent& event);  // true when handled
@@ -46,8 +48,19 @@ public:
     void setFocused(bool focused);
     CursorKind cursor() const { return enabled_ ? CursorKind::IBeam : CursorKind::Arrow; }
 
+    // The input method's composition. It is shown in place of the selection and is not part of text().
+    void startComposition();
+    void updateComposition(Composition composition);
+    void commitComposition(std::string_view text);
+    void endComposition();
+    bool composing() const { return composition_.has_value(); }
+
     Rect caretRect() const;  // window coordinates, after scrolling
+    // Where the candidate window belongs: the target clause, else the whole composition, else the caret. In window
+    // coordinates, after scrolling, and kept inside the area of the text.
+    Rect compositionRect() const;
     std::optional<std::chrono::milliseconds> untilBlink() const;
+    void draw(Canvas& canvas) const;
 
 private:
     // Only consecutive edits of the same kind share an undo step. None is a step of its own.
@@ -65,6 +78,15 @@ private:
         size_t end;
     };
 
+    // While this is true, the displayed text differs from text_. The functions that work with offsets in text_
+    // (snap, adjacentBoundary, wordTarget, segmentAt, hitTest) must not run then.
+    bool showsComposition() const { return composition_ && !composition_->text.empty(); }
+    size_t displayedCaret() const;
+    // Asks the host to end the composition before a call that would move it, and drops what is left.
+    void finishComposing(CompositionEnd how);
+    std::optional<std::chrono::milliseconds> blinkInterval() const;
+    float viewWidth() const;
+    // Of the displayed text.
     const TextLayout& layout() const;
     // The first grapheme boundary at or after the offset.
     size_t snap(size_t offset) const;
@@ -79,7 +101,8 @@ private:
 
     FieldHost& host_;
     std::string text_;
-    std::string placeholder_;
+    std::unique_ptr<TextLayout> placeholder_;  // null without a placeholder
+    std::optional<Composition> composition_;   // has a value while composing
     size_t anchor_ = 0;
     size_t caret_ = 0;
     bool enabled_ = true;
@@ -97,7 +120,7 @@ private:
     std::vector<State> redo_;
     Step step_ = Step::None;
 
-    // Created on first use and dropped whenever the text changes.
+    // Created on first use and dropped whenever the displayed text changes.
     mutable std::unique_ptr<TextLayout> layout_;
 };
 

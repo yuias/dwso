@@ -1,6 +1,7 @@
 #include "ui/text_field.h"
 
 #include <algorithm>
+#include <cstdint>
 #include <iterator>
 #include <utility>
 
@@ -12,6 +13,33 @@ namespace {
 constexpr float kSidePadding = 6;
 constexpr float kCaretWidth = 1;
 constexpr size_t kMaxUndoStates = 100;
+constexpr float kRadius = 4;
+constexpr float kBorderWidth = 1;
+constexpr float kFocusWidth = 2;
+constexpr float kUnderlineWidth = 1;
+constexpr float kTargetUnderlineWidth = 2;
+constexpr float kClauseGap = 1;
+
+constexpr Color rgb(uint32_t value) {
+    return {.r = static_cast<float>((value >> 16) & 0xFF) / 255,
+            .g = static_cast<float>((value >> 8) & 0xFF) / 255,
+            .b = static_cast<float>(value & 0xFF) / 255};
+}
+
+constexpr Color kTextColor = rgb(0xE8E8E8);
+constexpr Color kPlaceholderColor = rgb(0xABABAB);
+constexpr Color kDisabledTextColor = rgb(0x7A7A7A);
+constexpr Color kBackgroundColor = rgb(0x141414);
+constexpr Color kBorderColor = rgb(0x868686);
+constexpr Color kDisabledBorderColor = rgb(0x2B2B2B);
+constexpr Color kHoverBorderColor = rgb(0xABABAB);
+constexpr Color kHoverTint{.r = 1, .g = 1, .b = 1, .a = 0.07F};
+constexpr Color kFocusColor = rgb(0x64A1EE);
+constexpr Color kSelectionColor = rgb(0x203550);
+
+bool isTarget(const CompositionRun& run) {
+    return run.kind == RunKind::TargetConverted || run.kind == RunKind::TargetNotConverted;
+}
 
 // Makes the text well-formed and removes control characters, which includes line breaks.
 std::string sanitize(std::string_view text) {
@@ -39,6 +67,7 @@ TextField::TextField(FieldHost& host) : host_(host), blink_start_(host.now()) {}
 
 void TextField::setText(std::string_view text) {
     std::string clean = sanitize(text);
+    finishComposing(CompositionEnd::Cancel);
     if (clean == text_) return;
     text_ = std::move(clean);
     layout_.reset();
@@ -50,12 +79,15 @@ void TextField::setText(std::string_view text) {
 }
 
 void TextField::setPlaceholder(std::string_view text) {
-    placeholder_ = sanitize(text);
+    const std::string clean = sanitize(text);
+    placeholder_ = clean.empty() ? nullptr : host_.textSystem().createLayout(clean, TextStyle{});
     host_.requestRedraw();
 }
 
 void TextField::setEnabled(bool enabled) {
     if (enabled == enabled_) return;
+    // Completing would change the text of a field that is being disabled.
+    if (!enabled) finishComposing(CompositionEnd::Cancel);
     enabled_ = enabled;
     drag_ = Drag::None;
     step_ = Step::None;
@@ -70,6 +102,7 @@ void TextField::setBounds(const Rect& bounds) {
 }
 
 void TextField::select(size_t anchor, size_t caret) {
+    finishComposing(CompositionEnd::Complete);
     step_ = Step::None;
     anchor_ = snap(anchor);
     caret_ = snap(caret);
@@ -80,6 +113,10 @@ bool TextField::keyDown(const KeyEvent& event) {
     if (!enabled_) return false;
     // Ctrl with Alt is AltGr, which types characters.
     const bool command = event.ctrl && !event.alt;
+    // The keys from A on are only shortcuts. Keys that are not handled leave the undo step and the composition
+    // alone: a typed letter, and every key that the input method takes, arrives as a key too.
+    if (event.key == Key::Other || (event.key >= Key::A && !command)) return false;
+    finishComposing(CompositionEnd::Complete);
     const size_t begin = std::min(anchor_, caret_);
     const size_t end = std::max(anchor_, caret_);
 
@@ -117,13 +154,9 @@ bool TextField::keyDown(const KeyEvent& event) {
             replace(from, to, {}, !forward && !command ? Step::Backspace : Step::None);
             return true;
         }
-        case Key::A:
-            if (!command) return false;
-            select(0, text_.size());
-            return true;
+        case Key::A: select(0, text_.size()); return true;
         case Key::C:
         case Key::X: {
-            if (!command) return false;
             step_ = Step::None;
             if (begin == end) return true;
             const bool written = host_.writeClipboard(std::string_view(text_).substr(begin, end - begin));
@@ -132,7 +165,6 @@ bool TextField::keyDown(const KeyEvent& event) {
             return true;
         }
         case Key::V: {
-            if (!command) return false;
             step_ = Step::None;
             const std::optional<std::string> clipboard = host_.readClipboard();
             if (!clipboard) return true;
@@ -140,17 +172,10 @@ bool TextField::keyDown(const KeyEvent& event) {
             if (!clean.empty()) replace(begin, end, clean, Step::None);
             return true;
         }
-        case Key::Z:
-            if (!command) return false;
-            restore(undo_, redo_);
-            return true;
-        case Key::Y:
-            if (!command) return false;
-            restore(redo_, undo_);
-            return true;
+        case Key::Z: restore(undo_, redo_); return true;
+        case Key::Y: restore(redo_, undo_); return true;
         case Key::Other: break;
     }
-    // Keys that are not handled leave the undo step open: a typed letter arrives as a key first.
     return false;
 }
 
@@ -159,11 +184,16 @@ void TextField::insertText(std::string_view text) {
     const std::string clean = sanitize(text);
     // Keys such as Backspace and Ctrl+A also arrive as control characters, which must not touch the selection.
     if (clean.empty()) return;
+    finishComposing(CompositionEnd::Complete);
     replace(std::min(anchor_, caret_), std::max(anchor_, caret_), clean, Step::Typing);
 }
 
 void TextField::pointerDown(const PointerEvent& event) {
     if (!enabled_) return;
+    // The press refers to what is on the screen now, and completing moves the caret, which can scroll.
+    const float scroll = scroll_;
+    finishComposing(CompositionEnd::Complete);
+    scroll_ = scroll;
     const TextHit hit = hitTest(event.position);
     if (event.click_count >= 3) {
         drag_ = Drag::None;
@@ -200,6 +230,8 @@ void TextField::setHovered(bool hovered) {
 }
 
 void TextField::setFocused(bool focused) {
+    // The shell completes the composition before the focus leaves, so anything left here is discarded.
+    if (!focused) endComposition();
     if (focused == focused_) return;
     focused_ = focused;
     drag_ = Drag::None;
@@ -208,24 +240,185 @@ void TextField::setFocused(bool focused) {
     host_.requestRedraw();
 }
 
+void TextField::startComposition() { updateComposition({}); }
+
+void TextField::updateComposition(Composition composition) {
+    if (!enabled_) return;
+    std::string clean = sanitize(composition.text);
+    if (clean != composition.text) {
+        // The offsets refer to the text as it was given.
+        composition.text = std::move(clean);
+        composition.runs = {{.begin = 0, .end = composition.text.size(), .kind = RunKind::Input}};
+        composition.caret = composition.text.size();
+    }
+    const size_t size = composition.text.size();
+    composition.caret = std::min(composition.caret, size);
+    for (CompositionRun& run : composition.runs) {
+        run.end = std::min(run.end, size);
+        run.begin = std::min(run.begin, run.end);
+    }
+    composition_ = std::move(composition);
+    layout_.reset();
+    drag_ = Drag::None;
+    step_ = Step::None;
+    revealCaret();
+}
+
+void TextField::commitComposition(std::string_view text) {
+    if (!enabled_) return;
+    const std::string clean = sanitize(text);
+    // The composition stays active and empty, so that a following update comes after the committed text.
+    if (composition_) composition_ = Composition{};
+    // An empty result must not delete the selection that the composition only covered.
+    if (clean.empty()) {
+        layout_.reset();
+        revealCaret();
+        return;
+    }
+    replace(std::min(anchor_, caret_), std::max(anchor_, caret_), clean, Step::None);
+}
+
+void TextField::endComposition() {
+    if (!composition_) return;
+    composition_.reset();
+    layout_.reset();
+    revealCaret();
+}
+
 Rect TextField::caretRect() const {
     const TextLayout& shaped = layout();
-    return Rect{.x = bounds_.x + kSidePadding - scroll_ + shaped.caretX(caret_),
+    return Rect{.x = bounds_.x + kSidePadding - scroll_ + shaped.caretX(displayedCaret()),
                 .y = bounds_.y + (bounds_.height - shaped.height()) / 2,
                 .width = kCaretWidth,
                 .height = shaped.height()};
 }
 
+Rect TextField::compositionRect() const {
+    Rect rect = caretRect();
+    if (!showsComposition()) return rect;
+    size_t begin = 0;
+    size_t end = composition_->text.size();
+    const auto target = std::ranges::find_if(composition_->runs, isTarget);
+    if (target != composition_->runs.end()) {
+        begin = target->begin;
+        end = target->end;
+    }
+    const size_t start = std::min(anchor_, caret_);
+    const std::vector<TextSpan> spans = layout().spans(start + begin, start + end);
+    if (spans.empty()) return rect;
+    float left = spans.front().left;
+    float right = spans.front().right;
+    for (const TextSpan& span : spans) {
+        left = std::min(left, span.left);
+        right = std::max(right, span.right);
+    }
+    // A clause can be scrolled partly out of the field, and the candidate window belongs at the field.
+    const float view_left = bounds_.x + kSidePadding;
+    const float view_right = view_left + viewWidth();
+    rect.x = std::clamp(view_left - scroll_ + left, view_left, view_right);
+    rect.width = std::clamp(view_left - scroll_ + right, view_left, view_right) - rect.x;
+    return rect;
+}
+
 std::optional<std::chrono::milliseconds> TextField::untilBlink() const {
     if (!focused_ || !enabled_) return std::nullopt;
-    const std::optional<std::chrono::milliseconds> interval = host_.caretBlinkInterval();
-    if (!interval || interval->count() <= 0) return std::nullopt;
+    const std::optional<std::chrono::milliseconds> interval = blinkInterval();
+    if (!interval) return std::nullopt;
     const auto elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(host_.now() - blink_start_);
     return *interval - elapsed % *interval;
 }
 
+void TextField::draw(Canvas& canvas) const {
+    if (enabled_) {
+        canvas.fillRect(bounds_, kBackgroundColor, kRadius);
+        if (hovered_) canvas.fillRect(bounds_, kHoverTint, kRadius);
+    }
+    if (!enabled_) {
+        canvas.strokeRect(bounds_, kDisabledBorderColor, kBorderWidth, kRadius);
+    } else if (focused_) {
+        canvas.strokeRect(bounds_, kFocusColor, kFocusWidth, kRadius);
+    } else {
+        canvas.strokeRect(bounds_, hovered_ ? kHoverBorderColor : kBorderColor, kBorderWidth, kRadius);
+    }
+
+    const TextLayout& shaped = layout();
+    // The caret rectangle also gives the top and the height of the line.
+    const Rect caret = caretRect();
+    const float origin = bounds_.x + kSidePadding - scroll_;
+    const size_t start = std::min(anchor_, caret_);
+    canvas.pushClip({.x = bounds_.x + kSidePadding, .y = bounds_.y, .width = viewWidth(), .height = bounds_.height});
+
+    if (enabled_ && focused_ && anchor_ != caret_ && !showsComposition()) {
+        for (const TextSpan& span : shaped.spans(start, std::max(anchor_, caret_))) {
+            canvas.fillRect(
+                    {.x = origin + span.left, .y = caret.y, .width = span.right - span.left, .height = caret.height},
+                    kSelectionColor);
+        }
+    }
+
+    if (text_.empty() && !showsComposition()) {
+        if (placeholder_) {
+            canvas.drawText(*placeholder_, {.x = origin, .y = caret.y},
+                            enabled_ ? kPlaceholderColor : kDisabledTextColor);
+        }
+    } else {
+        canvas.drawText(shaped, {.x = origin, .y = caret.y}, enabled_ ? kTextColor : kDisabledTextColor);
+    }
+
+    if (showsComposition()) {
+        for (const CompositionRun& run : composition_->runs) {
+            if (run.begin == run.end) continue;
+            const float thickness = isTarget(run) ? kTargetUnderlineWidth : kUnderlineWidth;
+            // Shortened when another clause follows, so that the two lines do not join.
+            const float gap = run.end < composition_->text.size() ? kClauseGap : 0;
+            for (const TextSpan& span : shaped.spans(start + run.begin, start + run.end)) {
+                canvas.fillRect({.x = origin + span.left,
+                                 .y = caret.y + caret.height - thickness,
+                                 .width = span.right - span.left - gap,
+                                 .height = thickness},
+                                kTextColor);
+            }
+        }
+    }
+
+    if (enabled_ && focused_) {
+        const std::optional<std::chrono::milliseconds> interval = blinkInterval();
+        if (!interval || (host_.now() - blink_start_) / *interval % 2 == 0) canvas.fillRect(caret, kTextColor);
+    }
+    canvas.popClip();
+}
+
+void TextField::finishComposing(CompositionEnd how) {
+    if (!composition_) return;
+    // The host usually calls commitComposition and endComposition before this returns.
+    host_.finishComposition(how);
+    // A composition that is left would attach itself to whatever is selected next.
+    endComposition();
+}
+
+size_t TextField::displayedCaret() const {
+    return showsComposition() ? std::min(anchor_, caret_) + composition_->caret : caret_;
+}
+
+std::optional<std::chrono::milliseconds> TextField::blinkInterval() const {
+    // The caret stays visible while composing.
+    if (showsComposition()) return std::nullopt;
+    const std::optional<std::chrono::milliseconds> interval = host_.caretBlinkInterval();
+    if (!interval || interval->count() <= 0) return std::nullopt;
+    return interval;
+}
+
+float TextField::viewWidth() const { return std::max(0.0F, bounds_.width - 2 * kSidePadding); }
+
 const TextLayout& TextField::layout() const {
-    if (!layout_) layout_ = host_.textSystem().createLayout(text_, TextStyle{});
+    if (!layout_) {
+        std::string shown = text_;
+        if (showsComposition()) {
+            const size_t start = std::min(anchor_, caret_);
+            shown.replace(start, std::max(anchor_, caret_) - start, composition_->text);
+        }
+        layout_ = host_.textSystem().createLayout(shown, TextStyle{});
+    }
     return *layout_;
 }
 
@@ -312,8 +505,8 @@ void TextField::restore(std::vector<State>& from, std::vector<State>& to) {
 
 void TextField::revealCaret() {
     const TextLayout& shaped = layout();
-    const float view = std::max(0.0F, bounds_.width - 2 * kSidePadding);
-    const float x = shaped.caretX(caret_);
+    const float view = viewWidth();
+    const float x = shaped.caretX(displayedCaret());
     if (x < scroll_) {
         scroll_ = x;
     } else if (x + kCaretWidth > scroll_ + view) {

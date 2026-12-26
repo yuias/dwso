@@ -15,6 +15,7 @@
 #include <utility>
 #include <vector>
 
+#include "ui/canvas.h"
 #include "ui/field_host.h"
 #include "ui/text_layout.h"
 
@@ -26,8 +27,10 @@ inline constexpr float kFakeHeight = 16;
 // Every grapheme cluster has the same advance.
 class FakeLayout : public TextLayout {
 public:
-    FakeLayout(std::vector<size_t> boundaries, std::vector<size_t> word_breaks)
-        : boundaries_(std::move(boundaries)), word_breaks_(std::move(word_breaks)) {}
+    FakeLayout(std::string text, std::vector<size_t> boundaries, std::vector<size_t> word_breaks)
+        : text_(std::move(text)), boundaries_(std::move(boundaries)), word_breaks_(std::move(word_breaks)) {}
+
+    const std::string& text() const { return text_; }
 
     float width() const override { return kFakeAdvance * static_cast<float>(boundaries_.size() - 1); }
     float height() const override { return kFakeHeight; }
@@ -55,6 +58,7 @@ public:
     std::span<const size_t> wordBreaks() const override { return word_breaks_; }
 
 private:
+    std::string text_;
     std::vector<size_t> boundaries_;
     std::vector<size_t> word_breaks_;
 };
@@ -66,7 +70,10 @@ public:
     // A string that is not listed has the same word breaks as grapheme boundaries.
     std::map<std::string, std::vector<size_t>, std::less<>> words;
 
+    int layouts = 0;
+
     std::unique_ptr<TextLayout> createLayout(std::string_view text, const TextStyle& /*style*/) override {
+        ++layouts;
         std::vector<size_t> boundaries;
         if (const auto it = graphemes.find(text); it != graphemes.end()) {
             boundaries = it->second;
@@ -78,7 +85,7 @@ public:
         }
         const auto word = words.find(text);
         std::vector<size_t> word_breaks = word != words.end() ? word->second : boundaries;
-        return std::make_unique<FakeLayout>(std::move(boundaries), std::move(word_breaks));
+        return std::make_unique<FakeLayout>(std::string(text), std::move(boundaries), std::move(word_breaks));
     }
 };
 
@@ -90,6 +97,9 @@ public:
     std::optional<std::string> clipboard;
     bool clipboard_fails = false;
     int redraws = 0;
+    std::vector<CompositionEnd> finishes;
+    // Stands for the input method, which answers before finishComposition returns.
+    std::function<void(CompositionEnd)> on_finish;
 
     TextSystem& textSystem() override { return text_system; }
     std::chrono::steady_clock::time_point now() override { return time; }
@@ -107,7 +117,48 @@ public:
     }
 
     void requestRedraw() override { ++redraws; }
-    void finishComposition(CompositionEnd /*how*/) override {}
+    void finishComposition(CompositionEnd how) override {
+        finishes.push_back(how);
+        if (on_finish) on_finish(how);
+    }
+};
+
+// One call to a canvas. Members that the call does not have keep their defaults.
+struct DrawCall {
+    enum class Type { Fill, Stroke, PushClip, PopClip, Text };
+
+    Type type;
+    Rect rect{};  // of text, only the top left corner
+    Color color{};
+    float width = 0;
+    float radius = 0;
+    std::string text{};
+
+    bool operator==(const DrawCall&) const = default;
+};
+
+class FakeCanvas : public Canvas {
+public:
+    std::vector<DrawCall> calls;
+
+    void fillRect(const Rect& rect, const Color& color, float radius) override {
+        calls.push_back({.type = DrawCall::Type::Fill, .rect = rect, .color = color, .radius = radius});
+    }
+
+    void strokeRect(const Rect& rect, const Color& color, float width, float radius) override {
+        calls.push_back(
+                {.type = DrawCall::Type::Stroke, .rect = rect, .color = color, .width = width, .radius = radius});
+    }
+
+    void pushClip(const Rect& rect) override { calls.push_back({.type = DrawCall::Type::PushClip, .rect = rect}); }
+    void popClip() override { calls.push_back({.type = DrawCall::Type::PopClip}); }
+
+    void drawText(const TextLayout& layout, Point top_left, const Color& color) override {
+        calls.push_back({.type = DrawCall::Type::Text,
+                         .rect = {.x = top_left.x, .y = top_left.y},
+                         .color = color,
+                         .text = static_cast<const FakeLayout&>(layout).text()});
+    }
 };
 
 }  // namespace dwso
