@@ -93,18 +93,18 @@ fn selected_folder(out: &[Output]) -> Vec<&str> {
 #[test]
 fn the_regions_of_the_page_are_where_the_mock_puts_them() {
     // The numbers are those of `tokens.css` laid out by `window.css`, worked
-    // out by hand: 32, 36 and 24 high bars, a tree of 200, a lower area of 200.
+    // out by hand: 40, 36 and 24 high bars, a tree of 200, a lower area of 200.
     let compact = regions(
         window(1120.0, 700.0),
         &Panes::default(),
         &mock_sizes("compact"),
     );
-    assert_eq!(compact.menu_bar, rect(0.0, 0.0, 1120.0, 32.0));
-    assert_eq!(compact.toolbar, rect(0.0, 32.0, 1120.0, 68.0));
-    assert_eq!(compact.tree, rect(0.0, 68.0, 200.0, 676.0));
-    assert_eq!(compact.tree_splitter, rect(200.0, 68.0, 201.0, 676.0));
-    assert_eq!(compact.summary, rect(201.0, 68.0, 1120.0, 92.0));
-    assert_eq!(compact.list, rect(201.0, 92.0, 1120.0, 475.0));
+    assert_eq!(compact.menu_bar, rect(0.0, 0.0, 1120.0, 40.0));
+    assert_eq!(compact.toolbar, rect(0.0, 40.0, 1120.0, 76.0));
+    assert_eq!(compact.tree, rect(0.0, 76.0, 200.0, 676.0));
+    assert_eq!(compact.tree_splitter, rect(200.0, 76.0, 201.0, 676.0));
+    assert_eq!(compact.summary, rect(201.0, 76.0, 1120.0, 100.0));
+    assert_eq!(compact.list, rect(201.0, 100.0, 1120.0, 475.0));
     assert_eq!(
         compact.lower_splitter,
         Some(rect(201.0, 475.0, 1120.0, 476.0))
@@ -165,7 +165,7 @@ fn the_four_values_of_lower_give_the_described_regions() {
     // Neither: the list takes the height down to the status bar.
     let hidden = with(false, false);
     assert!(hidden.lower.is_none() && hidden.lower_splitter.is_none());
-    assert_eq!(hidden.list, rect(201.0, 92.0, 1120.0, 676.0));
+    assert_eq!(hidden.list, rect(201.0, 100.0, 1120.0, 676.0));
 }
 
 #[test]

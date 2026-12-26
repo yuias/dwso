@@ -131,7 +131,7 @@ const MAIN_REGIONS: &[&str] = &[
 const REQUIRED_SHARED: &str = "font-ui font-log text-sm text-md text-lg leading-md \
     weight-regular weight-strong space-1 space-2 space-3 space-4 space-5 space-6 \
     radius-sm radius-md radius-lg hairline focus-ring selection-bar page-width page-height \
-    window-min-width window-min-height menu-bar-height caption-button-width toolbar-height icon-btn-size icon-size \
+    window-min-width window-min-height menu-bar-height menu-bar-item-height caption-button-width toolbar-height icon-btn-size icon-size \
     control-height number-box-width row-height header-height summary-height \
     status-bar-height tab-height tree-width lower-height splitter-size progress-height \
     scrollbar-width check-size menu-item-height menu-width menu-padding menu-item-padding \
@@ -144,9 +144,8 @@ const REQUIRED_SHARED: &str = "font-ui font-log text-sm text-md text-lg leading-
 
 /// The size tokens that the density "compact" writes again: the heights, the
 /// paddings and the gaps of rows, bars and dialogs, and the columns of the
-/// list. Menus, text sizes, the log and colours stay as they are.
+/// list. The title bar, menus, text sizes, the log and colours stay as they are.
 const DENSITY_TOKENS: &[&str] = &[
-    "menu-bar-height",
     "toolbar-height",
     "icon-btn-size",
     "control-height",
@@ -159,7 +158,6 @@ const DENSITY_TOKENS: &[&str] = &[
     "lower-height",
     "bar-padding",
     "bar-gap",
-    "menu-bar-item-padding",
     "tool-sep-margin",
     "tool-label-margin",
     "pane-padding",
@@ -411,7 +409,7 @@ fn token_problems(css: &str) -> Vec<String> {
         };
         for (inner, outer, strictly_inside) in [
             ("control-height", "header-height", false),
-            ("control-height", "menu-bar-height", false),
+            ("menu-bar-item-height", "menu-bar-height", false),
             ("icon-btn-size", "toolbar-height", true),
         ] {
             if let (Some(a), Some(b)) = (size(inner), size(outer))

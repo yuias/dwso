@@ -450,7 +450,7 @@
   background: var(--chrome);
 }
 .menu-bar-item {
-  height: var(--control-height);
+  height: var(--menu-bar-item-height);
   padding: 0 var(--menu-bar-item-padding);
   border-radius: var(--radius-md);
   color: var(--text);

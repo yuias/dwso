@@ -322,7 +322,13 @@ fn the_heights_that_hold_text_grow_with_the_font() {
             let by = font_size as f32 - TEXT_MD;
             let menu_by = if font_size > 12 { by - 1.0 } else { by };
             for ((name, base), (_, now)) in base.iter().zip(grown.tokens()) {
-                let expected = if ["menu-bar-height", "menu-item-height"].contains(name) {
+                let expected = if [
+                    "menu-bar-height",
+                    "menu-bar-item-height",
+                    "menu-item-height",
+                ]
+                .contains(name)
+                {
                     base + menu_by
                 } else if GROWING.contains(name) {
                     base + by
@@ -331,10 +337,6 @@ fn the_heights_that_hold_text_grow_with_the_font() {
                 };
                 assert_eq!(now, expected, "{density} {font_size} --{name}");
             }
-            assert_eq!(
-                grown.menu_bar_item_height,
-                token_sizes(density).control_height + menu_by
-            );
             assert_eq!(grown.log_row_height, LOG_ROW_HEIGHT);
         }
         let log = Sizes::new(&gui(density, 12, 20));

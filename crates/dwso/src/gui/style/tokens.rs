@@ -92,7 +92,7 @@ pub const ROW_NOTES_WIDTH: f32 = 22.0 * CH;
 
 /// The sizes that the density sets, for one density and font size. Each is a
 /// token of `tokens.css`, which writes a size again in its density block unless
-/// it is the same in `both`, as those of a menu are; the heights that hold a line of
+/// it is the same in `both`, as those of the title bar and a menu are; the heights that hold a line of
 /// text grow with the interface font (`line`, and `menu` for the menus, which
 /// grow only from the default font size on) and the others keep the token's
 /// value.
@@ -105,9 +105,6 @@ macro_rules! sizes {
         #[derive(Debug, Clone, Copy, PartialEq)]
         pub struct Sizes {
             $(pub $field: f32,)*
-            /// The height of an item of the menu bar: a control that grows as
-            /// the menu bar does, so the space above and below it stays whole.
-            pub menu_bar_item_height: f32,
             /// The row height of the log: the line of the terminal-like log
             /// (`log-row-height`) grown by the log font alone.
             pub log_row_height: f32,
@@ -116,14 +113,12 @@ macro_rules! sizes {
         const COMFORTABLE: Sizes = Sizes {
             $($field: $($comfortable)? $($both)?,)*
             // Set by `Sizes::new`.
-            menu_bar_item_height: 0.0,
             log_row_height: LOG_ROW_HEIGHT,
         };
 
         const COMPACT: Sizes = Sizes {
             $($field: $($compact)? $($both)?,)*
             // Set by `Sizes::new`.
-            menu_bar_item_height: 0.0,
             log_row_height: LOG_ROW_HEIGHT,
         };
 
@@ -143,7 +138,6 @@ macro_rules! sizes {
                 let menu_grown = grown - grown.clamp(0.0, DEFAULT_FONT_SIZE as f32 - TEXT_MD);
                 Self {
                     $($field: base.$field + sizes!(@grown $grows grown, menu_grown),)*
-                    menu_bar_item_height: base.control_height + menu_grown,
                     log_row_height: LOG_ROW_HEIGHT + (gui.log_font_size() - TEXT_MD),
                 }
             }
@@ -157,7 +151,8 @@ macro_rules! sizes {
 }
 
 sizes! {
-    menu menu_bar_height "menu-bar-height" comfortable 40.0, compact 32.0;
+    menu menu_bar_height "menu-bar-height" both 40.0;
+    menu menu_bar_item_height "menu-bar-item-height" both 28.0;
     line toolbar_height "toolbar-height" comfortable 48.0, compact 36.0;
     line icon_btn_size "icon-btn-size" comfortable 36.0, compact 28.0;
     line control_height "control-height" comfortable 28.0, compact 24.0;
@@ -178,7 +173,7 @@ sizes! {
     fixed submenu_offset "submenu-offset" both 8.0;
     fixed bar_padding "bar-padding" comfortable 8.0, compact 4.0;
     fixed bar_gap "bar-gap" comfortable 4.0, compact 2.0;
-    fixed menu_bar_item_padding "menu-bar-item-padding" comfortable 12.0, compact 8.0;
+    fixed menu_bar_item_padding "menu-bar-item-padding" both 12.0;
     fixed tool_sep_margin "tool-sep-margin" comfortable 8.0, compact 4.0;
     fixed tool_label_margin "tool-label-margin" comfortable 6.0, compact 2.0;
     fixed pane_padding "pane-padding" comfortable 12.0, compact 6.0;

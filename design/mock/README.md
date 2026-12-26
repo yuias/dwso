@@ -12,7 +12,7 @@ log below, a status bar. It is meant for daily use: calm neutral surfaces, one
 accent, and a status colour for each download state. The default density,
 "comfortable", is roomy like the Windows 11 interface (12 px text, 30 px rows, menu
 rows of 32 px). A second density, "compact", is dense (22 px rows, 24 px bars) with the
-same menus, text size and colours; the log is read like a terminal and has 18 px lines in
+same title bar, menus, text size and colours; the log is read like a terminal and has 18 px lines in
 both.
 
 | File | Holds |
@@ -75,8 +75,8 @@ system font on a machine without Segoe UI.
   "compact": the heights, paddings and gaps of rows, bars and dialogs, and the
   columns of the list (the list in `DENSITY_TOKENS` in the test). Every value is
   whole px and at most the one of `:root`, and a control still fits in the bar or
-  pane that holds it, in both densities. Menus, text sizes, the lines of the log and
-  colours are not in it.
+  pane that holds it, in both densities. The title bar, menus, text sizes, the
+  lines of the log and colours are not in it.
 
 Colours are `oklch(L C H)`, or `oklch(L C H / A)` for the translucent tokens
 (`hover`, `press`, `scrim`, the shadows), and stay inside sRGB. Sizes are whole px.
