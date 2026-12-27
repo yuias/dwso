@@ -115,6 +115,17 @@ TEST_CASE("Leaving the box of the limit sends the number") {
     REQUIRE(f.host.sent<intent::SetMaxConcurrent>().size() == 1);
 }
 
+TEST_CASE("A window that is no longer in use gives the box of the limit its number back and sends nothing") {
+    WindowFixture f(mockSnapshot());
+    f.host.intents.clear();
+    type(f, "5");
+    f.window.setShellState({.active = false});
+    f.draw();
+    CHECK(f.window.focusedField() == nullptr);
+    CHECK(box(f) == "3");
+    CHECK(f.host.intents.empty());
+}
+
 TEST_CASE("A limit that was refused is not shown any longer") {
     WindowFixture f(mockSnapshot());
     type(f, "5");

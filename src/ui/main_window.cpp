@@ -491,7 +491,7 @@ void MainWindow::moveFocus(bool back) {
     host_.requestRedraw();
 }
 
-void MainWindow::focusField(TextField* field) {
+void MainWindow::focusField(TextField* field, bool commits) {
     if (field == field_) return;
     TextField* const before = field_;
     if (field_ != nullptr) {
@@ -500,8 +500,12 @@ void MainWindow::focusField(TextField* field) {
     }
     field_ = field;
     if (field_ != nullptr) field_->setFocused(true);
-    // Every way out of the limit box sends what is in it.
-    if (before == &state_.limit_box && snapshot_) commitLimit(state_, *snapshot_, host_);
+    if (before != &state_.limit_box || !snapshot_) return;
+    if (commits) {
+        commitLimit(state_, *snapshot_, host_);
+    } else {
+        restoreLimit(state_, *snapshot_);
+    }
 }
 
 CursorKind MainWindow::cursorAt(Point at) const {
@@ -514,7 +518,8 @@ void MainWindow::setShellState(const ShellState& state) {
     if (state == shell_) return;
     shell_ = state;
     if (!shell_.active) {
-        focusField(nullptr);
+        // The user did not leave the box, so a number that is half typed must not become the limit.
+        focusField(nullptr, false);
         tooltip_.reset();
     }
     host_.requestRedraw();

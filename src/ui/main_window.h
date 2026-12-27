@@ -81,7 +81,8 @@ private:
     void reconcileSelection();
     // Tells the core which row has the focus, when that changed.
     void reportFocus();
-    void focusField(TextField* field);
+    // A number in the limit box that is left is sent when commits, and else gives way to the limit.
+    void focusField(TextField* field, bool commits = true);
     void moveFocus(bool back);
     // A key that moves in the pane that has the keys. False when it moves nothing there.
     bool moveInPane(const KeyEvent& event);
