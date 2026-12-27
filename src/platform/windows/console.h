@@ -18,6 +18,9 @@ namespace dwso {
 // std::system_error when the write fails for another reason, such as a full disk.
 bool writeText(HANDLE output, std::string_view text);
 
+// To a console, as UTF-16. False when it cannot be written, which means that the console is gone.
+bool writeConsole(HANDLE console, std::string_view text);
+
 // To standard output, as writeText.
 bool writeOutput(std::string_view text);
 
@@ -68,6 +71,8 @@ public:
     void wait() const;
     // False when the time ran out first.
     bool waitFor(std::chrono::milliseconds limit) const;
+    // The event itself, to wait for it together with other things.
+    HANDLE handle() const;
 };
 
 }  // namespace dwso

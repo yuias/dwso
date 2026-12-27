@@ -117,6 +117,7 @@ if(WIN32)
         platform/pipe_owner_test.cpp
         platform/pipe_server_test.cpp
         platform/proxy_settings_test.cpp
+        platform/terminal_test.cpp
         platform/writer_lock_test.cpp
     )
     target_link_libraries(dwso_platform_tests

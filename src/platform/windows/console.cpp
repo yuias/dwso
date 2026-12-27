@@ -39,7 +39,8 @@ BOOL WINAPI onControl(DWORD event) {
     throw std::system_error(static_cast<int>(error), std::system_category(), what);
 }
 
-// False when it cannot be written, which for a console means that it is gone.
+}  // namespace
+
 bool writeConsole(HANDLE console, std::string_view text) {
     const std::u16string wide = toUtf16(text);
     for (size_t done = 0; done < wide.size();) {
@@ -50,8 +51,6 @@ bool writeConsole(HANDLE console, std::string_view text) {
     }
     return true;
 }
-
-}  // namespace
 
 bool writeText(HANDLE output, std::string_view text) {
     if (output == nullptr || output == INVALID_HANDLE_VALUE) return true;
@@ -150,6 +149,8 @@ StopEvent::StopEvent() {
 StopEvent::~StopEvent() { SetConsoleCtrlHandler(onControl, FALSE); }
 
 void StopEvent::set() { SetEvent(stopHandle()); }
+
+HANDLE StopEvent::handle() const { return stopHandle(); }
 
 void StopEvent::wait() const { WaitForSingleObject(stopHandle(), INFINITE); }
 
