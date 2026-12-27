@@ -106,6 +106,9 @@ private:
     void reportFocus();
     // A number in the limit box that is left is sent when commits, and else gives way to the limit.
     void focusField(TextField* field, bool commits = true);
+    // The focus by a press or Tab. True when that selected all of the field, so that the press must not place the
+    // caret.
+    bool enterField(TextField* field);
     void moveFocus(bool back);
     // A key that moves in the pane that has the keys. False when it moves nothing there.
     bool moveInPane(const KeyEvent& event);

@@ -70,6 +70,25 @@ TEST_CASE("OK sends the original and the draft, and waits for the answer with th
     CHECK_FALSE(f.open());
 }
 
+TEST_CASE("A press that enters a number box selects its number") {
+    SettingsFixture f;
+    f.tab(1);
+    f.setting("max-concurrent");
+    f.window.focusedField()->insertText("7");
+    f.draw();
+    CHECK(f.textOf("max-concurrent") == "7");
+}
+
+TEST_CASE("Tab into a number box selects its number") {
+    SettingsFixture f;
+    f.tab(1);
+    f.setting("default-directory");
+    f.key(Key::Tab);
+    f.window.focusedField()->insertText("7");
+    f.draw();
+    CHECK(f.textOf("max-concurrent") == "7");
+}
+
 TEST_CASE("A refusal shows its tab, mark, message and field, until the next edit") {
     SettingsFixture f;
     f.tab(1);

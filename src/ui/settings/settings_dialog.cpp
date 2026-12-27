@@ -575,6 +575,7 @@ TextField& SettingsDialog::field(const Cell& cell, Frame& frame) {
         const std::optional<Number> number = numberOf(cell);
         input.setStyle(style_);
         input.setAlignRight(number.has_value());
+        input.setSelectsOnEntry(number.has_value());
         if (number && number->optional() && !ofFolder(cell.setting)) {
             input.setPlaceholder(frame.snapshot.translator->text("settings-value-not-set"));
         }

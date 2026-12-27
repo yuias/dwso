@@ -34,6 +34,9 @@ public:
     void setStyle(const TextStyle& style);
     // The text ends at the right edge, as a number does.
     void setAlignRight(bool right);
+    // A press or Tab that brings the focus to such a field selects all of its text, so that what is typed replaces it.
+    void setSelectsOnEntry(bool selects) { selects_on_entry_ = selects; }
+    bool selectsOnEntry() const { return selects_on_entry_; }
     // The text is not one of this field, such as a value that is taken from elsewhere.
     void setMuted(bool muted) { muted_ = muted; }
     // The border says that the text cannot be taken.
@@ -121,6 +124,7 @@ private:
     std::string placeholder_;
     TextStyle style_{};
     bool align_right_ = false;
+    bool selects_on_entry_ = false;
     bool invalid_ = false;
     bool muted_ = false;
     float inset_ = 0;

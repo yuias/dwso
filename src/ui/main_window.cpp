@@ -40,6 +40,7 @@ MainWindow::MainWindow(WindowHost& host, bool system_dark, ProgramInfo program)
         reportFocus();
     });
     state_.limit_box.setAlignRight(true);
+    state_.limit_box.setSelectsOnEntry(true);
     makeCurrentLook(false);
 }
 
@@ -611,7 +612,7 @@ void MainWindow::moveDialogFocus(bool back) {
         if (focus.id == stops[i]->id) at = (i + (back ? stops.size() - 1 : 1)) % stops.size();
     }
     focus = {.id = stops[at]->id, .ring = true};
-    focusField(stops[at]->field);
+    enterField(stops[at]->field);
     revealDialogFocus();
     host_.requestRedraw();
 }
@@ -796,6 +797,7 @@ void MainWindow::pointerDown(Button button, const PointerEvent& event) {
         }
         const bool scroll_bar = element != nullptr && element->role == Role::ScrollBar;
         TextField* const pressed = element != nullptr && element->enabled ? element->field : nullptr;
+        bool selected_all = false;
         // A press moves the focus to what it is on, without a ring; a scroll bar and an open list leave it.
         if (!scroll_bar && !list_layer_) {
             DialogFocus& focus = dialogs_.back().focus;
@@ -803,19 +805,16 @@ void MainWindow::pointerDown(Button button, const PointerEvent& event) {
             if (element != nullptr && element->enabled && (element->tab_stop || pressed != nullptr)) {
                 focus.id = element->id;
             }
-            focusField(pressed);
+            selected_all = enterField(pressed);
         }
         pointer_.press(topElements(), at);
-        if (pressed != nullptr) pressed->pointerDown(event);
+        if (pressed != nullptr && !selected_all) pressed->pointerDown(event);
         if (scroll_bar) startDrag(*element, at);
         return;
     }
-    // A new number replaces the old one, so the press that enters the limit box selects all of it.
     bool selected_all = false;
     if (element != nullptr && element->field != nullptr) {
-        selected_all = element->field == &state_.limit_box && field_ != &state_.limit_box;
-        focusField(element->field);
-        if (selected_all) field_->select(0, field_->text().size());
+        selected_all = enterField(element->field);
         if (element->field == &state_.search) pane_ = Pane::Search;
         ring_ = false;
     } else {
@@ -1100,6 +1099,13 @@ void MainWindow::focusField(TextField* field, bool commits) {
     } else {
         restoreLimit(state_, *snapshot_);
     }
+}
+
+bool MainWindow::enterField(TextField* field) {
+    const bool selects = field != nullptr && field != field_ && field->selectsOnEntry();
+    focusField(field);
+    if (selects) field->select(0, field->text().size());
+    return selects;
 }
 
 CursorKind MainWindow::cursorAt(Point at) const {
