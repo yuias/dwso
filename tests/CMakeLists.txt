@@ -109,15 +109,13 @@ add_executable(dwso_engine_tests
     engine/queue_test.cpp
     engine/response_test.cpp
     engine/slots_test.cpp
-    engine/task_runner_test.cpp
     engine/test_server_test.cpp
     engine/url_test.cpp
 )
 target_include_directories(dwso_engine_tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
 target_link_libraries(dwso_engine_tests PRIVATE dwso_engine dwso_test_server CURL::libcurl Catch2::Catch2WithMain)
 dwso_configure_target(dwso_engine_tests)
-# libcurl takes a proxy from the environment, which must not apply to the server inside the tests.
-catch_discover_tests(dwso_engine_tests PROPERTIES ENVIRONMENT "no_proxy=127.0.0.1")
+catch_discover_tests(dwso_engine_tests)
 
 # Libraries that no part of the program uses yet.
 add_executable(dwso_library_tests

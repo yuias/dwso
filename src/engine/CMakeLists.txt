@@ -7,7 +7,6 @@ add_library(dwso_engine STATIC
     queue.cpp
     response.cpp
     slots.cpp
-    task_runner.cpp
     url.cpp
 )
 target_include_directories(dwso_engine PUBLIC "${PROJECT_SOURCE_DIR}/src")
