@@ -111,7 +111,7 @@ TEST_CASE("A failure of a paused host does not make the pause longer") {
     CHECK(breaker.admit(kHost, clock.now) == Admission::Trial);
 }
 
-TEST_CASE("A failure more than 300 s after the last success counts as the first") {
+TEST_CASE("The first failure more than 300 s after the last success starts the row again") {
     HostBreaker breaker;
     Clock clock;
     const std::string late = "late.example";
@@ -125,12 +125,26 @@ TEST_CASE("A failure more than 300 s after the last success counts as the first"
     fail(breaker, clock, 1);
     CHECK(breaker.admit(kHost, clock.now) == Admission::Refused);
 
+    // Later, the failures of before do not count: it takes five from here.
     clock.now += 1s;
+    fail(breaker, clock, 4, late);
+    CHECK(breaker.admit(late, clock.now) == Admission::Free);
     fail(breaker, clock, 1, late);
-    CHECK(breaker.admit(late, clock.now) == Admission::Free);
-    // Every later failure counts as the first too, until the next success.
-    fail(breaker, clock, 10, late);
-    CHECK(breaker.admit(late, clock.now) == Admission::Free);
+    CHECK(breaker.admit(late, clock.now) == Admission::Refused);
+}
+
+TEST_CASE("Failures that all come more than 300 s after a success pause the host at the fifth") {
+    HostBreaker breaker;
+    Clock clock;
+    breaker.success(kHost, clock.now);
+    for (int i = 0; i < 4; ++i) {
+        clock.now += 301s;
+        fail(breaker, clock, 1);
+        CHECK(breaker.admit(kHost, clock.now) == Admission::Free);
+    }
+    clock.now += 1h;
+    fail(breaker, clock, 1);
+    CHECK(breaker.admit(kHost, clock.now) == Admission::Refused);
 }
 
 TEST_CASE("Without any success the failures add up however far apart they are") {

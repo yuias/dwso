@@ -42,7 +42,11 @@ void HostBreaker::success(const std::string& host, Time now) {
 void HostBreaker::failure(const std::string& host, Time now) {
     thread_.check();
     Host& entry = hosts_[host];
-    if (entry.last_success && now - *entry.last_success > kSuccessMemory) entry.failures = 0;
+    if (entry.last_success && now - *entry.last_success > kSuccessMemory) {
+        entry.failures = 0;
+        // Kept, it would reset the count at every later failure, and the host could never be paused.
+        entry.last_success.reset();
+    }
     ++entry.failures;
     // A failure while the host is paused, of a download that ran already, does not make the pause longer.
     if (entry.state == State::HalfOpen || (entry.state == State::Closed && entry.failures >= kThreshold)) {

@@ -19,9 +19,10 @@ enum class Admission {
     Refused  // the host is paused
 };
 
-// A host is paused after five failed downloads in a row. A failure more than 300 s after the last success counts as the
-// first one. 60 s after the pause began, one download is let through: its success ends the pause, and its failure makes
-// the pause 60 s longer.
+// A host is paused after five failed downloads in a row. The first failure that comes more than 300 s after the last
+// success counts as the first one of the row, and the success is forgotten then, so that the failures after it add up
+// however late they come. 60 s after the pause began, one download is let through: its success ends the pause, and its
+// failure makes the pause 60 s longer.
 class HostBreaker {
 public:
     using Time = std::chrono::steady_clock::time_point;
