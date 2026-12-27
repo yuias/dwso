@@ -1,0 +1,82 @@
+#ifndef DWSO_SESSION_QUEUE_OPERATIONS_H_
+#define DWSO_SESSION_QUEUE_OPERATIONS_H_
+
+#include <asio/awaitable.hpp>
+#include <cstddef>
+#include <cstdint>
+#include <deque>
+#include <functional>
+#include <optional>
+#include <string>
+#include <vector>
+
+#include "base/thread_check.h"
+#include "base/uuid.h"
+#include "contract/intent.h"
+#include "contract/notice.h"
+#include "engine/downloads.h"
+#include "model/task.h"
+#include "session/stop_flag.h"
+#include "session/url_source.h"
+
+// What the user does to the downloads, with the deletes that can be undone. Each operation saves the queue when it has
+// changed it and gives the one notice of the action, if it has one. A save that failed comes before anything else,
+// because the change is not on disk then.
+
+namespace dwso {
+
+// Used on the engine thread, one operation at a time. After the flag is set, an operation that resumes throws Stopped.
+class QueueOperations {
+public:
+    static constexpr size_t kMaxUndoBatches = 10;
+    using Result = asio::awaitable<std::optional<Notice>>;
+
+    // `downloads` and `stopped` outlive the object and its coroutines.
+    QueueOperations(Downloads& downloads, const StopFlag& stopped, std::function<void(LogLevel, std::string)> log)
+        : downloads_(downloads), stopped_(stopped), log_(std::move(log)) {}
+    QueueOperations(const QueueOperations&) = delete;
+    QueueOperations& operator=(const QueueOperations&) = delete;
+
+    // Adds the URLs of a paste to the folder with this key.
+    Result add(FoundUrls found, std::string folder);
+    // Pauses the targets when `reference`, the focused row, has a run; else starts them.
+    Result toggle(std::optional<Uuid> reference, std::vector<Uuid> targets);
+    Result retry(std::vector<Uuid> targets);
+    Result deleteTasks(std::vector<Uuid> targets);
+    Result deleteFolderTasks(std::string folder);
+    // Puts back the downloads of the last delete, each in front of the one that it stood in front of.
+    Result undoDelete();
+    // Moves the targets within their folders, which keep their order among themselves.
+    Result reorder(std::vector<Uuid> targets, ReorderTo to);
+    Result resumeAll();
+    Result pauseAll();
+    Result startFolder(std::string folder);
+    Result stopFolder(std::string folder);
+    Result setMaxConcurrent(uint32_t limit);
+    void clearHistory();
+
+    size_t undoBatches() const;
+
+private:
+    struct Deleted {
+        DownloadTask task{};
+        std::optional<Uuid> before{};  // the next one of its folder that stayed
+    };
+
+    // Starts those of the targets that have one of the statuses.
+    asio::awaitable<BatchCounts> startEach(std::vector<Uuid> targets, std::vector<DownloadStatus> statuses);
+    // Deletes the targets as one batch of the undo.
+    Result deleteBatch(std::vector<Uuid> targets);
+    // Saves, and gives the notice unless the save failed.
+    Result saved(std::optional<Notice> notice);
+
+    Downloads& downloads_;
+    const StopFlag& stopped_;
+    const std::function<void(LogLevel, std::string)> log_;
+    std::deque<std::vector<Deleted>> undo_{};  // newest last
+    ThreadCheck thread_;
+};
+
+}  // namespace dwso
+
+#endif  // DWSO_SESSION_QUEUE_OPERATIONS_H_

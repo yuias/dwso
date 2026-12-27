@@ -6,14 +6,21 @@
 #include <expected>
 #include <filesystem>
 #include <fstream>
+#include <mutex>
+#include <optional>
 #include <string>
 #include <variant>
 #include <vector>
 
+#include "base/file.h"
+#include "base/paths.h"
+#include "contract/event.h"
 #include "contract/intent.h"
+#include "contract/notice.h"
 #include "contract/snapshot.h"
 #include "engine/fake_attempts.h"
 #include "model/config.h"
+#include "model/settings.h"
 #include "model/task.h"
 #include "session/controller_fixture.h"
 
@@ -21,6 +28,7 @@ namespace dwso {
 namespace {
 
 using testing::ControllerFixture;
+using testing::FakeAttempts;
 using testing::Gate;
 using testing::makeTask;
 using testing::until;
@@ -123,6 +131,106 @@ TEST_CASE("the texts follow the language and the files that replace single ones"
     }));
     fixture.awaitSnapshot(
             [](const Snapshot& snapshot) { return snapshot.translator->text("gui-search-history") == "Sagasu"; });
+}
+
+// Waits for the notice and gives it.
+Notice awaitNotice(ControllerFixture& fixture) {
+    std::optional<Notice> notice;
+    until([&] {
+        const std::scoped_lock lock(fixture.mutex);
+        for (const UiEvent& event : fixture.events) {
+            if (const auto* noticed = std::get_if<ui_event::Noticed>(&event)) notice = noticed->notice;
+        }
+        return notice.has_value();
+    });
+    return *notice;
+}
+
+TEST_CASE("a paste adds its links, and tells what it added") {
+    ControllerFixture fixture;
+    fixture.start();
+
+    fixture.controller->send(intent::Register{.input = PastedData{.text = "http://host.test/a.bin"}, .folder = "b"});
+
+    const Notice notice = awaitNotice(fixture);
+    REQUIRE(std::holds_alternative<notice::Added>(notice));
+    CHECK(std::get<notice::Added>(notice).summary.added == 1);
+    fixture.awaitSnapshot([](const Snapshot& snapshot) { return snapshot.folders.at(1).rows.size() == 1; });
+}
+
+// A download of the folder `a`, which puts its files into a directory for each day.
+DownloadTask datedDownload(ControllerFixture& fixture) {
+    fixture.config.folders["a"].auto_date_directory = true;
+    DownloadTask task = makeTask();
+    task.save_path = fixture.config.folders["a"].save_path;
+    return task;
+}
+
+TEST_CASE("the folder that is opened is the one of the file") {
+    ControllerFixture fixture;
+    const DownloadTask task = datedDownload(fixture);
+    const std::filesystem::path directory = saveDirectory(fixture.config, task);
+    std::filesystem::create_directories(directory);
+    std::optional<std::filesystem::path> opened;
+    fixture.options.open_folder = [&](const std::filesystem::path& folder) {
+        const std::scoped_lock lock(fixture.mutex);
+        opened = folder;
+        return true;
+    };
+    fixture.start({task});
+
+    fixture.controller->send(intent::OpenFolder{.id = task.id});
+
+    until([&] {
+        const std::scoped_lock lock(fixture.mutex);
+        return opened.has_value();
+    });
+    fixture.controller->stop();
+    CHECK(samePath(*opened, directory));
+}
+
+TEST_CASE("a folder that is not there is not opened, and this is told") {
+    ControllerFixture fixture;
+    const DownloadTask task = datedDownload(fixture);
+    fixture.options.open_folder = [](const std::filesystem::path&) { return true; };
+    fixture.start({task});
+
+    fixture.controller->send(intent::OpenFolder{.id = task.id});
+
+    const Notice notice = awaitNotice(fixture);
+    REQUIRE(std::holds_alternative<notice::OpenFailed>(notice));
+    CHECK(std::get<notice::OpenFailed>(notice).path == pathText(saveDirectory(fixture.config, task)));
+}
+
+TEST_CASE("an operation that resumes after stop does nothing more") {
+    ControllerFixture fixture;
+    // The delete waits for the run to end, which does not happen before the stop.
+    fixture.config.download.claim_wait_ms = 600'000;
+    fixture.options.stop_limit = 50ms;
+    fixture.attempts->stubborn = true;
+    const DownloadTask task = makeTask();
+    fixture.start({task});
+    fixture.controller->send(intent::Toggle{.targets = {task.id}});
+    until([&] { return fixture.onEngine([&](Downloads&) { return fixture.attempts->running(task.id) != nullptr; }); });
+    // When the intent after the start has run, the start has ended with its save.
+    fixture.controller->send(intent::SelectFolder{.folder = "b"});
+    until([&] { return fixture.selected().size() == 2; });
+    fixture.controller->send(intent::Delete{.targets = {task.id}});
+
+    fixture.controller->stop();
+    CHECK(fixture.logged() == std::vector<std::string>{"1 request(s) of the window were not run to the end"});
+    const size_t events = fixture.eventCount();
+    fixture.onEngine([&](Downloads&) {
+        FakeAttempts::Call* call = fixture.attempts->running(task.id);
+        call->result = AttemptResult{};
+        call->wake.cancel();
+        return 0;
+    });
+    until([&] { return fixture.onEngine([&](Downloads& downloads) { return !downloads.task(task.id); }); });
+
+    // The delete has resumed by now: it would have put the download into History.
+    CHECK(fixture.onEngine([](Downloads& downloads) { return downloads.history().empty(); }));
+    CHECK(fixture.eventCount() == events);
 }
 
 }  // namespace

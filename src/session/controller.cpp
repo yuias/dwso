@@ -24,9 +24,12 @@
 #include "contract/translator.h"
 #include "engine/downloads.h"
 #include "model/settings.h"
+#include "model/task.h"
 #include "session/publish_rule.h"
+#include "session/queue_operations.h"
 #include "session/snapshot_builder.h"
 #include "session/stop_flag.h"
+#include "session/url_source.h"
 
 namespace dwso {
 namespace {
@@ -70,7 +73,11 @@ public:
     asio::awaitable<void> close();
 
 private:
-    asio::awaitable<void> handle(const Intent& intent);
+    // The one notice of the intent, if it has one.
+    QueueOperations::Result carryOut(const Intent& intent);
+    void openFolderOf(Uuid id);
+    // The parameter as for publish().
+    asio::awaitable<void> openFolder(std::filesystem::path folder, std::shared_ptr<Core> self);
     // Something that a snapshot shows may be different now.
     void changed(bool urgent);
     // The parameter keeps the object for as long as the coroutine exists.
@@ -83,6 +90,7 @@ private:
     Downloads* downloads_ = nullptr;
     Subscription subscription_{};
     StopFlag stopped_{};
+    std::optional<QueueOperations> operations_{};  // from start() on
     bool closing_ = false;
 
     std::deque<Intent> queue_{};
@@ -103,6 +111,7 @@ void Controller::Core::start(Downloads& downloads) {
     // The object was made on the window thread.
     thread_.bind();
     downloads_ = &downloads;
+    operations_.emplace(downloads, stopped_, options_.log);
     subscription_ = downloads.subscribe([this](const DownloadEvent& /*event*/) { changed(false); });
     options_.select_folder(defaultFolderId(downloads.config()));
     asio::co_spawn(engine_.executor(), publish(shared_from_this()), rethrow);
@@ -117,7 +126,8 @@ asio::awaitable<void> Controller::Core::accept(Intent intent) {
             const Intent next = std::move(queue_.front());
             queue_.pop_front();
             if (options_.before_intent) co_await stopped_.after(options_.before_intent(next));
-            co_await handle(next);
+            std::optional<Notice> notice = co_await stopped_.after(carryOut(next));
+            if (notice) options_.sink(ui_event::Noticed{.notice = std::move(*notice)});
             changed(false);
         }
     } catch (const Stopped&) {
@@ -127,7 +137,8 @@ asio::awaitable<void> Controller::Core::accept(Intent intent) {
     if (drained_) drained_->cancel();
 }
 
-asio::awaitable<void> Controller::Core::handle(const Intent& intent) {
+QueueOperations::Result Controller::Core::carryOut(const Intent& intent) {
+    QueueOperations& operations = *operations_;
     if (const auto* focus = std::get_if<intent::Focus>(&intent)) {
         if (focus_ != focus->id) {
             focus_ = focus->id;
@@ -135,8 +146,61 @@ asio::awaitable<void> Controller::Core::handle(const Intent& intent) {
         }
     } else if (const auto* selected = std::get_if<intent::SelectFolder>(&intent)) {
         options_.select_folder(selected->folder);
+    } else if (const auto* pasted = std::get_if<intent::Register>(&intent);
+               pasted && std::holds_alternative<PastedData>(pasted->input)) {
+        co_return co_await operations.add(urlsOfText(std::get<PastedData>(pasted->input).text), pasted->folder);
+    } else if (const auto* toggle = std::get_if<intent::Toggle>(&intent)) {
+        co_return co_await operations.toggle(toggle->reference, toggle->targets);
+    } else if (const auto* retry = std::get_if<intent::Retry>(&intent)) {
+        co_return co_await operations.retry(retry->targets);
+    } else if (const auto* deleted = std::get_if<intent::Delete>(&intent)) {
+        co_return co_await operations.deleteTasks(deleted->targets);
+    } else if (std::holds_alternative<intent::UndoDelete>(intent)) {
+        co_return co_await operations.undoDelete();
+    } else if (const auto* reorder = std::get_if<intent::Reorder>(&intent)) {
+        co_return co_await operations.reorder(reorder->targets, reorder->to);
+    } else if (const auto* open = std::get_if<intent::OpenFolder>(&intent)) {
+        openFolderOf(open->id);
+    } else if (std::holds_alternative<intent::ResumeAll>(intent)) {
+        co_return co_await operations.resumeAll();
+    } else if (std::holds_alternative<intent::PauseAll>(intent)) {
+        co_return co_await operations.pauseAll();
+    } else if (const auto* started = std::get_if<intent::StartFolder>(&intent)) {
+        co_return co_await operations.startFolder(started->folder);
+    } else if (const auto* stopped = std::get_if<intent::StopFolder>(&intent)) {
+        co_return co_await operations.stopFolder(stopped->folder);
+    } else if (const auto* emptied = std::get_if<intent::DeleteFolderTasks>(&intent)) {
+        co_return co_await operations.deleteFolderTasks(emptied->folder);
+    } else if (std::holds_alternative<intent::ClearHistory>(intent)) {
+        operations.clearHistory();
+    } else if (const auto* limit = std::get_if<intent::SetMaxConcurrent>(&intent)) {
+        co_return co_await operations.setMaxConcurrent(limit->limit);
+    } else {
+        // What the window cannot send yet.
+        options_.log(LogLevel::Warn, std::format("the request `{}` is not handled", intentName(intent)));
     }
-    co_return;
+    co_return std::nullopt;
+}
+
+void Controller::Core::openFolderOf(Uuid id) {
+    const DownloadTask* task = downloads_->task(id);
+    if (!task) task = downloads_->historyTask(id);
+    if (!task) return;
+    // Not waited for: a folder on a share can take long, and the intents after this one are not to wait for it.
+    asio::co_spawn(engine_.executor(), openFolder(saveDirectory(downloads_->config(), *task), shared_from_this()),
+                   rethrow);
+}
+
+asio::awaitable<void> Controller::Core::openFolder(std::filesystem::path folder, std::shared_ptr<Core> /*self*/) {
+    // The coroutine can begin after close() has ended.
+    if (stopped_.isSet()) co_return;
+    try {
+        const bool opened = co_await stopped_.after(engine_.files().run(
+                [open = options_.open_folder, folder] { return isDirectory(folder) && open(folder); }));
+        if (!opened) options_.sink(ui_event::Noticed{.notice = notice::OpenFailed{.path = pathText(folder)}});
+    } catch (const Stopped&) {
+        co_return;
+    }
 }
 
 asio::awaitable<void> Controller::Core::close() {
@@ -195,8 +259,11 @@ asio::awaitable<void> Controller::Core::build() {
         co_await loadTranslator(language);
         if (closing_) co_return;
     }
-    Snapshot snapshot =
-            buildSnapshot(*downloads_, {.focus = focus_, .translator = translator_, .now = options_.now()}, counts_);
+    const SnapshotInput input{.focus = focus_,
+                              .undo_batches = operations_->undoBatches(),
+                              .translator = translator_,
+                              .now = options_.now()};
+    Snapshot snapshot = buildSnapshot(*downloads_, input, counts_);
     state_.active = snapshot.active;
     state_.last_end = std::chrono::steady_clock::now();
     if (last_ && *last_ == snapshot) co_return;

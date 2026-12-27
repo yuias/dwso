@@ -252,7 +252,9 @@ catch_discover_tests(dwso_engine_tests)
 add_executable(dwso_session_tests
     session/controller_test.cpp
     session/publish_rule_test.cpp
+    session/queue_operations_test.cpp
     session/snapshot_builder_test.cpp
+    session/url_source_test.cpp
 )
 target_include_directories(dwso_session_tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
 target_link_libraries(dwso_session_tests PRIVATE dwso_session Catch2::Catch2WithMain)

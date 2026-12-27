@@ -50,7 +50,8 @@ public:
     // Does not wait. The intents are run in the order in which they are sent. Does nothing after stop().
     void send(Intent intent);
     // Before Engine::shutdown. Runs the intents that were sent, for at most `stop_limit`. When it has returned, nothing
-    // of the controller uses the engine or calls a function of the options, also when an intent did not end.
+    // of the controller uses the engine or calls a function of the options, also when an intent did not end. The one
+    // exception: a folder that was asked for is still opened, when the thread for files gets to it later.
     void stop();
 
 private:

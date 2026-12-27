@@ -16,6 +16,7 @@ struct Stopped {};
 class StopFlag {
 public:
     void set() { set_ = true; }
+    bool isSet() const { return set_; }
 
     // The result of `wait`, unless the controller stopped while it was waited for. Every wait of a coroutine of the
     // session goes through here.
