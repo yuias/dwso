@@ -38,7 +38,7 @@ void iconButton(Frame& frame, ElementId id, const Rect& rect, IconName name_of_i
 float textButtonWidth(Frame& frame, std::string_view label);
 // A primary button has the accent fill.
 void textButton(Frame& frame, ElementId id, const Rect& rect, std::string_view label, bool primary = false,
-                bool enabled = true);
+                bool enabled = true, std::string tooltip = {});
 // The box is in the middle of the rectangle. It has no text; the name is what its row calls it.
 void checkBox(Frame& frame, ElementId id, const Rect& rect, bool checked, std::string_view name, bool enabled = true);
 // Places a field, draws it and registers it. Its style is set by whoever makes the look.

@@ -67,7 +67,8 @@ float textButtonWidth(Frame& frame, std::string_view label) {
     return frame.text.get(label, frame.look.body).width() + 2 * (sizes.space_5 + sizes.hairline);
 }
 
-void textButton(Frame& frame, ElementId id, const Rect& rect, std::string_view label, bool primary, bool enabled) {
+void textButton(Frame& frame, ElementId id, const Rect& rect, std::string_view label, bool primary, bool enabled,
+                std::string tooltip) {
     const tokens::Palette& p = frame.look.palette;
     const tokens::Sizes& sizes = frame.look.sizes;
     const bool pressed = enabled && frame.pressed(id);
@@ -88,8 +89,26 @@ void textButton(Frame& frame, ElementId id, const Rect& rect, std::string_view l
         frame.canvas.strokeRect(rect, border, sizes.hairline, sizes.radius_md);
     }
     text(frame, label, frame.look.body, ink, rect, Align::Center);
-    frame.add(
-            {.id = std::move(id), .rect = rect, .role = Role::Button, .name = std::string(label), .enabled = enabled});
+    if (frame.ringed(id)) {
+        if (primary) {
+            // A ring inside the accent fill would have the colour of the fill, so it goes outside.
+            const float out = sizes.hairline + sizes.focus_ring;
+            frame.canvas.strokeRect({.x = rect.x - out,
+                                     .y = rect.y - out,
+                                     .width = rect.width + 2 * out,
+                                     .height = rect.height + 2 * out},
+                                    p.accent, sizes.focus_ring, sizes.radius_md + out);
+        } else {
+            frame.canvas.strokeRect(rect, p.accent, sizes.focus_ring, sizes.radius_md);
+        }
+    }
+    frame.add({.id = std::move(id),
+               .rect = rect,
+               .role = Role::Button,
+               .name = std::string(label),
+               .enabled = enabled,
+               .tooltip = std::move(tooltip),
+               .tab_stop = enabled});
 }
 
 void checkBox(Frame& frame, ElementId id, const Rect& rect, bool checked, std::string_view name, bool enabled) {
@@ -117,12 +136,14 @@ void checkBox(Frame& frame, ElementId id, const Rect& rect, bool checked, std::s
                 {.x = box.x + line, .y = box.y + line, .width = side - 2 * line, .height = side - 2 * line},
                 enabled ? p.on_accent : p.faint);
     }
+    if (frame.ringed(id)) frame.canvas.strokeRect(box, p.accent, sizes.focus_ring, sizes.radius_sm);
     frame.add({.id = std::move(id),
                .rect = rect,
                .role = Role::CheckBox,
                .name = std::string(name),
                .enabled = enabled,
-               .selected = checked});
+               .selected = checked,
+               .tab_stop = enabled});
 }
 
 void field(Frame& frame, ElementId id, const Rect& rect, TextField& text_field, std::string_view name,
@@ -137,7 +158,8 @@ void field(Frame& frame, ElementId id, const Rect& rect, TextField& text_field, 
                .enabled = text_field.enabled(),
                .tooltip = std::move(tooltip),
                .cursor = text_field.cursor(),
-               .field = &text_field});
+               .field = &text_field,
+               .tab_stop = text_field.enabled()});
 }
 
 void progressBar(Frame& frame, const Rect& rect, std::optional<float> share, bool on_selected) {

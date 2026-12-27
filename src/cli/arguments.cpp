@@ -676,6 +676,8 @@ void appendFields(const T& command, std::string& line) {
 
 std::string_view programVersion() { return DWSO_VERSION; }
 
+std::string versionWithCommit() { return std::format("{} ({})", DWSO_VERSION, DWSO_GIT_HASH); }
+
 std::string_view commandName(const Arguments& arguments) {
     if (arguments.command) {
         return std::visit([](const auto& command) { return command.kName; }, *arguments.command);
@@ -701,8 +703,7 @@ std::expected<Arguments, ParseExit> parseArguments(std::vector<std::string> argu
     } catch (const HelpWanted& wanted) {
         return std::unexpected(helpOf(*wanted.node));
     } catch (const VersionWanted&) {
-        return std::unexpected(
-                ParseExit{.code = 0, .output = std::format("dwso {} ({})\n", DWSO_VERSION, DWSO_GIT_HASH)});
+        return std::unexpected(ParseExit{.code = 0, .output = std::format("dwso {}\n", versionWithCommit())});
     } catch (const std::exception& error) {
         std::string problem = error.what();
         // What follows `=` in an unknown option can be a credential, as in a misspelt `--header=...`.

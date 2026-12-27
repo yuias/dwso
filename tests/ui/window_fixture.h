@@ -43,7 +43,7 @@ public:
 // A main window of the size of the mock that draws into a fake canvas.
 struct WindowFixture {
     FakeWindowHost host;
-    MainWindow window{host, true};
+    MainWindow window{host, true, {.version = "1.2.3 (abcdef0)", .pipe = R"(\\.\pipe\dwso-test)"}};
     FakeCanvas canvas;
     Rect area{0, 0, 1120, 700};
 

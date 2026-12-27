@@ -255,13 +255,29 @@ TEST_CASE("Clear history needs an entry") {
     CHECK_FALSE(c.can(ClearHistory));
 }
 
-TEST_CASE("What asks in a dialog or opens the settings is off") {
+TEST_CASE("What opens the settings or a dialog that the window does not have is off") {
     Commands c;
     c.select({5});
-    for (const Command command :
-         {AddDialog, NewFolder, OpenSettings, Edit, Delete, Shortcuts, About, DeleteFolderTasks}) {
-        CHECK_FALSE(c.can(command));
-    }
+    for (const Command command : {AddDialog, NewFolder, OpenSettings, Edit}) CHECK_FALSE(c.can(command));
+}
+
+TEST_CASE("Delete needs a selected row of a folder") {
+    Commands c;
+    CHECK_FALSE(c.can(Delete));
+    c.select({5});
+    CHECK_FALSE(run(Delete, c.state, c.snapshot, c.host));
+
+    c.state.showHistory();
+    c.perform(SelectAll);
+    CHECK_FALSE(c.can(Delete));
+}
+
+TEST_CASE("Delete all needs a download in the folder") {
+    Commands c;
+    CHECK_FALSE(runIn("k2", DeleteFolderTasks, c.state, c.snapshot, c.host));
+    c.snapshot = emptyMockSnapshot();
+    CHECK_FALSE(c.can(DeleteFolderTasks));
+    CHECK_FALSE(canRunIn("k2", DeleteFolderTasks, c.snapshot));
 }
 
 TEST_CASE("A row that is gone since it was selected is neither a target nor the reference") {

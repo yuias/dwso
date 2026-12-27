@@ -203,8 +203,11 @@ dwso_configure_target(dwso_fields_screen)
 add_executable(dwso_ui_tests
     ui/bars_test.cpp
     ui/command_test.cpp
+    ui/delete_dialog_test.cpp
     ui/details_test.cpp
+    ui/dialog_test.cpp
     ui/frame_test.cpp
+    ui/info_dialog_test.cpp
     ui/keys_test.cpp
     ui/layout_test.cpp
     ui/list_test.cpp

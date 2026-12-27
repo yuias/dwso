@@ -22,6 +22,7 @@ struct WindowModeContext {
     ControlPipe& pipe;
     TakeWriterLock take_writer_lock;
     std::string version{};
+    std::string about_version{};  // of About, which also names the commit
     uint32_t pid = 0;
     AppLog& log;
     // Where an error is told while the process has its console, which it gives up once the window is there.

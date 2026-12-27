@@ -91,11 +91,11 @@ bool canRun(Command command, const ViewState& state, const Snapshot& snapshot) {
         case Command::AddDialog:
         case Command::NewFolder:
         case Command::OpenSettings:
-        case Command::Edit:
-        case Command::Delete:
+        case Command::Edit: return false;
         case Command::Shortcuts:
-        case Command::About:
-        case Command::DeleteFolderTasks: return false;
+        case Command::About: return true;
+        case Command::Delete: return in_folder && anySelected(rows(), selection);
+        case Command::DeleteFolderTasks: return in_folder && !rows().empty();
         // Links need a folder to go to, and there is none before the first snapshot.
         case Command::Paste: return !state.folder.empty();
         // Resume and pause all do nothing where nothing matches, and are not refused.
@@ -221,7 +221,8 @@ bool canRunIn(const std::string& folder, Command command, const Snapshot& snapsh
             return std::ranges::any_of(found->rows,
                                        [](const Row& row) { return row.status == DownloadStatus::Pending; });
         case Command::StopFolder: return std::ranges::any_of(found->rows, &Row::in_flight);
-        // Each of the others needs a dialog or the settings, which the window does not have yet.
+        case Command::DeleteFolderTasks: return !found->rows.empty();
+        // New folder needs the settings, which the window does not have yet.
         default: return false;
     }
 }

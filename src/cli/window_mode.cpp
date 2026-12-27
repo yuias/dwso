@@ -88,6 +88,7 @@ struct WindowRun {
     const ConfigDir& config_dir;
     AppLog& log;
     std::optional<uint32_t> frames;
+    const ProgramInfo& program;
     QuitRelay& quit;
     std::string& selected_folder;  // of the engine thread
     ErrorSink& sink;
@@ -112,7 +113,7 @@ std::optional<std::string> showWindow(const WindowRun& run) {
     run.sink = detachConsole();
     run.log.write(LogSeverity::Info, "console detached");
 
-    MainWindow screen(window, systemUsesDark());
+    MainWindow screen(window, systemUsesDark(), run.program);
     window.attach(screen);
     bool has_snapshot = false;
     window.setOnEvent([&screen, &has_snapshot](const UiEvent& event) {
@@ -171,6 +172,8 @@ int runWindow(WindowModeContext context) {
         context.engine.auto_start = false;  // the window does not start interrupted downloads
         context.engine.run_scripts = true;
         const ConfigDir dir = context.engine.config_dir;
+        const ProgramInfo program{.version = std::move(context.about_version),
+                                  .pipe = context.pipe_name.value_or(std::string())};
         const std::expected<int, CliError> code =
                 runHosted({.engine = std::move(context.engine),
                            .pipe_name = std::move(context.pipe_name),
@@ -198,6 +201,7 @@ int runWindow(WindowModeContext context) {
                                                         .config_dir = dir,
                                                         .log = context.log,
                                                         .frames = *frames,
+                                                        .program = program,
                                                         .quit = quit,
                                                         .selected_folder = selected_folder,
                                                         .sink = sink});

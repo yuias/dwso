@@ -18,6 +18,11 @@ struct Rect {
     bool operator==(const Rect&) const = default;
 };
 
+struct Size {
+    float width = 0;
+    float height = 0;
+};
+
 // The right and lower edges belong to what follows.
 constexpr bool contains(const Rect& rect, Point point) {
     return point.x >= rect.x && point.x < rect.x + rect.width && point.y >= rect.y && point.y < rect.y + rect.height;

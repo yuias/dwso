@@ -287,6 +287,8 @@ std::expected<Arguments, ParseExit> parseArguments(std::vector<std::string> argu
 
 // The number of this program, as the daemon reports it.
 std::string_view programVersion();
+// The number and the commit, as `--version` prints them after the name.
+std::string versionWithCommit();
 
 // The words of the command, such as `config set`. Without one: `headless`, `tui` or `window`.
 std::string_view commandName(const Arguments& arguments);

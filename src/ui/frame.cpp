@@ -60,8 +60,22 @@ void Pointer::cancel() {
 
 void Frame::add(Element element) {
     if (!clips_.empty()) {
+        if (element.tab_stop) {
+            element.whole = element.rect;
+            // The clip of a scroll area lies inside its view. The innermost one was registered last. Edges that are the
+            // same can differ in the last bit after intersect().
+            const Rect& clip = clips_.back();
+            for (const ScrollArea& area : std::views::reverse(scrolls_)) {
+                const Rect both = intersect(area.view, clip);
+                if (clip.width - both.width < 0.5F && clip.height - both.height < 0.5F) {
+                    element.scroll_area = area.id;
+                    break;
+                }
+            }
+        }
         element.rect = intersect(element.rect, clips_.back());
-        if (element.rect.width <= 0 || element.rect.height <= 0) return;
+        // A tab stop that is not seen at all stays, without a place that the pointer finds.
+        if ((element.rect.width <= 0 || element.rect.height <= 0) && !element.scroll_area) return;
     }
     elements_.push_back(std::move(element));
 }

@@ -11,6 +11,8 @@
 #include "contract/event.h"
 #include "contract/snapshot.h"
 #include "ui/command.h"
+#include "ui/dialog.h"
+#include "ui/dialogs/info.h"
 #include "ui/frame.h"
 #include "ui/layout.h"
 #include "ui/look.h"
@@ -28,11 +30,13 @@ namespace dwso {
 class MainWindow final : public Screen {
 public:
     // Draws an empty window until the first snapshot.
-    MainWindow(WindowHost& host, bool system_dark);
+    MainWindow(WindowHost& host, bool system_dark, ProgramInfo program);
 
     void onEvent(const UiEvent& event);
     // Of the last frame, from below to above; for tests.
     std::span<const Element> elements() const { return elements_; }
+    // Opens a dialog above what is open. Only after the first snapshot, which has the texts.
+    void pushDialog(std::unique_ptr<Dialog> dialog);
     // A drag from another program is over the window, and then is not.
     void dragOver(Point at);
     void dragLeave();
@@ -68,7 +72,13 @@ private:
         float width = 0;  // of a column, when it was taken
     };
 
-    // Where a layer of the last frame begins: the window with the title bar, and above it an open menu.
+    struct OpenDialog {
+        std::unique_ptr<Dialog> dialog;
+        DialogFocus focus{};
+        size_t default_button = 0;  // of the last frame
+    };
+
+    // Where a layer of the last frame begins: the window with the title bar, and above it each dialog, or an open menu.
     struct Layer {
         size_t elements = 0;
         size_t scrolls = 0;
@@ -112,6 +122,19 @@ private:
     // Closes the menu and does what was chosen in it.
     void finishMenu(const MenuChoice& choice);
     bool keyDownInMenu(const KeyEvent& event);
+    // The dialog of a command that asks or tells something; `folder` is that of the menu of a folder.
+    void openDialog(Command command, std::optional<std::string> folder = {});
+    // Closes a dialog and those above it.
+    void closeDialogs(size_t from);
+    DialogContext dialogContext();
+    bool keyDownInDialog(const KeyEvent& event);
+    // Tab inside the highest dialog.
+    void moveDialogFocus(bool back);
+    // Scrolls so that what the highest dialog has in focus is seen.
+    void revealDialogFocus();
+    void clickDialog(const ElementId& id);
+    // Gives the field that the highest dialog has in focus the keys, as far as the window is in use.
+    void focusDialogField();
     // After an action: the keys are not left on something that is gone, and the core knows the focused row.
     void settle();
     void startDrag(const Element& element, Point at);
@@ -123,6 +146,8 @@ private:
 
     WindowHost& host_;
     bool system_dark_;
+    ProgramInfo program_;
+    uint64_t requests_ = 0;
     std::shared_ptr<const Snapshot> snapshot_;
     Look look_;
     std::optional<FontChoice> fonts_;  // what the text system was last given
@@ -138,6 +163,7 @@ private:
     std::vector<Layer> layers_{Layer{}};
     Rect area_{};  // of the window
 
+    std::vector<OpenDialog> dialogs_;
     std::optional<Menu> menu_;
     // Of a menu that a key opened: the next frame puts it below this element.
     std::optional<ElementId> menu_anchor_;

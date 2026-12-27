@@ -47,6 +47,12 @@ struct Element {
     std::string tooltip{};
     CursorKind cursor = CursorKind::Arrow;
     TextField* field = nullptr;
+    // A stop of Tab in a dialog.
+    bool tab_stop = false;
+    // Of a tab stop in a scroll area, filled in by Frame: where it is before it is cut, and the area, so that the focus
+    // can bring it into view.
+    Rect whole{};
+    std::optional<ElementId> scroll_area{};
 };
 
 // The upmost element at a point that the pointer can use; null where there is none. All three functions take elements
@@ -96,6 +102,9 @@ public:
     bool covered = false;
     bool hovered(const ElementId& id) const { return !covered && pointer.hovered == id; }
     bool pressed(const ElementId& id) const { return !covered && pointer.pressed == id; }
+    // The control that shows the ring of the focus.
+    std::optional<ElementId> ring{};
+    bool ringed(const ElementId& id) const { return ring == id; }
 
     std::span<const Element> elements() const { return elements_; }
     std::span<const ScrollArea> scrolls() const { return scrolls_; }

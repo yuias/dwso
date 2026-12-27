@@ -146,6 +146,7 @@ int runTheWindow(const ConfigDir& dir, AppLog& log) {
                       .pipe = pipe,
                       .take_writer_lock = writerLockOf(dir),
                       .version = std::string(programVersion()),
+                      .about_version = versionWithCommit(),
                       .pid = GetCurrentProcessId(),
                       .log = log,
                       .sink = g_sink});

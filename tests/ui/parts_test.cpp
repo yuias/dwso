@@ -23,6 +23,20 @@ TEST_CASE("A disabled icon button is faint, shows no hover and keeps its name") 
     CHECK(f.frame.elements()[0].tooltip == "Delete");
 }
 
+TEST_CASE("The ring of a primary button lies outside it, and of another one inside") {
+    FrameFixture f;
+    const auto ringOf = [&f](bool primary) {
+        f.canvas.calls.clear();
+        f.frame.ring = kId;
+        parts::textButton(f.frame, kId, {10, 10, 80, 32}, "OK", primary);
+        const std::vector<DrawCall> strokes = f.callsOf(DrawCall::Type::Stroke);
+        return strokes.back();
+    };
+    CHECK(ringOf(true).rect == Rect{7, 7, 86, 38});
+    CHECK(ringOf(false).rect == Rect{10, 10, 80, 32});
+    CHECK(ringOf(false).color == f.look.palette.accent);
+}
+
 TEST_CASE("A cut text has its whole as a tooltip, and one that fits has none") {
     FrameFixture f;
     parts::tippedText(f.frame, kId, "name", f.look.body, f.look.palette.text, {10, 20, 100, 30});

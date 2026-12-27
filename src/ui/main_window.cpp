@@ -8,6 +8,7 @@
 
 #include "contract/notice.h"
 #include "contract/translator.h"
+#include "ui/dialogs/delete.h"
 #include "ui/keys.h"
 #include "ui/parts.h"
 #include "ui/text_field.h"
@@ -29,8 +30,8 @@ constexpr float kCursorHeight = 20;
 
 }  // namespace
 
-MainWindow::MainWindow(WindowHost& host, bool system_dark)
-    : host_(host), system_dark_(system_dark), text_(host.textSystem()), state_(host) {
+MainWindow::MainWindow(WindowHost& host, bool system_dark, ProgramInfo program)
+    : host_(host), system_dark_(system_dark), program_(std::move(program)), text_(host.textSystem()), state_(host) {
     // Rows that the search hides leave the selection.
     state_.search.setOnChange([this] {
         reconcileSelection();
@@ -43,18 +44,25 @@ MainWindow::MainWindow(WindowHost& host, bool system_dark)
 void MainWindow::onEvent(const UiEvent& event) {
     if (const auto* changed = std::get_if<ui_event::SnapshotChanged>(&event)) {
         takeSnapshot(changed->snapshot);
-    } else if (const auto* noticed = std::get_if<ui_event::Noticed>(&event)) {
-        state_.notice = noticed->notice;
-        // A limit that was refused makes no new snapshot, so the box must not go on showing it.
-        if (std::holds_alternative<notice::Failed>(noticed->notice) && state_.sent_limit) {
-            state_.sent_limit.reset();
-            if (snapshot_ && !state_.limit_box.focused()) restoreLimit(state_, *snapshot_);
-        }
     } else if (std::holds_alternative<ui_event::Quit>(event)) {
         host_.closeWindow();
         return;
     } else {
-        return;
+        if (const auto* noticed = std::get_if<ui_event::Noticed>(&event)) {
+            state_.notice = noticed->notice;
+            // A limit that was refused makes no new snapshot, so the box must not go on showing it.
+            if (std::holds_alternative<notice::Failed>(noticed->notice) && state_.sent_limit) {
+                state_.sent_limit.reset();
+                if (snapshot_ && !state_.limit_box.focused()) restoreLimit(state_, *snapshot_);
+            }
+        }
+        for (size_t i = 0; i < dialogs_.size(); ++i) {
+            DialogContext context = dialogContext();
+            if (dialogs_[i].dialog->onEvent(event, context) == After::Close) {
+                closeDialogs(i);
+                break;
+            }
+        }
     }
     host_.requestRedraw();
 }
@@ -88,6 +96,12 @@ void MainWindow::takeSnapshot(std::shared_ptr<const Snapshot> snapshot) {
     }
     reconcileSelection();
     reportFocus();
+    for (size_t i = 0; i < dialogs_.size(); ++i) {
+        if (dialogs_[i].dialog->onSnapshot(*snapshot_) == After::Close) {
+            closeDialogs(i);
+            break;
+        }
+    }
 }
 
 void MainWindow::reconcileSelection() {
@@ -115,6 +129,7 @@ void MainWindow::makeCurrentLook(bool fonts_changed) {
     fitLines();
     state_.search.setStyle(look_.body);
     state_.limit_box.setStyle(look_.body);
+    for (const OpenDialog& open : dialogs_) open.dialog->setStyle(look_);
     host_.requestRedraw();
 }
 
@@ -128,7 +143,7 @@ void MainWindow::fitLines() {
     tokens::Sizes& sizes = look_.sizes;
     for (float* height : {&sizes.menu_bar_height, &sizes.menu_bar_item_height, &sizes.control_height, &sizes.row_height,
                           &sizes.header_height, &sizes.summary_height, &sizes.status_bar_height, &sizes.tab_height,
-                          &sizes.menu_item_height, &sizes.dialog_button_height}) {
+                          &sizes.menu_item_height, &sizes.dialog_button_height, &sizes.leading_md}) {
         *height = std::max(*height, line);
     }
     // The title of a dialog has the height of its fields.
@@ -154,7 +169,7 @@ void MainWindow::draw(Canvas& canvas, Rect window) {
     canvas.fillRect(window, p.frame);
     regions_ = regions(window, state_.panes, look_.sizes);
     title_zones_ = titleZonesOf(regions_.menu_bar, look_.sizes);
-    frame.covered = menu_.has_value();
+    frame.covered = menu_.has_value() || !dialogs_.empty();
 
     if (snapshot_) {
         title_zones_ = titleZonesOf(regions_.menu_bar, look_.sizes, menuBarLabels(frame));
@@ -177,10 +192,28 @@ void MainWindow::draw(Canvas& canvas, Rect window) {
         }
     }
     drawTitle(frame, title_zones_, shell_);
-    const bool faint = !shell_.active;
+    const bool faint = !shell_.active || !dialogs_.empty();
     if (!menu_) drawMenuBar(frame, title_zones_.items, std::nullopt, faint);
 
+    const float bar = regions_.menu_bar.height;
+    const Rect below_title{.x = window.x, .y = window.y + bar, .width = window.width, .height = window.height - bar};
     layers_.assign(1, Layer{});
+    bool reveal = false;
+    for (size_t i = 0; i < dialogs_.size(); ++i) {
+        OpenDialog& open = dialogs_[i];
+        layers_.push_back({.elements = frame.elements().size(), .scrolls = frame.scrolls().size()});
+        frame.covered = i + 1 < dialogs_.size();
+        frame.add({.id = {.kind = "beside"}, .rect = window, .role = Role::Pane, .name = "Beside"});
+        if (const std::optional<ElementId> wanted = open.dialog->takeFocus()) {
+            open.focus = {.id = wanted};
+            reveal = true;
+        }
+        frame.ring = open.focus.ring ? open.focus.id : std::nullopt;
+        open.default_button = drawDialog(frame, below_title, *open.dialog);
+    }
+    frame.ring.reset();
+    // With a dialog open this part of the bar moves the window.
+    if (!dialogs_.empty()) title_zones_.items.clear();
     if (menu_) {
         layers_.push_back({.elements = frame.elements().size(), .scrolls = frame.scrolls().size()});
         frame.covered = false;
@@ -196,12 +229,12 @@ void MainWindow::draw(Canvas& canvas, Rect window) {
             }
             menu_anchor_.reset();
         }
-        const float bar = regions_.menu_bar.height;
-        drawMenu(frame, {.x = window.x, .y = window.y + bar, .width = window.width, .height = window.height - bar},
-                 title_zones_.items, *menu_);
+        drawMenu(frame, below_title, title_zones_.items, *menu_);
     }
     elements_ = frame.takeElements();
     scrolls_ = frame.takeScrolls();
+    focusDialogField();
+    if (reveal) revealDialogFocus();
 
     // What is under a pointer that rests can have moved.
     if (pointer_at_ && !drag_) {
@@ -352,7 +385,9 @@ void MainWindow::finishMenu(const MenuChoice& choice) {
         changeFolder(*choice.move_to, state_, *snapshot_, host_);
     } else if (choice.command) {
         if (const auto* folder = std::get_if<FolderMenu>(&kind)) {
-            runIn(folder->folder, *choice.command, state_, *snapshot_, host_);
+            if (!runIn(folder->folder, *choice.command, state_, *snapshot_, host_)) {
+                openDialog(*choice.command, folder->folder);
+            }
         } else {
             runCommand(*choice.command);
         }
@@ -361,12 +396,163 @@ void MainWindow::finishMenu(const MenuChoice& choice) {
 }
 
 void MainWindow::menuKey() {
-    if (!snapshot_) return;
+    if (!snapshot_ || !dialogs_.empty()) return;
     if (menu_) {
         closeMenu();
     } else {
         openMenu(MenuBarItem::File, {}, true);
     }
+}
+
+void MainWindow::openDialog(Command command, std::optional<std::string> folder) {
+    if (!snapshot_) return;
+    switch (command) {
+        case Command::Shortcuts: pushDialog(std::make_unique<ShortcutsDialog>()); break;
+        case Command::About: pushDialog(std::make_unique<AboutDialog>(program_)); break;
+        case Command::Delete: {
+            std::vector<DeleteEntry> entries;
+            for (const Row* row : shownRows(*snapshot_, state_)) {
+                if (!state_.selection.contains(row->id)) continue;
+                entries.push_back({.id = row->id, .name = row->name, .status = row->shownStatus()});
+            }
+            pushDialog(std::make_unique<DeleteDialog>(std::move(entries)));
+            break;
+        }
+        case Command::DeleteFolderTasks:
+            pushDialog(std::make_unique<DeleteAllDialog>(folder.value_or(state_.folder)));
+            break;
+        // The others cannot run yet.
+        default: break;
+    }
+}
+
+void MainWindow::pushDialog(std::unique_ptr<Dialog> dialog) {
+    closeMenu();
+    // The field is left as a click elsewhere leaves it.
+    focusField(nullptr);
+    settle();
+    pointer_.cancel();
+    right_pressed_.reset();
+    drag_.reset();
+    tooltip_.reset();
+    state_.drop.reset();
+    dialog->setStyle(look_);
+    dialogs_.push_back({.dialog = std::move(dialog)});
+    // Empty until it is drawn: nothing below the dialog is reached meanwhile, and Enter confirms nothing unseen.
+    layers_.push_back({.elements = elements_.size(), .scrolls = scrolls_.size()});
+    host_.requestRedraw();
+}
+
+void MainWindow::closeDialogs(size_t from) {
+    // With a dialog open only a field of one has the focus. It goes before the field does.
+    focusField(nullptr, false);
+    // Their elements point into the dialogs.
+    layers_.resize(from + 2);
+    clearTopLayer();
+    layers_.pop_back();
+    dialogs_.erase(dialogs_.begin() + static_cast<std::ptrdiff_t>(from), dialogs_.end());
+}
+
+DialogContext MainWindow::dialogContext() { return {.snapshot = *snapshot_, .host = host_, .requests = requests_}; }
+
+void MainWindow::focusDialogField() {
+    if (dialogs_.empty() || !shell_.active) return;
+    TextField* field = nullptr;
+    if (const std::optional<ElementId>& id = dialogs_.back().focus.id) {
+        const Element* const element = findElement(topElements(), *id);
+        if (element != nullptr && element->enabled) field = element->field;
+    }
+    if (field == field_) return;
+    focusField(field);
+    host_.requestRedraw();
+}
+
+void MainWindow::moveDialogFocus(bool back) {
+    std::vector<const Element*> stops;
+    for (const Element& element : topElements()) {
+        if (element.tab_stop && element.enabled) stops.push_back(&element);
+    }
+    if (stops.empty()) return;
+    DialogFocus& focus = dialogs_.back().focus;
+    size_t at = back ? stops.size() - 1 : 0;
+    for (size_t i = 0; i < stops.size(); ++i) {
+        if (focus.id == stops[i]->id) at = (i + (back ? stops.size() - 1 : 1)) % stops.size();
+    }
+    focus = {.id = stops[at]->id, .ring = true};
+    focusField(stops[at]->field);
+    revealDialogFocus();
+    host_.requestRedraw();
+}
+
+void MainWindow::revealDialogFocus() {
+    const std::optional<ElementId>& id = dialogs_.back().focus.id;
+    const Element* const element = id ? findElement(topElements(), *id) : nullptr;
+    if (element == nullptr || !element->scroll_area) return;
+    const auto area = std::ranges::find(topScrolls(), *element->scroll_area, &ScrollArea::id);
+    if (area == topScrolls().end()) return;
+    float move = 0;
+    const float below = element->whole.y + element->whole.height - (area->view.y + area->view.height);
+    const float above = element->whole.y - area->view.y;
+    // The top counts where the element is higher than the view.
+    if (below > 0) move = std::min(below, above);
+    if (above < 0) move = above;
+    if (move == 0) return;
+    area->state->y += move;
+    clampScroll(*area);
+    host_.requestRedraw();
+}
+
+void MainWindow::clickDialog(const ElementId& id) {
+    if (id.kind == "beside") return;
+    const size_t top = dialogs_.size() - 1;
+    DialogContext context = dialogContext();
+    After after = After::Stay;
+    if (id.kind == "dialog-close") {
+        after = After::Close;
+    } else if (id.kind == "button") {
+        after = dialogs_[top].dialog->press(static_cast<size_t>(std::stoul(id.key)), context);
+    } else {
+        dialogs_[top].dialog->click(id, context);
+    }
+    if (after == After::Close) closeDialogs(top);
+    host_.requestRedraw();
+}
+
+bool MainWindow::keyDownInDialog(const KeyEvent& event) {
+    if (field_ != nullptr && field_->keyDown(event)) return true;
+    OpenDialog& top = dialogs_.back();
+    DialogContext context = dialogContext();
+    if (top.dialog->key(event, top.focus.id, context)) {
+        host_.requestRedraw();
+        return true;
+    }
+    // Alt+F4 and Alt+Space are for Windows. A key that nothing here uses reaches nothing below the dialog either.
+    if (event.alt || event.ctrl) return false;
+    if (event.key == Key::Tab) {
+        moveDialogFocus(event.shift);
+        return true;
+    }
+    if (event.shift) return false;
+    if (event.key == Key::Escape) {
+        if (!event.repeat) closeDialogs(dialogs_.size() - 1);
+        return true;
+    }
+    if (event.key != Key::Enter && event.key != Key::Space) return false;
+
+    // The control with the ring, unless it is a text field.
+    if (top.focus.ring && top.focus.id) {
+        const Element* const element = findElement(topElements(), *top.focus.id);
+        if (element != nullptr && element->field == nullptr && element->enabled) {
+            if (!event.repeat) clickDialog(ElementId(element->id));
+            return true;
+        }
+    }
+    // A field gets the character of Space.
+    if (event.key == Key::Space) return false;
+    const ElementId button{.kind = "button", .key = std::to_string(top.default_button)};
+    const Element* const element = findElement(topElements(), button);
+    if (element != nullptr && element->enabled && !event.repeat) clickDialog(button);
+    return true;
 }
 
 bool MainWindow::keyDownInMenu(const KeyEvent& event) {
@@ -432,6 +618,27 @@ void MainWindow::pointerDown(Button button, const PointerEvent& event) {
         }
         pointer_.press(topElements(), at);
         if (element != nullptr && element->role == Role::ScrollBar) startDrag(*element, at);
+        return;
+    }
+    if (!dialogs_.empty()) {
+        if (button == Button::Right) {
+            right_pressed_.reset();
+            return;
+        }
+        const bool scroll_bar = element != nullptr && element->role == Role::ScrollBar;
+        TextField* const pressed = element != nullptr && element->enabled ? element->field : nullptr;
+        // A press moves the focus to what it is on, without a ring; a scroll bar leaves it.
+        if (!scroll_bar) {
+            DialogFocus& focus = dialogs_.back().focus;
+            focus = {};
+            if (element != nullptr && element->enabled && (element->tab_stop || pressed != nullptr)) {
+                focus.id = element->id;
+            }
+            focusField(pressed);
+        }
+        pointer_.press(topElements(), at);
+        if (pressed != nullptr) pressed->pointerDown(event);
+        if (scroll_bar) startDrag(*element, at);
         return;
     }
     // A new number replaces the old one, so the press that enters the limit box selects all of it.
@@ -555,6 +762,10 @@ void MainWindow::pointerUp(Button button, Point at) {
         }
         return;
     }
+    if (!dialogs_.empty()) {
+        clickDialog(*clicked);
+        return;
+    }
     if (clicked->kind == "menu-bar") {
         openMenu(static_cast<MenuBarItem>(clicked->key.front() - '0'), {}, false);
         return;
@@ -573,8 +784,13 @@ void MainWindow::pointerUp(Button button, Point at) {
 
 void MainWindow::runCommand(Command command) {
     const Snapshot nothing;
-    // Of what the window carries out itself, only Quit can run so far.
-    if (!run(command, state_, snapshot_ ? *snapshot_ : nothing, host_)) host_.closeWindow();
+    if (!run(command, state_, snapshot_ ? *snapshot_ : nothing, host_)) {
+        if (command == Command::Quit) {
+            host_.closeWindow();
+        } else {
+            openDialog(command);
+        }
+    }
     settle();
     host_.requestRedraw();
 }
@@ -609,6 +825,7 @@ bool MainWindow::keyDown(const KeyEvent& event) {
     tooltip_.reset();
     // The keys of a menu come before those of a field.
     if (menu_) return keyDownInMenu(event);
+    if (!dialogs_.empty()) return keyDownInDialog(event);
     if (event.key == Key::F10 && !event.shift && !event.ctrl && !event.alt) {
         if (!event.repeat) menuKey();
         return true;
@@ -728,6 +945,8 @@ void MainWindow::setShellState(const ShellState& state) {
         focusField(nullptr, false);
         tooltip_.reset();
     }
+    // At once, so that what was copied in another program can be pasted into a dialog.
+    focusDialogField();
     host_.requestRedraw();
 }
 
@@ -745,6 +964,8 @@ std::optional<std::chrono::milliseconds> MainWindow::untilNextFrame() const {
 
 void MainWindow::dragOver(Point at) {
     closeMenu();
+    // Nothing is dropped while a dialog is open.
+    if (!dialogs_.empty()) return;
     const Element* const element = elementAt(topElements(), at);
     const bool on_row = element != nullptr && element->id.kind == "folder";
     const DropTarget target{.folder = on_row ? element->id.key : state_.folder, .on_row = on_row};

@@ -214,6 +214,7 @@ struct Shot {
     enum class Drag { None, Row, List };
     // The menus of the bar, in their order, then those of a right click.
     enum class Popup { File, Edit, View, Run, Help, Row, Folder, History };
+    enum class Dialog { Delete, DeleteAll, Shortcuts, About };
 
     std::string_view state{};  // of the name after the theme; empty for the default state
     bool compact = false;
@@ -223,6 +224,7 @@ struct Shot {
     Drag drag = Drag::None;
     std::optional<Notice> notice{};
     std::optional<Popup> menu{};
+    std::optional<Dialog> dialog{};
 };
 
 // Where the page puts its menus of a right click.
@@ -236,7 +238,8 @@ void writeShot(const Shot& shot, bool dark, const Options& options, DWriteTextSy
     const auto pixels = [&](float length) { return static_cast<UINT>(std::lround(length * options.dpi / 96)); };
     const wil::com_ptr<ID2D1Bitmap1> bitmap = canvas.createBitmap(pixels(kShotWidth), pixels(kShotHeight));
     PictureHost host(text);
-    MainWindow window(host, dark);
+    // What the page shows in About.
+    MainWindow window(host, dark, {.version = "0.1.3 (3f9c2ab)", .pipe = R"(\\.\pipe\dwso-8c41a07de3b295f6)"});
     const auto draw = [&] {
         canvas.beginDraw(bitmap.get(), options.dpi, kSheetColor);
         window.draw(canvas, {.x = 0, .y = 0, .width = kShotWidth, .height = kShotHeight});
@@ -247,9 +250,9 @@ void writeShot(const Shot& shot, bool dark, const Options& options, DWriteTextSy
         if (element == nullptr) throw std::runtime_error(std::format("no element {} {}", id.kind, id.key));
         return Point{.x = element->rect.x + element->rect.width / 2, .y = element->rect.y + element->rect.height / 2};
     };
-    const auto click = [&](const ElementId& id) {
+    const auto click = [&](const ElementId& id, bool ctrl = false) {
         const Point at = centreOf(id);
-        window.pointerDown(Button::Left, {.position = at, .shift = false, .click_count = 1});
+        window.pointerDown(Button::Left, {.position = at, .shift = false, .click_count = 1, .ctrl = ctrl});
         window.pointerUp(Button::Left, at);
         draw();
     };
@@ -294,6 +297,25 @@ void writeShot(const Shot& shot, bool dark, const Options& options, DWriteTextSy
         window.pointerMove(centreOf({.kind = "menu", .key = "4"}));
         draw();
     }
+    if (shot.dialog == Shot::Dialog::Delete) {
+        // The three that the page selects, ending on the one whose details it shows.
+        const std::vector<Row> rows = mockSnapshot().folders.front().rows;
+        click({.kind = "row", .key = rows[4].id.text()});
+        click({.kind = "row", .key = rows[5].id.text()}, true);
+        click({.kind = "row", .key = rows[6].id.text()}, true);
+        window.keyDown({.key = Key::Delete, .shift = false, .ctrl = false, .alt = false});
+    } else if (shot.dialog == Shot::Dialog::DeleteAll) {
+        const Point at = centreOf({.kind = "folder", .key = first_folder});
+        window.pointerDown(Button::Right, {.position = at, .shift = false, .click_count = 1});
+        window.pointerUp(Button::Right, at);
+        draw();
+        click({.kind = "menu", .key = "5"});
+    } else if (shot.dialog == Shot::Dialog::Shortcuts) {
+        window.keyDown({.key = Key::F1, .shift = false, .ctrl = false, .alt = false});
+    } else if (shot.dialog == Shot::Dialog::About) {
+        click({.kind = "menu-bar", .key = "4"});
+        click({.kind = "menu", .key = "1"});
+    }
     window.pointerLeave();
     // A second frame, because the log takes its place from the one before.
     draw();
@@ -305,7 +327,7 @@ void writeShot(const Shot& shot, bool dark, const Options& options, DWriteTextSy
 }
 
 void writeShots(const Options& options) {
-    const std::array<Shot, 19> shots{
+    const std::array<Shot, 23> shots{
             Shot{},
             {.state = "density-compact", .compact = true},
             {.state = "view-history", .view = Shot::View::History},
@@ -324,7 +346,11 @@ void writeShots(const Options& options) {
             {.state = "menu-help", .menu = Shot::Popup::Help},
             {.state = "menu-row", .menu = Shot::Popup::Row},
             {.state = "menu-folder", .menu = Shot::Popup::Folder},
-            {.state = "menu-history", .menu = Shot::Popup::History}};
+            {.state = "menu-history", .menu = Shot::Popup::History},
+            {.state = "dialog-delete", .dialog = Shot::Dialog::Delete},
+            {.state = "dialog-delete-folder-tasks", .dialog = Shot::Dialog::DeleteAll},
+            {.state = "dialog-shortcuts", .dialog = Shot::Dialog::Shortcuts},
+            {.state = "dialog-about", .dialog = Shot::Dialog::About}};
     std::filesystem::create_directories(options.shots);
     DWriteTextSystem text;
     D2DCanvas canvas(Renderer::Software);
@@ -510,7 +536,8 @@ void runMain(Renderer renderer) {
     window.emplace(L"dwso UI trial",
                    SIZE{.cx = static_cast<LONG>(sizes.page_width), .cy = static_cast<LONG>(sizes.page_height)},
                    renderer, std::move(services), Caption::Own);
-    MainWindow screen(*window, systemUsesDark());
+    // The trial serves no pipe.
+    MainWindow screen(*window, systemUsesDark(), {.version = "trial"});
     window->attach(screen);
     window->setOnEvent([&screen](const UiEvent& event) { screen.onEvent(event); });
     screen.onEvent(changed());
