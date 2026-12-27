@@ -1,6 +1,7 @@
 add_library(dwso_script STATIC
     events.cpp
+    filter.cpp
 )
 target_include_directories(dwso_script PUBLIC "${PROJECT_SOURCE_DIR}/src")
-target_link_libraries(dwso_script PUBLIC dwso_model PRIVATE glaze::glaze)
+target_link_libraries(dwso_script PUBLIC dwso_model PRIVATE glaze::glaze re2::re2)
 dwso_configure_target(dwso_script)
