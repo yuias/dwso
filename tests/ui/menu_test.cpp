@@ -173,7 +173,7 @@ TEST_CASE("Right and Left change the menu of the bar, and open and close the sub
     f.key(Key::Right);
     REQUIRE(f.linesOf("menu").front() == "Undo");
     f.key(Key::Home);
-    for (int i = 0; i < 3; ++i) f.key(Key::Down);  // past what is off, to Change folder
+    for (int i = 0; i < 4; ++i) f.key(Key::Down);  // to Change folder
     f.key(Key::Right);
     CHECK(f.linesOf("submenu") == std::vector<std::string>{"Movies", "Music", "default"});
     f.key(Key::Left);
@@ -200,10 +200,9 @@ TEST_CASE("A folder of the submenu is the one that was drawn, also when the fold
 
 TEST_CASE("Enter after F10 runs the first entry that is on") {
     WindowFixture f(mockSnapshot());
-    f.host.urls = PastedData{.text = "https://example.com/a"};
     f.key(Key::F10);
     f.key(Key::Enter);
-    CHECK(f.host.sent<intent::Register>().size() == 1);
+    CHECK(f.find("add-url") != nullptr);
     CHECK_FALSE(f.window.menuOpen());
 }
 

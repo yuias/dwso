@@ -8,7 +8,9 @@
 
 #include "contract/notice.h"
 #include "contract/translator.h"
+#include "ui/dialogs/add.h"
 #include "ui/dialogs/delete.h"
+#include "ui/dialogs/edit.h"
 #include "ui/keys.h"
 #include "ui/parts.h"
 #include "ui/text_field.h"
@@ -100,6 +102,14 @@ void MainWindow::takeSnapshot(std::shared_ptr<const Snapshot> snapshot) {
         if (dialogs_[i].dialog->onSnapshot(*snapshot_) == After::Close) {
             closeDialogs(i);
             break;
+        }
+    }
+    if (state_.edit_when_ready) {
+        if (state_.edit_when_ready != state_.selection.focus()) {
+            state_.edit_when_ready.reset();
+        } else if (snapshot_->focused && snapshot_->focused->task.id == *state_.edit_when_ready) {
+            state_.edit_when_ready.reset();
+            if (canRun(Command::Edit, state_, *snapshot_)) openDialog(Command::Edit);
         }
     }
 }
@@ -325,6 +335,7 @@ void MainWindow::openMenu(MenuKind kind, Point at, bool keyboard) {
     // The field is left as a click elsewhere leaves it.
     focusField(nullptr);
     settle();
+    state_.edit_when_ready.reset();
     pointer_.cancel();
     right_pressed_.reset();
     drag_.reset();
@@ -407,6 +418,27 @@ void MainWindow::menuKey() {
 void MainWindow::openDialog(Command command, std::optional<std::string> folder) {
     if (!snapshot_) return;
     switch (command) {
+        case Command::AddDialog: {
+            const auto shown = std::ranges::find(snapshot_->folders, state_.folder, &FolderEntry::id);
+            if (shown == snapshot_->folders.end()) break;
+            pushDialog(std::make_unique<AddDialog>(host_, shown->id, shown->name));
+            break;
+        }
+        case Command::Edit: {
+            const std::optional<Uuid> focus = state_.selection.focus();
+            const std::optional<FocusedTask>& task = snapshot_->focused;
+            // The snapshot follows a change of the focus a little later.
+            if (!task || task->task.id != focus) {
+                state_.edit_when_ready = focus;
+                break;
+            }
+            std::vector<Uuid> targets;
+            for (const Row* row : shownRows(*snapshot_, state_)) {
+                if (state_.selection.contains(row->id)) targets.push_back(row->id);
+            }
+            pushDialog(std::make_unique<EditDialog>(host_, std::move(targets), task->task, *snapshot_->translator));
+            break;
+        }
         case Command::Shortcuts: pushDialog(std::make_unique<ShortcutsDialog>()); break;
         case Command::About: pushDialog(std::make_unique<AboutDialog>(program_)); break;
         case Command::Delete: {
@@ -431,6 +463,7 @@ void MainWindow::pushDialog(std::unique_ptr<Dialog> dialog) {
     // The field is left as a click elsewhere leaves it.
     focusField(nullptr);
     settle();
+    state_.edit_when_ready.reset();
     pointer_.cancel();
     right_pressed_.reset();
     drag_.reset();
@@ -606,6 +639,7 @@ void MainWindow::pointerDown(Button button, const PointerEvent& event) {
     const Point at = event.position;
     pointer_at_ = at;
     tooltip_.reset();
+    state_.edit_when_ready.reset();
     host_.requestRedraw();
 
     const Element* const element = elementAt(topElements(), at);
@@ -823,6 +857,8 @@ void MainWindow::wheel(const WheelEvent& event) {
 bool MainWindow::keyDown(const KeyEvent& event) {
     if (tooltip_) host_.requestRedraw();
     tooltip_.reset();
+    // A key that is held down is not another one.
+    if (!event.repeat) state_.edit_when_ready.reset();
     // The keys of a menu come before those of a field.
     if (menu_) return keyDownInMenu(event);
     if (!dialogs_.empty()) return keyDownInDialog(event);

@@ -214,7 +214,19 @@ struct Shot {
     enum class Drag { None, Row, List };
     // The menus of the bar, in their order, then those of a right click.
     enum class Popup { File, Edit, View, Run, Help, Row, Folder, History };
-    enum class Dialog { Delete, DeleteAll, Shortcuts, About };
+    enum class Dialog {
+        Add,
+        AddRange,
+        Preview,
+        PreviewLoading,
+        PreviewFailed,
+        Edit,
+        EditMany,
+        Delete,
+        DeleteAll,
+        Shortcuts,
+        About
+    };
 
     std::string_view state{};  // of the name after the theme; empty for the default state
     bool compact = false;
@@ -232,6 +244,13 @@ constexpr Point kRowMenuAt{.x = 312, .y = 351};
 constexpr Point kFolderMenuAt{.x = 64, .y = 135};
 // The page puts this one below the row of History, where a right click cannot open it.
 constexpr Point kHistoryMenuAt{.x = 64, .y = 225};
+
+// What the page types into the Add dialog and shows of its preview.
+constexpr std::string_view kAddUrl = "https://cdn.example.com/files/archive-2026.zip";
+constexpr std::string_view kRangeUrl = "https://cdn.example.com/files/part[1-10].zip";
+constexpr std::string_view kPreviewUrl =
+        "https://download.example.com/releases/2025/11/stable/windows/x64/installer/"
+        "Blender-4.5.2-windows-x64.msi?session=9f3b2c71d0a4";
 
 // Brings a new main window into the state by what a user and the core can do, and writes its picture.
 void writeShot(const Shot& shot, bool dark, const Options& options, DWriteTextSystem& text, D2DCanvas& canvas) {
@@ -297,12 +316,50 @@ void writeShot(const Shot& shot, bool dark, const Options& options, DWriteTextSy
         window.pointerMove(centreOf({.kind = "menu", .key = "4"}));
         draw();
     }
-    if (shot.dialog == Shot::Dialog::Delete) {
-        // The three that the page selects, ending on the one whose details it shows.
+    const auto press = [&](Key key, bool ctrl = false) {
+        window.keyDown({.key = key, .shift = false, .ctrl = ctrl, .alt = false});
+        draw();
+    };
+    const auto openAdd = [&](std::string_view url) {
+        press(Key::N, true);
+        if (window.focusedField() == nullptr) throw std::runtime_error("the Add dialog has no field");
+        window.focusedField()->insertText(url);
+        draw();
+    };
+    // The three rows that the page selects for a dialog of several, ending on the one whose details it shows.
+    const auto selectThree = [&] {
         const std::vector<Row> rows = mockSnapshot().folders.front().rows;
         click({.kind = "row", .key = rows[4].id.text()});
         click({.kind = "row", .key = rows[5].id.text()}, true);
         click({.kind = "row", .key = rows[6].id.text()}, true);
+    };
+    if (shot.dialog == Shot::Dialog::Add) {
+        openAdd(kAddUrl);
+    } else if (shot.dialog == Shot::Dialog::AddRange) {
+        openAdd(kRangeUrl);
+    } else if (shot.dialog == Shot::Dialog::Preview || shot.dialog == Shot::Dialog::PreviewLoading ||
+               shot.dialog == Shot::Dialog::PreviewFailed) {
+        openAdd(kPreviewUrl);
+        press(Key::Enter);
+        // The number of the first request of a window.
+        if (shot.dialog == Shot::Dialog::Preview) {
+            window.onEvent(ui_event::Previewed{
+                    .request = 1,
+                    .result = PreviewInfo{.status = 200,
+                                          .size = static_cast<uint64_t>(std::llround(312.40 * 1024 * 1024)),
+                                          .resume_supported = true,
+                                          .last_modified = "Tue, 04 Nov 2025 09:12:45 GMT",
+                                          .etag = "\"5f3a-61c2b9d0e4f10\""}});
+        } else if (shot.dialog == Shot::Dialog::PreviewFailed) {
+            window.onEvent(ui_event::Previewed{.request = 1, .result = std::unexpected("refused")});
+        }
+    } else if (shot.dialog == Shot::Dialog::Edit) {
+        press(Key::F2);
+    } else if (shot.dialog == Shot::Dialog::EditMany) {
+        selectThree();
+        press(Key::F2);
+    } else if (shot.dialog == Shot::Dialog::Delete) {
+        selectThree();
         window.keyDown({.key = Key::Delete, .shift = false, .ctrl = false, .alt = false});
     } else if (shot.dialog == Shot::Dialog::DeleteAll) {
         const Point at = centreOf({.kind = "folder", .key = first_folder});
@@ -327,7 +384,7 @@ void writeShot(const Shot& shot, bool dark, const Options& options, DWriteTextSy
 }
 
 void writeShots(const Options& options) {
-    const std::array<Shot, 23> shots{
+    const std::array<Shot, 30> shots{
             Shot{},
             {.state = "density-compact", .compact = true},
             {.state = "view-history", .view = Shot::View::History},
@@ -347,6 +404,13 @@ void writeShots(const Options& options) {
             {.state = "menu-row", .menu = Shot::Popup::Row},
             {.state = "menu-folder", .menu = Shot::Popup::Folder},
             {.state = "menu-history", .menu = Shot::Popup::History},
+            {.state = "dialog-add", .dialog = Shot::Dialog::Add},
+            {.state = "dialog-add-range", .dialog = Shot::Dialog::AddRange},
+            {.state = "dialog-preview", .dialog = Shot::Dialog::Preview},
+            {.state = "dialog-preview-loading", .dialog = Shot::Dialog::PreviewLoading},
+            {.state = "dialog-preview-failed", .dialog = Shot::Dialog::PreviewFailed},
+            {.state = "dialog-edit", .dialog = Shot::Dialog::Edit},
+            {.state = "dialog-edit-many", .dialog = Shot::Dialog::EditMany},
             {.state = "dialog-delete", .dialog = Shot::Dialog::Delete},
             {.state = "dialog-delete-folder-tasks", .dialog = Shot::Dialog::DeleteAll},
             {.state = "dialog-shortcuts", .dialog = Shot::Dialog::Shortcuts},

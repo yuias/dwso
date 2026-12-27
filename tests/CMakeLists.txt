@@ -201,11 +201,13 @@ target_link_libraries(dwso_fields_screen PUBLIC dwso_ui)
 dwso_configure_target(dwso_fields_screen)
 
 add_executable(dwso_ui_tests
+    ui/add_dialog_test.cpp
     ui/bars_test.cpp
     ui/command_test.cpp
     ui/delete_dialog_test.cpp
     ui/details_test.cpp
     ui/dialog_test.cpp
+    ui/edit_dialog_test.cpp
     ui/frame_test.cpp
     ui/info_dialog_test.cpp
     ui/keys_test.cpp

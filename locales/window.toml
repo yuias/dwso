@@ -3,7 +3,13 @@
 [en]
 gui-notice-clipboard-busy = "The clipboard is in use by another program, try again"
 gui-notice-clipboard-too-large = "The text in the clipboard is too large"
+gui-edit-other-headers = "Other headers"
+gui-edit-path-empty = "Enter a save path"
+gui-referrer-by-policy = "From the referrer policy"
 
 [ja]
 gui-notice-clipboard-busy = "クリップボードが他のプログラムで使用中です。再試行してください"
 gui-notice-clipboard-too-large = "クリップボードのテキストが大きすぎます"
+gui-edit-other-headers = "その他のヘッダー"
+gui-edit-path-empty = "保存先を入力してください"
+gui-referrer-by-policy = "リファラーポリシーに従う"

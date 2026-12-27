@@ -80,6 +80,9 @@ struct ViewState {
     bool reveal_node = false;   // the tree is to scroll to what is shown, after a key moved it
     std::optional<Notice> notice{};
     std::optional<DropTarget> drop{};
+    // Edit was asked for this row before the snapshot had its values. The dialog opens with the one that has them,
+    // unless a key, a press or another focus comes first.
+    std::optional<Uuid> edit_when_ready{};
 
     // Shows a folder or History. The selection belongs to one list, so another one starts without.
     void showFolder(const std::string& id);

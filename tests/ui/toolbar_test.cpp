@@ -43,7 +43,7 @@ TEST_CASE("The buttons and the limit are where the mock has them") {
 
 TEST_CASE("The buttons of what is not there yet are shown and off") {
     WindowFixture f(mockSnapshot());
-    for (const char* const name : {"gui-cmd-add", "gui-cmd-new-folder", "gui-cmd-delete", "gui-cmd-settings"}) {
+    for (const char* const name : {"gui-cmd-new-folder", "gui-cmd-delete", "gui-cmd-settings"}) {
         const Element* const element = f.find("tool", name);
         REQUIRE(element != nullptr);
         CHECK_FALSE(element->enabled);

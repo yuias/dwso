@@ -163,6 +163,7 @@ FocusedTask mockFocus(const Row& row) {
                      line(Info, 14, 11, 5, "Starting fresh download"),
                      line(Info, 14, 11, 16, "Download completed successfully: notes.pdf")};
     }
+    task.save_path = focus.directory;
     return focus;
 }
 

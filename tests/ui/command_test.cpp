@@ -255,10 +255,26 @@ TEST_CASE("Clear history needs an entry") {
     CHECK_FALSE(c.can(ClearHistory));
 }
 
-TEST_CASE("What opens the settings or a dialog that the window does not have is off") {
+TEST_CASE("What opens the settings is off") {
     Commands c;
-    c.select({5});
-    for (const Command command : {AddDialog, NewFolder, OpenSettings, Edit}) CHECK_FALSE(c.can(command));
+    for (const Command command : {NewFolder, OpenSettings}) CHECK_FALSE(c.can(command));
+}
+
+TEST_CASE("Add needs a folder that the downloads can go to") {
+    Commands c;
+    CHECK(c.can(AddDialog));
+    c.state.folder.clear();
+    CHECK_FALSE(c.can(AddDialog));
+}
+
+TEST_CASE("Edit needs a focused row that is selected") {
+    Commands c;
+    CHECK_FALSE(c.can(Edit));
+    c.select({3, 5});
+    CHECK(c.can(Edit));
+    // A click with Ctrl takes the row out of the selection and leaves the focus on it.
+    c.state.selection.toggle(shownIds(c.snapshot, c.state), c.id(5));
+    CHECK_FALSE(c.can(Edit));
 }
 
 TEST_CASE("Delete needs a selected row of a folder") {

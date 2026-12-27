@@ -87,17 +87,21 @@ bool canRun(Command command, const ViewState& state, const Snapshot& snapshot) {
     const auto rows = [&] { return shownRows(snapshot, state); };
 
     switch (command) {
-        // Each of these asks in a dialog or opens the settings, which the window does not have yet.
-        case Command::AddDialog:
+        // Each of these opens the settings, which the window does not have yet.
         case Command::NewFolder:
-        case Command::OpenSettings:
-        case Command::Edit: return false;
+        case Command::OpenSettings: return false;
         case Command::Shortcuts:
         case Command::About: return true;
         case Command::Delete: return in_folder && anySelected(rows(), selection);
         case Command::DeleteFolderTasks: return in_folder && !rows().empty();
         // Links need a folder to go to, and there is none before the first snapshot.
+        case Command::AddDialog:
         case Command::Paste: return !state.folder.empty();
+        // The fields show the focused row, which must be one of those that the dialog changes.
+        case Command::Edit: {
+            const std::optional<Uuid> focus = selection.focus();
+            return in_folder && focus && selection.contains(*focus) && findRow(rows(), focus) != nullptr;
+        }
         // Resume and pause all do nothing where nothing matches, and are not refused.
         case Command::Quit:
         case Command::ToggleDetails:
