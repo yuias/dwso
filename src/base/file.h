@@ -68,7 +68,9 @@ std::expected<void, Error> setModifiedTime(const std::filesystem::path& path, Ti
 // Appends the line and a line feed with one write, creating the file if it is missing, and flushes it to the disk.
 std::expected<void, Error> appendLine(const std::filesystem::path& path, std::string_view line);
 
-// A file that is being written, without a buffer of its own. Others may read, write, rename and delete it meanwhile.
+// A file that is being written, without a buffer of its own. It has one writer: while it is open, the system refuses
+// to open the file for writing again, here and in another program, and open() fails when another has it open for
+// writing. Others may read, rename and delete it meanwhile.
 class OutputFile {
 public:
     // Opens a file that exists; none is created. At offset 0 the file is emptied. Else its size must be `offset`, and

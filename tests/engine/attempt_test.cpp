@@ -851,6 +851,45 @@ TEST_CASE("A pause in the middle keeps the part, which the next start continues"
     CHECK(contentOf(fixture.dir / "file.bin") == part(1000));
 }
 
+// The file cannot be opened for writing while an attempt still has it open, so an attempt that began before the one
+// before it had closed the file would fail.
+TEST_CASE("A download that is paused and started again and again has one writer at a time") {
+    Fixture fixture;
+    Resource slow = versioned(300'000, "\"v1\"");
+    slow.chunk = 4096;
+    slow.delay = 10ms;
+    fixture.server.serve("/file.bin", slow);
+    const Uuid id = fixture.add("/file.bin");
+    const std::filesystem::path file = fixture.dir / "file.bin";
+
+    for (int round = 0; round < 21; ++round) {
+        INFO("round " << round);
+        const uint64_t before = fileSize(file).value_or(0);
+        const size_t asked = fixture.gets().size();
+        fixture.start(id);
+        // A pause at different moments of the attempt: at once, when the GET has been sent, and when it has written.
+        if (round % 3 == 1) fixture.until([&] { return fixture.gets().size() > asked; });
+        if (round % 3 == 2) fixture.until([&] { return fileSize(file).value_or(0) > before; });
+        REQUIRE(fixture.complete(fixture.downloads->pause(id)));
+
+        const DownloadTask paused = fixture.record(id);
+        CHECK(paused.status == DownloadStatus::Paused);
+        CHECK_FALSE(paused.error_message);
+        // The file is free as soon as the pause returns.
+        if (const std::optional<uint64_t> size = fileSize(file)) CHECK(OutputFile::open(file, *size));
+    }
+    CHECK_FALSE(fixture.logged(id, "Download failed"));
+    // Several attempts have written, each from where the one before ended.
+    CHECK(std::ranges::count_if(fixture.gets(),
+                                [](const SeenRequest& request) { return request.header("Range").has_value(); }) >= 7);
+
+    slow.delay = 0ms;
+    fixture.server.serve("/file.bin", slow);
+    fixture.succeed(id);
+
+    CHECK(contentOf(file) == part(300'000));
+}
+
 TEST_CASE("A stop that comes while the name is being created leaves neither file nor record of one") {
     const bool remove = GENERATE(false, true);
     Fixture fixture;

@@ -503,6 +503,34 @@ TEST_CASE("An output file does not create a file") {
     CHECK_FALSE(present(path));
 }
 
+TEST_CASE("A file that is being written cannot be opened for writing again") {
+    GENERATE_DIRECTORY();
+    const std::filesystem::path path = directory.path() / u8"出力.bin";
+    put(path, "");
+
+    auto first = OutputFile::open(path, 0);
+    REQUIRE(first);
+    REQUIRE(first->write("written"));
+    // At the start, which would empty the file, and at the end, where a part is continued.
+    for (const uint64_t offset : {0u, 7u}) {
+        const auto second = OutputFile::open(path, offset);
+        REQUIRE_FALSE(second);
+        CHECK(second.error().message.starts_with("open " + pathText(path) + ": "));
+        CHECK(second.error().message.ends_with("(os error 32)"));  // ERROR_SHARING_VIOLATION
+        CHECK(content(path) == "written");
+    }
+    REQUIRE(first->write(" on"));
+    CHECK(content(path) == "written on");
+    REQUIRE(first->close());
+
+    auto continued = OutputFile::open(path, 10);
+    REQUIRE(continued);
+    REQUIRE(continued->close());
+    auto emptied = OutputFile::open(path, 0);
+    REQUIRE(emptied);
+    CHECK(fileSize(path) == 0);
+}
+
 TEST_CASE("Others may rename and delete a file that is being written") {
     GENERATE_DIRECTORY();
     const std::filesystem::path path = directory.path() / "file";

@@ -48,11 +48,12 @@ std::wstring longPath(const std::filesystem::path& path) {
 
 using FileHandle = std::unique_ptr<void, decltype(&CloseHandle)>;
 
-// Others may read, write, rename and delete the file meanwhile. Empty
-// when the file cannot be opened.
-FileHandle openFile(const std::wstring& path, DWORD access, DWORD disposition, DWORD flags) {
-    const HANDLE handle = CreateFileW(path.c_str(), access, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
-                                      nullptr, disposition, flags, nullptr);
+// Others may read, write, rename and delete it meanwhile.
+constexpr DWORD kShareAll = FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE;
+
+// Empty when the file cannot be opened.
+FileHandle openFile(const std::wstring& path, DWORD access, DWORD disposition, DWORD flags, DWORD sharing = kShareAll) {
+    const HANDLE handle = CreateFileW(path.c_str(), access, sharing, nullptr, disposition, flags, nullptr);
     return {handle == INVALID_HANDLE_VALUE ? nullptr : handle, &CloseHandle};
 }
 
@@ -293,7 +294,9 @@ std::expected<void, Error> appendLine(const std::filesystem::path& path, std::st
 void OutputFile::Closer::operator()(void* handle) const { CloseHandle(handle); }
 
 std::expected<OutputFile, Error> OutputFile::open(const std::filesystem::path& path, uint64_t offset) {
-    FileHandle opened = openFile(longPath(path), GENERIC_WRITE, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL);
+    // Without write sharing, so that the system refuses a second writer. That happens before the file is emptied.
+    FileHandle opened = openFile(longPath(path), GENERIC_WRITE, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL,
+                                 FILE_SHARE_READ | FILE_SHARE_DELETE);
     if (!opened) return failure("open", path, lastError());
     Handle handle(opened.release());
     if (GetFileType(handle.get()) != FILE_TYPE_DISK) {
