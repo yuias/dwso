@@ -10,6 +10,7 @@
 
 #include "contract/notice_text.h"
 #include "model/text.h"
+#include "ui/command.h"
 #include "ui/look_icons.h"
 #include "ui/parts.h"
 
@@ -196,10 +197,8 @@ void drawStatus(Frame& frame, const Rect& area, ViewState& state) {
     drawNotice(frame, area, figures_left - gap, state);
 }
 
-void onStatus(const ElementId& id, ViewState& state, WindowHost& host) {
-    if (id.kind != "undo") return;
-    state.notice.reset();
-    host.send(intent::UndoDelete{});
+void onStatus(const ElementId& id, ViewState& state, const Snapshot& snapshot, WindowHost& host) {
+    if (id.kind == "undo") run(Command::Undo, state, snapshot, host);
 }
 
 }  // namespace dwso

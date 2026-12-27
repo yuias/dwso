@@ -3,6 +3,7 @@
 
 #include <array>
 #include <cstddef>
+#include <cstdint>
 #include <map>
 #include <optional>
 #include <string>
@@ -48,9 +49,15 @@ struct LogPlace {
     float drawn_height = 0;
 };
 
+// A limit that was sent and that no snapshot has shown yet.
+struct SentLimit {
+    uint32_t value = 0;
+    uint32_t from = 0;  // the limit of the snapshot when it was sent
+};
+
 // What the window remembers between frames.
 struct ViewState {
-    explicit ViewState(FieldHost& host) : search(host) {}
+    explicit ViewState(FieldHost& host) : search(host), limit_box(host) {}
 
     bool history = false;
     // The folder that is shown, and in History the one that was shown before, which is where links that come from
@@ -58,7 +65,9 @@ struct ViewState {
     std::string folder{};
     Panes panes{};
     ScrollState tree_scroll{};
-    TextField search;  // of History
+    TextField search;     // of History
+    TextField limit_box;  // of the toolbar, with the number of simultaneous downloads
+    std::optional<SentLimit> sent_limit{};
     Selection selection{};
     Columns columns{};
     std::array<float, kColumnCount> column_widths{};     // of the last frame
@@ -68,6 +77,7 @@ struct ViewState {
     std::map<Uuid, LogPlace> log_places{};
     size_t page_rows = 1;       // how many rows the list showed, for the page keys
     bool reveal_focus = false;  // the list is to scroll to the focused row, after a key moved it
+    bool reveal_node = false;   // the tree is to scroll to what is shown, after a key moved it
     std::optional<Notice> notice{};
     std::optional<DropTarget> drop{};
 

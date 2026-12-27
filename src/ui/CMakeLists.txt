@@ -11,7 +11,9 @@ add_custom_command(
 )
 
 add_library(dwso_ui STATIC
+    command.cpp
     frame.cpp
+    keys.cpp
     layout.cpp
     look.cpp
     main_window.cpp
@@ -26,6 +28,7 @@ add_library(dwso_ui STATIC
     view/list.cpp
     view/log.cpp
     view/title.cpp
+    view/toolbar.cpp
     view/tree.cpp
     "${look_tokens}"
     "${look_icons}"

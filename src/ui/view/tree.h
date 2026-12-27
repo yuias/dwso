@@ -6,6 +6,7 @@
 #include "ui/geometry.h"
 #include "ui/scroll.h"
 #include "ui/screen.h"
+#include "ui/selection.h"
 #include "ui/view_state.h"
 
 namespace dwso {
@@ -14,6 +15,8 @@ namespace dwso {
 void drawTree(Frame& frame, const Rect& area, ViewState& state);
 // A click on an element of the tree.
 void onTree(const ElementId& id, ViewState& state, const Snapshot& snapshot, WindowHost& host);
+// A key that moves in the tree: shows the folder or History that it moves to.
+void stepTree(Step step, ViewState& state, const Snapshot& snapshot, WindowHost& host);
 
 }  // namespace dwso
 

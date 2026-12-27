@@ -8,6 +8,7 @@
 
 #include "contract/notice.h"
 #include "contract/translator.h"
+#include "ui/keys.h"
 #include "ui/parts.h"
 #include "ui/text_field.h"
 #include "ui/view/bars.h"
@@ -15,6 +16,7 @@
 #include "ui/view/list.h"
 #include "ui/view/log.h"
 #include "ui/view/title.h"
+#include "ui/view/toolbar.h"
 #include "ui/view/tree.h"
 
 namespace dwso {
@@ -34,6 +36,7 @@ MainWindow::MainWindow(WindowHost& host, bool system_dark)
         reconcileSelection();
         reportFocus();
     });
+    state_.limit_box.setAlignRight(true);
     makeCurrentLook(false);
 }
 
@@ -42,6 +45,11 @@ void MainWindow::onEvent(const UiEvent& event) {
         takeSnapshot(changed->snapshot);
     } else if (const auto* noticed = std::get_if<ui_event::Noticed>(&event)) {
         state_.notice = noticed->notice;
+        // A limit that was refused makes no new snapshot, so the box must not go on showing it.
+        if (std::holds_alternative<notice::Failed>(noticed->notice) && state_.sent_limit) {
+            state_.sent_limit.reset();
+            if (snapshot_ && !state_.limit_box.focused()) restoreLimit(state_, *snapshot_);
+        }
     } else if (std::holds_alternative<ui_event::Quit>(event)) {
         host_.closeWindow();
         return;
@@ -57,6 +65,13 @@ void MainWindow::takeSnapshot(std::shared_ptr<const Snapshot> snapshot) {
     if (!before || before->translator != snapshot_->translator) {
         state_.search.setPlaceholder(snapshot_->translator->text("gui-search-history"));
     }
+    // The limit that was sent is shown until a snapshot has it, or another one: a limit that changed meanwhile wins.
+    if (state_.sent_limit &&
+        (snapshot_->limit == state_.sent_limit->value || snapshot_->limit != state_.sent_limit->from)) {
+        state_.sent_limit.reset();
+    }
+    // What the user is typing is not touched.
+    if (!state_.limit_box.focused()) restoreLimit(state_, *snapshot_);
 
     // The folder that was shown was deleted, or none was chosen yet.
     const std::vector<FolderEntry>& folders = snapshot_->folders;
@@ -99,6 +114,7 @@ void MainWindow::makeCurrentLook(bool fonts_changed) {
     }
     fitLines();
     state_.search.setStyle(look_.body);
+    state_.limit_box.setStyle(look_.body);
     host_.requestRedraw();
 }
 
@@ -138,12 +154,7 @@ void MainWindow::draw(Canvas& canvas, Rect window) {
     title_zones_ = titleZonesOf(regions_.menu_bar, look_.sizes);
 
     if (snapshot_) {
-        canvas.fillRect(regions_.toolbar, p.chrome);
-        canvas.fillRect({.x = regions_.toolbar.x,
-                         .y = regions_.toolbar.y,
-                         .width = regions_.toolbar.width,
-                         .height = look_.sizes.hairline},
-                        p.line);
+        drawToolbar(frame, regions_.toolbar, state_);
 
         drawTree(frame, regions_.tree, state_);
         drawList(frame, regions_.list, state_);
@@ -254,9 +265,13 @@ void MainWindow::pointerDown(Button button, const PointerEvent& event) {
     host_.requestRedraw();
 
     const Element* const element = elementAt(elements_, at);
+    // A new number replaces the old one, so the press that enters the limit box selects all of it.
+    bool selected_all = false;
     if (element != nullptr && element->field != nullptr) {
+        selected_all = element->field == &state_.limit_box && field_ != &state_.limit_box;
         focusField(element->field);
-        pane_ = Pane::Search;
+        if (selected_all) field_->select(0, field_->text().size());
+        if (element->field == &state_.search) pane_ = Pane::Search;
         ring_ = false;
     } else {
         focusField(nullptr);
@@ -280,7 +295,7 @@ void MainWindow::pointerDown(Button button, const PointerEvent& event) {
 
     pointer_.press(elements_, at);
     if (element == nullptr) return;
-    if (element->field != nullptr) element->field->pointerDown(event);
+    if (element->field != nullptr && !selected_all) element->field->pointerDown(event);
     if (element->role == Role::Splitter || element->role == Role::ScrollBar) startDrag(*element, at);
 }
 
@@ -350,18 +365,32 @@ void MainWindow::pointerUp(Button button, Point at) {
     const std::optional<ElementId> clicked = pointer_.release(elements_, at);
     if (!clicked || !snapshot_) return;
 
+    if (const std::optional<Command> command = toolbarCommand(*clicked)) {
+        runCommand(*command);
+        return;
+    }
     onTree(*clicked, state_, *snapshot_, host_);
     onList(*clicked, state_, *snapshot_, shift_, ctrl_);
-    onStatus(*clicked, state_, host_);
+    onStatus(*clicked, state_, *snapshot_, host_);
     onDetails(*clicked, state_);
     onLog(*clicked, state_);
-    // A pane that was closed does not keep the keys.
-    if ((pane_ == Pane::Details && !state_.panes.details) || (pane_ == Pane::Log && !state_.panes.log)) {
+    settle();
+}
+
+void MainWindow::runCommand(Command command) {
+    const Snapshot nothing;
+    run(command, state_, snapshot_ ? *snapshot_ : nothing, host_);
+    settle();
+    host_.requestRedraw();
+}
+
+void MainWindow::settle() {
+    // The search field is only shown in History, and a pane can have been closed.
+    if (!state_.history && field_ == &state_.search) focusField(nullptr);
+    if ((pane_ == Pane::Search && field_ != &state_.search) || (pane_ == Pane::Details && !state_.panes.details) ||
+        (pane_ == Pane::Log && !state_.panes.log)) {
         pane_ = Pane::List;
     }
-    // The search field is only shown in History.
-    if (!state_.history && field_ == &state_.search) focusField(nullptr);
-    if (!state_.history && pane_ == Pane::Search) pane_ = Pane::List;
     reportFocus();
 }
 
@@ -387,17 +416,44 @@ bool MainWindow::keyDown(const KeyEvent& event) {
         if (field_->keyDown(event)) return true;
         if (event.key != Key::Tab && event.key != Key::Enter && event.key != Key::Escape) return false;
     }
-    if (event.ctrl || event.alt) return false;
     if (event.key == Key::Tab) {
+        if (event.ctrl || event.alt) return false;
         moveFocus(event.shift);
         return true;
     }
+    // Enter or Escape in a field.
     if (field_ != nullptr) {
+        if (event.ctrl || event.alt) return false;
+        if (field_ == &state_.limit_box && event.key == Key::Escape && snapshot_) restoreLimit(state_, *snapshot_);
         focusField(nullptr);
-        pane_ = Pane::List;
+        settle();
         return true;
     }
-    return scrollPane(event.key);
+    if (const std::optional<Command> command = commandFor(event)) {
+        // A key that is held down repeats a movement and not a command.
+        if (!event.repeat) runCommand(*command);
+        return true;
+    }
+    return moveInPane(event);
+}
+
+bool MainWindow::moveInPane(const KeyEvent& event) {
+    if (event.ctrl || event.alt) return false;
+    if (pane_ == Pane::Details || pane_ == Pane::Log) return scrollPane(event.key);
+    const std::optional<Step> step = stepFor(event, state_.page_rows);
+    if (!step || !snapshot_) return false;
+    if (pane_ == Pane::Tree) {
+        stepTree(*step, state_, *snapshot_, host_);
+    } else if (pane_ == Pane::List) {
+        state_.selection.step(shownIds(*snapshot_, state_), *step, event.shift);
+        state_.reveal_focus = true;
+        state_.notice.reset();
+    } else {
+        return false;
+    }
+    settle();
+    host_.requestRedraw();
+    return true;
 }
 
 bool MainWindow::scrollPane(Key key) {
@@ -437,12 +493,15 @@ void MainWindow::moveFocus(bool back) {
 
 void MainWindow::focusField(TextField* field) {
     if (field == field_) return;
+    TextField* const before = field_;
     if (field_ != nullptr) {
         host_.finishComposition(CompositionEnd::Complete);
         field_->setFocused(false);
     }
     field_ = field;
     if (field_ != nullptr) field_->setFocused(true);
+    // Every way out of the limit box sends what is in it.
+    if (before == &state_.limit_box && snapshot_) commitLimit(state_, *snapshot_, host_);
 }
 
 CursorKind MainWindow::cursorAt(Point at) const {

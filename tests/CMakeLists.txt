@@ -195,8 +195,10 @@ dwso_configure_target(dwso_mock_data)
 
 add_executable(dwso_ui_tests
     ui/bars_test.cpp
+    ui/command_test.cpp
     ui/details_test.cpp
     ui/frame_test.cpp
+    ui/keys_test.cpp
     ui/layout_test.cpp
     ui/list_test.cpp
     ui/log_test.cpp
@@ -207,6 +209,7 @@ add_executable(dwso_ui_tests
     ui/selection_test.cpp
     ui/text_cache_test.cpp
     ui/text_field_test.cpp
+    ui/toolbar_test.cpp
     ui/tree_test.cpp
 )
 target_link_libraries(dwso_ui_tests PRIVATE dwso_ui dwso_mock_data Catch2::Catch2WithMain)

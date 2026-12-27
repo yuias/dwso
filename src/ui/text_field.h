@@ -57,6 +57,7 @@ public:
     void pointerUp() { drag_ = Drag::None; }
     void setHovered(bool hovered);
     void setFocused(bool focused);
+    bool focused() const { return focused_; }
     CursorKind cursor() const { return enabled_ ? CursorKind::IBeam : CursorKind::Arrow; }
 
     // The input method's composition. It is shown in place of the selection and is not part of text().

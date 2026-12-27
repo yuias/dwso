@@ -4,6 +4,7 @@
 #include <cstddef>
 #include <string>
 #include <utility>
+#include <vector>
 
 #include "ui/look_icons.h"
 #include "ui/parts.h"
@@ -76,6 +77,13 @@ void drawTree(Frame& frame, const Rect& area, ViewState& state) {
                             .content_height = static_cast<float>(rows) * sizes.row_height,
                             .state = &state.tree_scroll,
                             .row = sizes.row_height};
+    if (std::exchange(state.reveal_node, false)) {
+        const auto folder = std::ranges::find(frame.snapshot.folders, state.folder, &FolderEntry::id);
+        const auto index = state.history ? frame.snapshot.folders.size()
+                                         : static_cast<size_t>(folder - frame.snapshot.folders.begin());
+        const float top = static_cast<float>(index) * sizes.row_height;
+        state.tree_scroll.y = std::min(std::max(state.tree_scroll.y, top + sizes.row_height - view.height), top);
+    }
     frame.addScroll(scroll);
     // A bar lies over the content, so the rows make room for it where there is one.
     const float width = view.width - (scroll.content_height > view.height ? sizes.scrollbar_width : 0);
@@ -115,6 +123,26 @@ void onTree(const ElementId& id, ViewState& state, const Snapshot& snapshot, Win
     if (std::ranges::find(snapshot.folders, id.key, &FolderEntry::id) == snapshot.folders.end()) return;
     state.showFolder(id.key);
     host.send(intent::SelectFolder{.folder = id.key});
+}
+
+void stepTree(Step step, ViewState& state, const Snapshot& snapshot, WindowHost& host) {
+    // The folders, then History.
+    const std::vector<FolderEntry>& folders = snapshot.folders;
+    const auto last = static_cast<ptrdiff_t>(folders.size());
+    const auto found = std::ranges::find(folders, state.folder, &FolderEntry::id);
+    const ptrdiff_t at = state.history ? last : found == folders.end() ? 0 : found - folders.begin();
+    ptrdiff_t to = 0;
+    if (step.kind == Step::Kind::Last) to = last;
+    if (step.kind == Step::Kind::Rows) to = std::clamp<ptrdiff_t>(at + step.rows, 0, last);
+    if (to == at) return;
+    state.reveal_node = true;
+    if (to == last) {
+        state.showHistory();
+        return;
+    }
+    const std::string& folder = folders[static_cast<size_t>(to)].id;
+    state.showFolder(folder);
+    host.send(intent::SelectFolder{.folder = folder});
 }
 
 }  // namespace dwso

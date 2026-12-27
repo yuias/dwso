@@ -80,9 +80,13 @@ struct WindowFixture {
 
     void click(std::string_view kind, std::string_view key = {}) { click(centreOf(rectOf(kind, key))); }
 
-    void key(Key pressed, bool shift = false, bool ctrl = false) {
-        window.keyDown({.key = pressed, .shift = shift, .ctrl = ctrl, .alt = false});
+    void key(const KeyEvent& event) {
+        window.keyDown(event);
         draw();
+    }
+
+    void key(Key pressed, bool shift = false, bool ctrl = false) {
+        key(KeyEvent{.key = pressed, .shift = shift, .ctrl = ctrl, .alt = false});
     }
 
     // The texts that were drawn from a point inside the area, in the order of the calls.

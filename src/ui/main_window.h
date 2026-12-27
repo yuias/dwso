@@ -10,6 +10,7 @@
 #include "base/uuid.h"
 #include "contract/event.h"
 #include "contract/snapshot.h"
+#include "ui/command.h"
 #include "ui/frame.h"
 #include "ui/layout.h"
 #include "ui/look.h"
@@ -82,8 +83,13 @@ private:
     void reportFocus();
     void focusField(TextField* field);
     void moveFocus(bool back);
+    // A key that moves in the pane that has the keys. False when it moves nothing there.
+    bool moveInPane(const KeyEvent& event);
     // Scrolls the details or the log, when one of them has the keys. False when the key is not one that scrolls.
     bool scrollPane(Key key);
+    void runCommand(Command command);
+    // After an action: the keys are not left on something that is gone, and the core knows the focused row.
+    void settle();
     void startDrag(const Element& element, Point at);
     void drag(Point at);
     void drawSplitters(Frame& frame) const;
