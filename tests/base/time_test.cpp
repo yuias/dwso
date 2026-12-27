@@ -1,7 +1,10 @@
 #include "base/time.h"
 
+#include <windows.h>
+
 #include <catch2/catch_test_macros.hpp>
 #include <chrono>
+#include <format>
 #include <string_view>
 
 namespace dwso {
@@ -70,6 +73,71 @@ TEST_CASE("A time outside the range of a timestamp is refused") {
     CHECK_FALSE(parseTimestamp("2262-04-11T23:47:15-00:01"));  // outside only after the offset
     CHECK_FALSE(parseTimestamp("0000-01-01T00:00:00Z"));
     CHECK_FALSE(parseTimestamp("9999-12-31T23:59:59Z"));
+}
+
+TEST_CASE("An HTTP date is read, with GMT or a numeric offset") {
+    CHECK(parseHttpDate("Wed, 21 Oct 2015 07:28:00 GMT") == Timestamp(std::chrono::seconds(1'445'412'480)));
+    CHECK(parseHttpDate("Tue, 02 Jan 2024 03:04:05 GMT") == at(3, 4, 5));
+    CHECK(parseHttpDate("Tue, 02 Jan 2024 12:04:05 +0900") == at(3, 4, 5));
+    CHECK(parseHttpDate("Tue, 02 Jan 2024 01:34:05 -0130") == at(3, 4, 5));
+    CHECK(parseHttpDate("Sun, 02 Jan 2024 03:04:05 GMT") == at(3, 4, 5));  // it was a Tuesday
+    CHECK(parseHttpDate("tue, 02 jan 2024 03:04:05 GMT") == at(3, 4, 5));
+}
+
+TEST_CASE("Other texts are no HTTP date") {
+    for (const std::string_view text : {
+                 "",
+                 "not a date",
+                 "2015-10-21T07:28:00Z",
+                 "Wed, 21 Oct 2015 07:28:00",
+                 "Wed, 21 Oct 2015 07:28:00 UTC",
+                 "Wed, 21 Oct 2015 07:28:00 GMT ",
+                 "Wed, 21 Oct 2015 07:28:00 +09:00",
+                 "Wed, 21 Oct 2015 07:28:00 +09000",
+                 "Wed, 21 Oct 2015 07:28:00 +090a",
+                 "Wed, 21 Oct 2015 07:28:00 0900",
+                 "Wed, 21 Oct 2015 07:28:00 +",
+                 "Wed, 21 Oct 2015 07:28:00 +2400",
+                 "Wed, 21 Oct 2015 24:28:00 GMT",
+                 "Wed, 32 Oct 2015 07:28:00 GMT",
+                 "Wed, 30 Feb 2015 07:28:00 GMT",
+                 "Wed, 21 Foo 2015 07:28:00 GMT",
+                 "Xyz, 21 Oct 2015 07:28:00 GMT",
+                 "21 Oct 2015 07:28:00 GMT",
+                 "Wed, 1 Oct 2015 07:28:00 GMT",
+                 "Wed, 21 Oct 15 07:28:00 GMT",
+                 "Wed, 21 Oct 9999 07:28:00 GMT",
+                 "Wednesday, 21-Oct-15 07:28:00 GMT",
+                 "Wed Oct 21 07:28:00 2015",
+         }) {
+        INFO(text);
+        CHECK_FALSE(parseHttpDate(text));
+    }
+}
+
+// Both ways of asking for the time zone give the same date, also around midnight in any zone.
+TEST_CASE("The local date is the one that Windows gives") {
+    for (const int month : {1, 7}) {
+        for (int hour = 0; hour < 24; ++hour) {
+            const Timestamp time = std::chrono::sys_days(std::chrono::year(2024) / month / 1) +
+                                   std::chrono::hours(hour) + std::chrono::minutes(30);
+            INFO(formatTimestamp(time));
+            const SYSTEMTIME utc{.wYear = 2024,
+                                 .wMonth = static_cast<WORD>(month),
+                                 .wDayOfWeek = 0,
+                                 .wDay = 1,
+                                 .wHour = static_cast<WORD>(hour),
+                                 .wMinute = 30,
+                                 .wSecond = 0,
+                                 .wMilliseconds = 0};
+            SYSTEMTIME local{};
+            REQUIRE(SystemTimeToTzSpecificLocalTimeEx(nullptr, &utc, &local));
+            const std::chrono::year_month_day expected =
+                    std::chrono::year(local.wYear) / std::chrono::month(local.wMonth) / std::chrono::day(local.wDay);
+            CHECK(localDate(time) == expected);
+            CHECK(windowsLocalDate(time) == expected);
+        }
+    }
 }
 
 TEST_CASE("The present time survives writing and reading") {

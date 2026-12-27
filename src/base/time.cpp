@@ -1,11 +1,14 @@
 #include "base/time.h"
 
+#include <algorithm>
+#include <array>
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <format>
 #include <iterator>
 #include <optional>
+#include <stdexcept>
 #include <string>
 #include <string_view>
 
@@ -29,6 +32,19 @@ bool readOneOf(std::string_view text, size_t& pos, std::string_view accepted) {
     if (pos == text.size() || accepted.find(text[pos]) == std::string_view::npos) return false;
     ++pos;
     return true;
+}
+
+// Moves `pos` past one of the names, compared without ASCII case, and returns its position in the list.
+template <size_t Count>
+std::optional<size_t> readName(std::string_view text, size_t& pos, const std::array<std::string_view, Count>& names) {
+    const auto lower = [](char c) { return c >= 'A' && c <= 'Z' ? static_cast<char>(c - 'A' + 'a') : c; };
+    for (size_t i = 0; i < Count; ++i) {
+        if (std::ranges::equal(text.substr(pos, names[i].size()), names[i], {}, lower, lower)) {
+            pos += names[i].size();
+            return i;
+        }
+    }
+    return std::nullopt;
 }
 
 }  // namespace
@@ -111,6 +127,52 @@ std::optional<Timestamp> parseTimestamp(std::string_view text) {
     constexpr std::chrono::seconds kLimit = std::chrono::floor<std::chrono::seconds>(Timestamp::duration::max());
     if (since_epoch < -kLimit || since_epoch >= kLimit) return std::nullopt;
     return Timestamp(Timestamp::duration(since_epoch) + Timestamp::duration(fraction));
+}
+
+std::optional<Timestamp> parseHttpDate(std::string_view text) {
+    constexpr std::array<std::string_view, 7> kWeekdays = {"Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"};
+    constexpr std::array<std::string_view, 12> kMonths = {"Jan", "Feb", "Mar", "Apr", "May", "Jun",
+                                                          "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"};
+    size_t pos = 0;
+    if (!readName(text, pos, kWeekdays) || !readOneOf(text, pos, ",") || !readOneOf(text, pos, " ")) {
+        return std::nullopt;
+    }
+    const auto day = readDigits(text, pos, 2);
+    if (!day || !readOneOf(text, pos, " ")) return std::nullopt;
+    const auto month = readName(text, pos, kMonths);
+    if (!month || !readOneOf(text, pos, " ")) return std::nullopt;
+    const auto year = readDigits(text, pos, 4);
+    if (!year || !readOneOf(text, pos, " ")) return std::nullopt;
+    const size_t clock_start = pos;
+    if (!readDigits(text, pos, 2) || !readOneOf(text, pos, ":") || !readDigits(text, pos, 2) ||
+        !readOneOf(text, pos, ":") || !readDigits(text, pos, 2)) {
+        return std::nullopt;
+    }
+    const std::string_view clock = text.substr(clock_start, pos - clock_start);
+    if (!readOneOf(text, pos, " ")) return std::nullopt;
+
+    std::string offset = "Z";
+    if (const std::string_view zone = text.substr(pos); zone != "GMT") {
+        size_t digits = 0;
+        const std::string_view number = zone.substr(std::min<size_t>(1, zone.size()));
+        if (zone.size() != 5 || (zone[0] != '+' && zone[0] != '-') || !readDigits(number, digits, 4)) {
+            return std::nullopt;
+        }
+        offset = std::format("{}{}:{}", zone[0], number.substr(0, 2), number.substr(2));
+    }
+    // The values are checked there.
+    return parseTimestamp(std::format("{:04}-{:02}-{:02}T{}{}", *year, *month + 1, *day, clock, offset));
+}
+
+std::chrono::year_month_day localDate(Timestamp time) {
+    try {
+        const auto local = std::chrono::current_zone()->to_local(std::chrono::floor<std::chrono::seconds>(time));
+        return std::chrono::year_month_day(std::chrono::floor<std::chrono::days>(local));
+    } catch (const std::runtime_error&) {
+        // The time zones of the standard library come from ICU, which fails for a zone of the system that it does not
+        // know. Windows still knows the date then.
+    }
+    return windowsLocalDate(time).value_or(std::chrono::floor<std::chrono::days>(time));
 }
 
 }  // namespace dwso

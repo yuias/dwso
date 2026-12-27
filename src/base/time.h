@@ -18,6 +18,16 @@ std::string formatTimestamp(Timestamp time);
 // Also reads an offset from UTC. Refuses a time that Timestamp cannot hold, outside the years 1677 to 2262.
 std::optional<Timestamp> parseTimestamp(std::string_view text);
 
+// The date of a Last-Modified header: `Wed, 21 Oct 2015 07:28:00 GMT`, or with an offset like `+0900` in the place of
+// `GMT`. The name of the weekday is not compared with the date. Nothing for any other text.
+std::optional<Timestamp> parseHttpDate(std::string_view text);
+
+// The date of this moment in the time zone of the system.
+std::chrono::year_month_day localDate(Timestamp time);
+
+// The same as Windows itself computes it. Nothing when Windows cannot tell.
+std::optional<std::chrono::year_month_day> windowsLocalDate(Timestamp time);
+
 }  // namespace dwso
 
 #endif  // DWSO_BASE_TIME_H_

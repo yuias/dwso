@@ -7,6 +7,7 @@ add_library(dwso_base STATIC
     utf16_offsets.cpp
     uuid.cpp
     windows/file.cpp
+    windows/local_time.cpp
 )
 target_include_directories(dwso_base PUBLIC "${PROJECT_SOURCE_DIR}/src")
 dwso_configure_target(dwso_base)

@@ -6,6 +6,8 @@ add_library(dwso_model STATIC
     naming.cpp
     pipe_name.cpp
     queue_file.cpp
+    settings.cpp
+    task_edit.cpp
 )
 # The libraries are private, so that a header of model which includes one of them does not compile for a user of
 # model, and the types stay usable without them.

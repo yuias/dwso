@@ -1,0 +1,41 @@
+#ifndef DWSO_MODEL_TASK_EDIT_H_
+#define DWSO_MODEL_TASK_EDIT_H_
+
+#include <string>
+#include <string_view>
+
+#include "base/time.h"
+#include "model/config.h"
+#include "model/messages.h"
+#include "model/task.h"
+
+// What is done with the record of one download.
+
+namespace dwso {
+
+// A pending task with the defaults of its folder. Headers and User-Agent of the folder are copied, so that later
+// changes of the folder do not reach the task. An unknown folder gives the default directory and no headers. The name
+// comes from the URL and is sanitised.
+DownloadTask newTask(std::string url, std::string folder_id, const Config& config, Timestamp now);
+
+// Replaces a header of the same name, compared without ASCII case, and takes the name as it is given here.
+void setHeader(DownloadTask& task, std::string_view name, std::string_view value);
+// Removes one header of this name, compared without ASCII case. False when there is none.
+bool removeHeader(DownloadTask& task, std::string_view name);
+// The headers to set, then the referrer, then the headers to remove, so that the referrer wins over a `Referer` among
+// the headers, and a removal over everything.
+void applyHeaderEdit(DownloadTask& task, const HeaderEdit& edit);
+
+// The name is sanitised, so that it cannot leave the directory of the download.
+void setUserFilename(DownloadTask& task, std::string_view name);
+// Whether nothing has been written and no name has been taken for the task. A name can be chosen only then.
+bool neverStarted(const DownloadTask& task);
+
+void addLog(DownloadTask& task, LogLevel level, std::string message, Timestamp now);
+
+// Ends the tie between the task and a partial file: the task has no file then, and nothing that describes one.
+void forgetPart(DownloadTask& task);
+
+}  // namespace dwso
+
+#endif  // DWSO_MODEL_TASK_EDIT_H_
