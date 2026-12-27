@@ -24,7 +24,7 @@
 #include <vector>
 
 #include "support/temp_dir.h"
-#include "test_server.h"
+#include "support/test_server.h"
 
 namespace {
 
@@ -33,8 +33,16 @@ using dwso::TransferEnd;
 using dwso::TransferRequest;
 using dwso::TransferResult;
 using dwso::testing::readFile;
+using dwso::testing::Resource;
 using dwso::testing::TempDir;
 using dwso::testing::TestServer;
+
+// An answer with a compressed body, after which the connection is closed.
+std::string compressed(std::string_view encoding) {
+    const std::string_view body = TestServer::encodedBody(encoding);
+    return std::format("HTTP/1.1 200 OK\r\nContent-Encoding: {}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                       encoding, body.size(), body);
+}
 
 void writeFile(const std::filesystem::path& path, std::string_view bytes) {
     std::ofstream(path, std::ios::binary) << bytes;
@@ -81,13 +89,14 @@ struct Engine {
 }  // namespace
 
 TEST_CASE("A whole file arrives with the right content") {
-    const TestServer server;
+    TestServer server;
+    server.serve("/data", {.size = 300000});
     const TempDir directory;
     Engine engine;
     const auto file = directory.file(u8"ファイル.bin");
     writeFile(file, "what was there before");
 
-    const TransferResult result = engine.fetch({.id = 1, .url = server.url("/data?size=300000"), .file = file});
+    const TransferResult result = engine.fetch({.id = 1, .url = server.url("/data"), .file = file});
 
     CHECK(result.end == TransferEnd::Complete);
     CHECK(result.status == 200);
@@ -97,12 +106,13 @@ TEST_CASE("A whole file arrives with the right content") {
 }
 
 TEST_CASE("An empty resource creates an empty file") {
-    const TestServer server;
+    TestServer server;
+    server.serve("/data", {.size = 0});
     const TempDir directory;
     Engine engine;
     const auto file = directory.file(u8"empty");
 
-    const TransferResult result = engine.fetch({.id = 1, .url = server.url("/data?size=0"), .file = file});
+    const TransferResult result = engine.fetch({.id = 1, .url = server.url("/data"), .file = file});
 
     CHECK(result.end == TransferEnd::Complete);
     CHECK(result.file_size == 0);
@@ -110,12 +120,14 @@ TEST_CASE("An empty resource creates an empty file") {
 }
 
 TEST_CASE("A resumed transfer appends the rest, also after a redirect") {
-    const TestServer server;
+    TestServer server;
+    server.serve("/data", {.size = 300000});
+    server.serve("/redirect", {.location = "/data"});
     const TempDir directory;
     Engine engine;
     const auto file = directory.file(u8"part");
     writeFile(file, TestServer::content(0, 100000));
-    const std::string target = GENERATE("/data?size=300000", "/redirect?size=300000");
+    const std::string target = GENERATE("/data", "/redirect");
 
     const TransferResult result =
             engine.fetch({.id = 1, .url = server.url(target), .file = file, .resume_from = 100000});
@@ -127,15 +139,17 @@ TEST_CASE("A resumed transfer appends the rest, also after a redirect") {
 }
 
 TEST_CASE("A resumed transfer leaves the file as it was when the response is not the rest of it") {
-    const TestServer server;
+    TestServer server;
+    server.serve("/ignore", {.size = 5000, .range = Resource::Range::Ignore});
+    server.serve("/shifted", {.size = 5000, .range = Resource::Range::Shifted});
     const TempDir directory;
     Engine engine;
     const auto file = directory.file(u8"part");
     const std::string part = TestServer::content(0, 1000);
     writeFile(file, part);
     const auto [target, status] = GENERATE(table<std::string, long>({
-            {"/data?size=5000&range=ignore", 200},
-            {"/data?size=5000&range=shifted", 206},
+            {"/ignore", 200},
+            {"/shifted", 206},
             {"/missing", 404},
     }));
 
@@ -149,14 +163,15 @@ TEST_CASE("A resumed transfer leaves the file as it was when the response is not
 }
 
 TEST_CASE("A file without the size to resume from is not changed") {
-    const TestServer server;
+    TestServer server;
+    server.serve("/data", {.size = 5000});
     const TempDir directory;
     Engine engine;
     const auto file = directory.file(u8"part");
     writeFile(file, TestServer::content(0, 999));
 
     const TransferResult result =
-            engine.fetch({.id = 1, .url = server.url("/data?size=5000"), .file = file, .resume_from = 1000});
+            engine.fetch({.id = 1, .url = server.url("/data"), .file = file, .resume_from = 1000});
 
     CHECK(result.end == TransferEnd::Failed);
     CHECK(result.status == 0);
@@ -198,13 +213,13 @@ TEST_CASE("A refused connection is a failure") {
 }
 
 TEST_CASE("A file that cannot be opened ends the transfer with a message that names it") {
-    const TestServer server;
+    TestServer server;
     const TempDir directory;
     Engine engine;
     const auto file = directory.file(u8"no-such-directory") / u8"ファイル.bin";
-    const std::string size = GENERATE("5000", "0");
+    server.serve("/data", {.size = GENERATE(uint64_t{5000}, uint64_t{0})});
 
-    const TransferResult result = engine.fetch({.id = 1, .url = server.url("/data?size=" + size), .file = file});
+    const TransferResult result = engine.fetch({.id = 1, .url = server.url("/data"), .file = file});
 
     CHECK(result.end == TransferEnd::Failed);
     CHECK(result.file_size == 0);
@@ -213,7 +228,8 @@ TEST_CASE("A file that cannot be opened ends the transfer with a message that na
 }
 
 TEST_CASE("A compressed body is saved as the server sends it") {
-    const TestServer server;
+    TestServer server;
+    server.serveRaw("/gzip", compressed("gzip"));
     const TempDir directory;
     Engine engine;
     const auto file = directory.file(u8"compressed");
@@ -226,8 +242,9 @@ TEST_CASE("A compressed body is saved as the server sends it") {
 
 // HttpThread does not ask for this, so libcurl is used directly.
 TEST_CASE("libcurl decodes a compressed body when asked to") {
-    const TestServer server;
+    TestServer server;
     const std::string encoding = GENERATE("gzip", "br");
+    server.serveRaw("/" + encoding, compressed(encoding));
     const std::unique_ptr<CURL, decltype(&curl_easy_cleanup)> easy(curl_easy_init(), &curl_easy_cleanup);
     REQUIRE(easy != nullptr);
     std::string body;
@@ -243,16 +260,16 @@ TEST_CASE("libcurl decodes a compressed body when asked to") {
 }
 
 TEST_CASE("Progress is reported at most every 100 ms") {
-    const TestServer server;
+    TestServer server;
+    server.serve("/data", {.size = 200000, .chunk = 5000, .delay = std::chrono::milliseconds(10)});
     const TempDir directory;
     Engine engine;
     std::optional<TransferResult> result;
     std::vector<uint64_t> sizes;
 
     const auto started = std::chrono::steady_clock::now();
-    engine.start(
-            {.id = 1, .url = server.url("/data?size=200000&chunk=5000&delay=10"), .file = directory.file(u8"slow")},
-            result, [&](uint64_t size) { sizes.push_back(size); });
+    engine.start({.id = 1, .url = server.url("/data"), .file = directory.file(u8"slow")}, result,
+                 [&](uint64_t size) { sizes.push_back(size); });
     engine.run();
     const auto elapsed = std::chrono::steady_clock::now() - started;
 
@@ -265,13 +282,14 @@ TEST_CASE("Progress is reported at most every 100 ms") {
 }
 
 TEST_CASE("Cancelling ends the transfer with the file closed") {
-    const TestServer server;
+    TestServer server;
+    server.serve("/data", {.size = 1000000, .stall_at = 50000});
     const TempDir directory;
     Engine engine;
     const auto file = directory.file(u8"cancelled");
     std::optional<TransferResult> result;
 
-    engine.start({.id = 7, .url = server.url("/data?size=1000000&stall=50000"), .file = file}, result,
+    engine.start({.id = 7, .url = server.url("/data"), .file = file}, result,
                  [&](uint64_t) { engine.http->cancel(7); });
     engine.run();
 
@@ -284,25 +302,23 @@ TEST_CASE("Cancelling ends the transfer with the file closed") {
 }
 
 TEST_CASE("Destroying the thread cancels running and queued transfers") {
-    const TestServer server;
+    TestServer server;
+    server.serve("/data", {.size = 1000000, .stall_at = 50000});
+    server.serve("/silent", {.size = 10, .stall_at = 0});
     const TempDir directory;
     Engine engine;
     std::vector<std::optional<TransferResult>> results(5);
     int running = 0;
 
     for (uint64_t i = 0; i < 4; ++i) {
-        engine.start(
-                {.id = i,
-                 .url = server.url("/data?size=1000000&stall=50000"),
-                 .file = directory.file(u8"running") += std::to_string(i)},
-                results[static_cast<size_t>(i)], [&, reported = false](uint64_t) mutable {
-                    if (std::exchange(reported, true) || ++running < 4) return;
-                    // The HTTP thread may not have seen this one when the destructor runs. It cannot complete.
-                    engine.start(
-                            {.id = 4, .url = server.url("/data?size=10&stall=0"), .file = directory.file(u8"queued")},
-                            results[4]);
-                    asio::post(engine.context, [&] { engine.http.reset(); });
-                });
+        engine.start({.id = i, .url = server.url("/data"), .file = directory.file(u8"running") += std::to_string(i)},
+                     results[static_cast<size_t>(i)], [&, reported = false](uint64_t) mutable {
+                         if (std::exchange(reported, true) || ++running < 4) return;
+                         // The HTTP thread may not have seen this one when the destructor runs. It cannot complete.
+                         engine.start({.id = 4, .url = server.url("/silent"), .file = directory.file(u8"queued")},
+                                      results[4]);
+                         asio::post(engine.context, [&] { engine.http.reset(); });
+                     });
     }
     engine.run();
 
@@ -316,15 +332,15 @@ TEST_CASE("Destroying the thread cancels running and queued transfers") {
 }
 
 TEST_CASE("A waiting coroutine is destroyed with the execution context") {
-    const TestServer server;
+    TestServer server;
+    server.serve("/data", {.size = 1000000, .stall_at = 50000});
     const TempDir directory;
     std::optional<TransferResult> result;
     const auto captured = std::make_shared<int>(0);
     {
         Engine engine;
-        engine.start(
-                {.id = 1, .url = server.url("/data?size=1000000&stall=50000"), .file = directory.file(u8"abandoned")},
-                result, [&engine, captured](uint64_t) { engine.context.stop(); });
+        engine.start({.id = 1, .url = server.url("/data"), .file = directory.file(u8"abandoned")}, result,
+                     [&engine, captured](uint64_t) { engine.context.stop(); });
         engine.context.run_for(std::chrono::seconds(10));
         engine.http.reset();
         CHECK(captured.use_count() == 2);

@@ -48,6 +48,12 @@ target_compile_definitions(dwso_test_process PRIVATE "DWSO_TEST_BUILD_DIR=\"${CM
 target_link_libraries(dwso_test_process PUBLIC WIL::WIL PRIVATE dwso_model)
 dwso_configure_target(dwso_test_process)
 
+# The HTTP server that the tests download from.
+add_library(dwso_test_server STATIC support/test_server.cpp)
+target_include_directories(dwso_test_server PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
+target_link_libraries(dwso_test_server PUBLIC dwso_base dwso_model asio::asio)
+dwso_configure_target(dwso_test_server)
+
 if(WIN32)
     add_executable(dwso_platform_tests
         platform/folders_test.cpp
@@ -104,11 +110,11 @@ add_executable(dwso_engine_tests
     engine/response_test.cpp
     engine/slots_test.cpp
     engine/task_runner_test.cpp
-    engine/test_server.cpp
+    engine/test_server_test.cpp
     engine/url_test.cpp
 )
 target_include_directories(dwso_engine_tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
-target_link_libraries(dwso_engine_tests PRIVATE dwso_engine CURL::libcurl Catch2::Catch2WithMain)
+target_link_libraries(dwso_engine_tests PRIVATE dwso_engine dwso_test_server CURL::libcurl Catch2::Catch2WithMain)
 dwso_configure_target(dwso_engine_tests)
 # libcurl takes a proxy from the environment, which must not apply to the server inside the tests.
 catch_discover_tests(dwso_engine_tests PROPERTIES ENVIRONMENT "no_proxy=127.0.0.1")

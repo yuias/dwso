@@ -22,7 +22,7 @@
 #include <vector>
 
 #include "support/temp_dir.h"
-#include "test_server.h"
+#include "support/test_server.h"
 
 namespace {
 
@@ -52,7 +52,9 @@ public:
         for (size_t i = 0; i < kDownloads; ++i) {
             const uint64_t size = 98304 + i * 997;
             const std::filesystem::path file = directory.file(u8"ダウンロード-") += std::to_string(i);
-            const std::string url = server.url(std::format("/data?size={}&salt={}&chunk=4096&delay=16", size, i));
+            const std::string path = std::format("/data{}", i);
+            server.serve(path, {.size = size, .salt = i, .chunk = 4096, .delay = std::chrono::milliseconds(16)});
+            const std::string url = server.url(path);
             downloads.push_back({runner.add(url, file), file, TestServer::content(0, size, i)});
         }
     }
@@ -71,7 +73,7 @@ public:
         context.restart();
     }
 
-    const TestServer server;
+    TestServer server;
     const TempDir directory;
     asio::io_context context;
     TaskRunner runner{context.get_executor()};
@@ -233,17 +235,18 @@ TEST_CASE("Shutting down in the middle of the commands ends all transfers") {
 TEST_CASE("A command that arrives before the transfer is awaited takes effect") {
     Engine engine;
     const auto file = engine.directory.file(u8"early");
-    const TaskId id = engine.runner.add(engine.server.url("/data?size=5000"), file);
+    engine.server.serve("/data", {.size = 5000});
+    const TaskId id = engine.runner.add(engine.server.url("/data"), file);
     engine.runner.pause(id);  // the coroutine has not started yet
     engine.runUntilIdle();
 
-    CHECK(engine.server.requests() == 0);
+    CHECK(engine.server.requests().empty());
     CHECK_FALSE(std::filesystem::exists(file));
 
     engine.runner.resume(id);
     engine.runUntilIdle();
 
-    CHECK(engine.server.requests() == 1);
+    CHECK(engine.server.requests().size() == 1);
     CHECK(readFile(file) == TestServer::content(0, 5000));
     CHECK(engine.runner.errors().empty());
 }
@@ -251,7 +254,8 @@ TEST_CASE("A command that arrives before the transfer is awaited takes effect") 
 TEST_CASE("A command that arrives after the transfer has ended takes effect") {
     Engine engine;
     const auto file = engine.directory.file(u8"late");
-    const TaskId id = engine.runner.add(engine.server.url("/data?size=5000"), file);
+    engine.server.serve("/data", {.size = 5000});
+    const TaskId id = engine.runner.add(engine.server.url("/data"), file);
     const Wanted wanted = GENERATE(Wanted::Pause, Wanted::Remove);
 
     // Keeps the engine thread busy until the file is whole, so that the result waits in the queue while the
@@ -274,14 +278,15 @@ TEST_CASE("A command that arrives after the transfer has ended takes effect") {
         engine.runUntilIdle();
         CHECK(readFile(file) == TestServer::content(0, 5000));
     }
-    CHECK(engine.server.requests() == 1);  // a complete file is not asked for again
+    CHECK(engine.server.requests().size() == 1);  // a complete file is not asked for again
     CHECK(engine.runner.errors().empty());
 }
 
 TEST_CASE("Removing a running task waits for the transfer to end") {
     Engine engine;
     const auto file = engine.directory.file(u8"removed");
-    const TaskId id = engine.runner.add(engine.server.url("/data?size=100000&stall=50000"), file);
+    engine.server.serve("/data", {.size = 100000, .stall_at = 50000});
+    const TaskId id = engine.runner.add(engine.server.url("/data"), file);
 
     asio::co_spawn(
             engine.context,
