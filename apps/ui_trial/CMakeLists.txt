@@ -1,5 +1,5 @@
 add_executable(dwso_ui_trial main.cpp ui_trial.manifest)
-target_link_libraries(dwso_ui_trial PRIVATE dwso_shell)
+target_link_libraries(dwso_ui_trial PRIVATE dwso_shell dwso_mock_data)
 dwso_configure_target(dwso_ui_trial)
 
 # The sheets are judged by looking at them. The tests only show that they can be written.

@@ -142,6 +142,22 @@ default state of every page with `density=compact`. There is one such link for
 each, every link points to a page that exists, and none combines
 `density=compact` with another non-default state.
 
+## Rendering
+
+`tools/render_mock.ps1` renders every link of `index.html` with a headless Microsoft
+Edge or Google Chrome, at 1120 by 700 and a scale of 2, into
+`build/look/mock/<page>__<state>.png`, for example `main__theme-dark_view-history.png`;
+`-Only <regular expression>` renders some of them. The browser gets a profile of its own
+below `build/look`, which the script removes, and reaches no host.
+
+`tools/compare_look.ps1` runs it, builds `dwso_ui_trial`, lets that draw the states of
+the main window that the program has, from the sample data of `main.html`
+(`dwso_ui_trial --shots <directory> [--dpi <dpi>]`), and writes
+`build/look/compare.html`. The page opens from the file system, shows the two pictures
+of each state side by side and names the states that the program has no picture of.
+Text, weight, antialiasing, icons and shadows are judged there by eye; no program
+compares the pictures. Both scripts need PowerShell 7.
+
 ## The main window
 
 `main.html` draws the window at its default size: the title bar with the menus in it and the toolbar on top,
