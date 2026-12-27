@@ -5,6 +5,7 @@ add_library(dwso_engine STATIC
     part_plan.cpp
     proxy.cpp
     queue.cpp
+    requests.cpp
     response.cpp
     slots.cpp
     url.cpp

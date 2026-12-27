@@ -20,9 +20,13 @@ struct ParsedUrl {
     std::string host{};          // without the port; an IPv6 address is in brackets
     uint16_t port = 0;           // that of the scheme when the URL names none; 0 when the scheme has none
     std::string without_user{};  // href without user and password
+    // `user:password`, percent-decoded; empty when the URL names neither, or when one of them is not UTF-8 then.
+    std::string credentials{};
 };
 
 std::optional<ParsedUrl> parseUrl(std::string_view url);
+// A `%` that two hex digits do not follow stays as it is.
+std::string percentDecode(std::string_view text);
 // `location` as a reference that is found on the page `base`.
 std::optional<ParsedUrl> resolveUrl(std::string_view base, std::string_view location);
 

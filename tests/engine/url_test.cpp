@@ -131,6 +131,14 @@ TEST_CASE("The parts of a URL that decide where a request goes are given apart")
     CHECK(user->href == "http://user:pw@example.com:8080/a");
     CHECK(user->without_user == "http://example.com:8080/a");
     CHECK(user->host == "example.com");
+    CHECK(user->credentials == "user:pw");
+    CHECK(parseUrl("http://user@h/")->credentials == "user:");
+    CHECK(parseUrl("http://:pw@h/")->credentials == ":pw");
+    CHECK(parseUrl("http://a%40b:c%3Ad%@h/")->credentials == "a@b:c:d%");
+    CHECK(parseUrl("http://%E6%97%A5@h/")->credentials == "日:");
+    CHECK(parseUrl("http://%ff@h/")->credentials.empty());
+    CHECK(parseUrl("http://@h/")->credentials.empty());
+    CHECK(parseUrl("http://h/")->credentials.empty());
 
     CHECK(parseUrl("http://[0:0:0:0:0:0:0:1]:8080/")->host == "[::1]");
     CHECK(parseUrl("http://127.1/")->host == "127.0.0.1");

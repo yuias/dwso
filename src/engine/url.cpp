@@ -42,6 +42,12 @@ uint16_t portOf(const ada::url_aggregator& url) {
     return 0;
 }
 
+int hexDigit(char c) {
+    if (c >= '0' && c <= '9') return c - '0';
+    if (c >= 'a' && c <= 'f') return c - 'a' + 10;
+    return c >= 'A' && c <= 'F' ? c - 'A' + 10 : -1;
+}
+
 ParsedUrl describe(ada::url_aggregator url) {
     url.set_hash("");
     ParsedUrl parsed{.href = std::string(url.get_href()),
@@ -49,6 +55,11 @@ ParsedUrl describe(ada::url_aggregator url) {
                      .host = std::string(url.get_hostname()),
                      .port = portOf(url)};
     parsed.scheme.pop_back();  // the `:`
+    const std::string user = percentDecode(url.get_username());
+    const std::string password = percentDecode(url.get_password());
+    if ((!user.empty() || !password.empty()) && isUtf8(user) && isUtf8(password)) {
+        parsed.credentials = user + ':' + password;
+    }
     url.set_username("");
     url.set_password("");
     parsed.without_user = std::string(url.get_href());
@@ -86,6 +97,19 @@ std::optional<ParsedUrl> parseUrl(std::string_view url) {
     auto parsed = parseWithAda(url);
     if (!parsed) return std::nullopt;
     return describe(std::move(*parsed));
+}
+
+std::string percentDecode(std::string_view text) {
+    std::string decoded;
+    for (size_t i = 0; i < text.size(); ++i) {
+        if (text[i] == '%' && i + 2 < text.size() && hexDigit(text[i + 1]) >= 0 && hexDigit(text[i + 2]) >= 0) {
+            decoded += static_cast<char>(hexDigit(text[i + 1]) * 16 + hexDigit(text[i + 2]));
+            i += 2;
+        } else {
+            decoded += text[i];
+        }
+    }
+    return decoded;
 }
 
 std::optional<ParsedUrl> resolveUrl(std::string_view base, std::string_view location) {
