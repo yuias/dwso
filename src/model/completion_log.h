@@ -30,6 +30,9 @@ struct CompletedEntry {
     bool operator==(const CompletedEntry&) const = default;
 };
 
+// A finite float in the shortest digits without an exponent, with `.0` for a whole number.
+std::string jsonFloat(double value);
+
 CompletedEntry completedEntry(const DownloadTask& task);
 std::string encodeCompleted(const CompletedEntry& entry);  // without the line feed
 std::expected<CompletedEntry, Error> decodeCompleted(std::string_view line);

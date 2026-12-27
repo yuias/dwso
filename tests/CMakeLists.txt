@@ -53,7 +53,11 @@ target_link_libraries(dwso_log_tests PRIVATE dwso_log Catch2::Catch2WithMain)
 dwso_configure_target(dwso_log_tests)
 catch_discover_tests(dwso_log_tests)
 
-add_executable(dwso_cli_tests cli/arguments_test.cpp)
+add_executable(dwso_cli_tests
+    cli/arguments_test.cpp
+    cli/report_json_test.cpp
+    cli/report_test.cpp
+)
 target_link_libraries(dwso_cli_tests PRIVATE dwso_cli Catch2::Catch2WithMain)
 dwso_configure_target(dwso_cli_tests)
 catch_discover_tests(dwso_cli_tests)
@@ -73,6 +77,7 @@ dwso_configure_target(dwso_test_server)
 
 if(WIN32)
     add_executable(dwso_platform_tests
+        platform/console_test.cpp
         platform/folders_test.cpp
         platform/pipe_client_test.cpp
         platform/pipe_owner_test.cpp

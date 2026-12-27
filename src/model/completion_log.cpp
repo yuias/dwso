@@ -64,16 +64,15 @@ int64_t millisecondsBetween(Timestamp start, Timestamp end) {
     return result;
 }
 
-// The shortest digits without an exponent, with `.0` for a whole number.
-std::string floatText(double value) {
+}  // namespace
+
+std::string jsonFloat(double value) {
     std::array<char, 64> buffer{};
     const auto end = std::to_chars(buffer.data(), buffer.data() + buffer.size(), value, std::chars_format::fixed).ptr;
     std::string text(buffer.data(), end);
     if (!text.contains('.')) text += ".0";
     return text;
 }
-
-}  // namespace
 
 CompletedEntry completedEntry(const DownloadTask& task) {
     std::optional<double> duration;
@@ -102,7 +101,7 @@ std::string encodeCompleted(const CompletedEntry& entry) {
                          .completed_at = entry.completed_at,
                          .status = entry.status,
                          .error_message = entry.error_message};
-    if (entry.duration_secs) line.duration_secs = glz::raw_json{floatText(*entry.duration_secs)};
+    if (entry.duration_secs) line.duration_secs = glz::raw_json{jsonFloat(*entry.duration_secs)};
     // Writing to a string has no error to report here.
     return glz::write<json::kCompactWithNulls>(line).value();
 }

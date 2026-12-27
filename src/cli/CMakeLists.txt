@@ -1,10 +1,11 @@
 add_library(dwso_cli STATIC
     arguments.cpp
+    report.cpp
+    report_json.cpp
 )
-# dwso_base is here for the include directory of src.
 target_link_libraries(dwso_cli
-    PUBLIC dwso_base
-    PRIVATE argparse::argparse
+    PUBLIC dwso_model
+    PRIVATE argparse::argparse glaze::glaze
 )
 # The text of --version.
 target_compile_definitions(dwso_cli PRIVATE "DWSO_VERSION=\"${PROJECT_VERSION}\"")

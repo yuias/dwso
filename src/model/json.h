@@ -2,7 +2,7 @@
 #define DWSO_MODEL_JSON_H_
 
 // How glaze reads and writes the JSON of model. Private to model: only its
-// .cpp files include this.
+// .cpp files include this, and cli/report_json.cpp, which prints the records with the same rules.
 
 #include <algorithm>
 #include <cstddef>

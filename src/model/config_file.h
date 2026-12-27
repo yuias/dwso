@@ -22,6 +22,9 @@ std::expected<Config, Error> decodeConfig(std::string_view text, std::string_vie
 // Does not validate.
 std::expected<std::string, Error> encodeConfig(const Config& config);
 
+// The word for the policy in config.toml.
+std::string_view referrerPolicyName(ReferrerPolicy policy);
+
 // config.toml of one config directory, which must exist. A file that did not load is never overwritten by `save`.
 // Used by one owner; not thread-safe.
 class ConfigFile {

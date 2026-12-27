@@ -409,15 +409,8 @@ private:
     std::optional<Error> error_;
 };
 
-std::string_view policyName(ReferrerPolicy policy) {
-    for (const auto& [name, value] : kPolicies) {
-        if (value == policy) return name;
-    }
-    return kPolicies.front().first;
-}
-
 void writeReferrer(Writer& writer, const Referrer& referrer) {
-    writer.value("policy", policyName(referrer.policy));
+    writer.value("policy", referrerPolicyName(referrer.policy));
     if (!referrer.custom.empty()) writer.value("custom", referrer.custom);
 }
 
@@ -447,6 +440,13 @@ std::expected<std::string, Error> validText(const Config& config) {
 }
 
 }  // namespace
+
+std::string_view referrerPolicyName(ReferrerPolicy policy) {
+    for (const auto& [name, value] : kPolicies) {
+        if (value == policy) return name;
+    }
+    return kPolicies.front().first;
+}
 
 std::expected<Config, Error> decodeConfig(std::string_view text, std::string_view source,
                                           std::string_view default_directory) {
