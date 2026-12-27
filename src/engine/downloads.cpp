@@ -411,7 +411,13 @@ asio::awaitable<std::expected<void, Error>> Downloads::save() {
     changed_ = false;
     std::expected<void, Error> saved = co_await store_.saveQueue(snapshot());
     if (!saved) changed_ = true;
+    save_error_ = saved ? std::nullopt : std::optional(saved.error().message);
     co_return saved;
+}
+
+const std::optional<std::string>& Downloads::saveError() const {
+    thread_.check();
+    return save_error_;
 }
 
 void Downloads::scheduleSave() {

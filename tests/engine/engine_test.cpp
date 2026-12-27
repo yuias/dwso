@@ -506,6 +506,35 @@ TEST_CASE("A save that fails goes to the log and is tried again") {
     CHECK(home.savedTasks().size() == 1);
 }
 
+TEST_CASE("A shutdown whose last save failed tells why") {
+    const bool blocked = GENERATE(false, true);
+    Home home;
+    home.writeQueue({});
+    const auto engine = Engine::start(home.options());
+    if (blocked) {
+        // A directory in the place of the file.
+        std::filesystem::remove(home.directory.queueFile());
+        std::filesystem::create_directory(home.directory.queueFile());
+    }
+
+    add(*engine, home.server.url("/file.bin"), "a", false);
+    engine->shutdown();
+
+    CHECK(engine->saveError().has_value() == blocked);
+}
+
+TEST_CASE("A queue that did not load is not written, which is no failed save") {
+    Home home;
+    REQUIRE(writeAtomic(home.directory.queueFile(), "not a queue"));
+    const auto engine = Engine::start(home.options());
+
+    add(*engine, home.server.url("/file.bin"), "a", false);
+    until([&] { return home.logged("cannot save the queue"); });
+    engine->shutdown();
+
+    CHECK_FALSE(engine->saveError());
+}
+
 TEST_CASE("A command from another thread is either run before the shutdown ends or refused") {
     Home home;
     const auto engine = Engine::start(home.options());

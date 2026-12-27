@@ -153,6 +153,8 @@ void Engine::serve() {
         } else {
             context.run_for(options_.stop_limit);
         }
+        // Read only now, so that a save which was still running at the stop counts too.
+        if (!report_.queue_error) save_error_ = downloads.saveError();
         downloads_ = nullptr;
     }
     // Destroys the coroutines that have not ended. Nothing of them runs any more.

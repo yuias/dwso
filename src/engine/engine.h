@@ -78,6 +78,9 @@ public:
     // From any thread but the engine thread. Stops the runs, saves the queue and ends all threads. A second call
     // returns when the first has ended. It does not return while a disk does not answer.
     void shutdown();
+    // Why the last save of the queue failed; valid after shutdown(). Nothing also for a queue.json that did not load,
+    // which is not written.
+    const std::optional<std::string>& saveError() const { return save_error_; }
 
 private:
     explicit Engine(EngineOptions options) : options_(std::move(options)) {}
@@ -88,7 +91,8 @@ private:
     asio::awaitable<void> stop();
 
     const EngineOptions options_;
-    LoadReport report_{};  // written before start() returns
+    LoadReport report_{};                                   // written before start() returns
+    std::optional<std::string> save_error_ = std::nullopt;  // written before the engine thread ends
     std::unique_ptr<asio::io_context> context_ = std::make_unique<asio::io_context>(1);
     const asio::any_io_executor executor_ = context_->get_executor();
     std::latch ready_{1};

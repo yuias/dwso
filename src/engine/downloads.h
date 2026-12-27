@@ -213,6 +213,8 @@ public:
 
     // Writes the queue; the result is that of a write that began after the call.
     asio::awaitable<std::expected<void, Error>> save();
+    // Why the write that ended last failed; nothing when it succeeded.
+    const std::optional<std::string>& saveError() const;
     // Writes the queue if anything changed since it was last saved; a failure goes to the log. The last save of a
     // shutdown.
     asio::awaitable<void> saveChanges();
@@ -360,6 +362,7 @@ private:
     bool delivering_ = false;
 
     bool changed_ = false;  // since the last save began
+    std::optional<std::string> save_error_{};
     bool save_scheduled_ = false;
     bool sweep_scheduled_ = false;
     bool swept_ = false;  // whether the recovered tasks have had their auto start

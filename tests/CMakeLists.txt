@@ -124,6 +124,7 @@ add_executable(dwso_engine_tests
     engine/downloads_test.cpp
     engine/engine_test.cpp
     engine/host_breaker_test.cpp
+    engine/host_test.cpp
     engine/http_thread_test.cpp
     engine/part_plan_test.cpp
     engine/proxy_test.cpp
