@@ -33,6 +33,7 @@ add_executable(dwso_model_tests
     model/config_keys_test.cpp
     model/config_test.cpp
     model/header_rules_test.cpp
+    model/http_advice_test.cpp
     model/message_json_test.cpp
     model/naming_test.cpp
     model/pipe_name_test.cpp
@@ -40,6 +41,7 @@ add_executable(dwso_model_tests
     model/settings_test.cpp
     model/task_edit_test.cpp
     model/text_test.cpp
+    model/url_test.cpp
 )
 target_compile_definitions(dwso_model_tests PRIVATE "DWSO_TEST_DATA_DIR=\"${CMAKE_CURRENT_SOURCE_DIR}/data\"")
 target_include_directories(dwso_model_tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
@@ -201,7 +203,6 @@ add_executable(dwso_engine_tests
     engine/slots_test.cpp
     engine/store_test.cpp
     engine/test_server_test.cpp
-    engine/url_test.cpp
     engine/worker_thread_test.cpp
 )
 target_include_directories(dwso_engine_tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")

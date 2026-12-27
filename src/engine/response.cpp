@@ -18,8 +18,9 @@
 
 #include "base/error.h"
 #include "base/utf.h"
-#include "engine/url.h"
+#include "model/http_advice.h"
 #include "model/messages.h"
+#include "model/url.h"
 
 namespace dwso {
 namespace {
@@ -137,28 +138,7 @@ ServerInfo readResponse(long status, std::span<const Header> headers) {
     return info;
 }
 
-std::string statusText(long status) {
-    const auto text = [status](std::string_view description) {
-        return std::format("HTTP {} - {}", status, description);
-    };
-    switch (status) {
-        case 400: return text("Bad Request");
-        case 401: return text("Unauthorized");
-        case 403: return text("Forbidden");
-        case 404: return text("Not Found");
-        case 410: return text("Gone");
-        case 429: return text("Too Many Requests");
-        case 500: return text("Internal Server Error");
-        case 502: return text("Bad Gateway");
-        case 503: return text("Service Unavailable");
-        case 504: return text("Gateway Timeout");
-        default: break;
-    }
-    const std::string_view kind = status >= 400 && status < 500 ? "Client Error"
-                                  : status >= 500               ? "Server Error"
-                                                                : "HTTP Error";
-    return text(std::format("{} ({})", kind, status));
-}
+std::string statusText(long status) { return std::format("HTTP {} - {}", status, httpAdvice(status).title); }
 
 std::optional<ContentRange> parseContentRange(std::string_view value) {
     constexpr std::string_view kUnit = "bytes ";

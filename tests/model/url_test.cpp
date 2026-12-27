@@ -1,6 +1,8 @@
-#include "engine/url.h"
+#include "model/url.h"
 
 #include <catch2/catch_test_macros.hpp>
+#include <cstddef>
+#include <format>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -174,6 +176,39 @@ TEST_CASE("A reference is resolved against the URL of the page") {
     CHECK_FALSE(resolveUrl(base, "http://["));
     CHECK_FALSE(resolveUrl(base, "\xff"));
     CHECK_FALSE(resolveUrl("not a url", "x"));
+}
+
+TEST_CASE("The URLs of a text with prose are taken without their brackets and quotes, each once and in order") {
+    const std::string_view text =
+            "Files: <https://example.com/a.zip> and (https://example.com/b.zip)\r\n"
+            "\u3000\"https://example.com/c.zip\"\u3000https://example.com/a.zip\r\n"
+            "\r\n"
+            "mailto:someone@example.com\r\n"
+            "https://example.com/img[1-10].jpg\r\n";
+
+    CHECK(parseUrlText(text) == Urls{"https://example.com/a.zip", "https://example.com/b.zip",
+                                     "https://example.com/c.zip", "https://example.com/img[1-10].jpg"});
+}
+
+TEST_CASE("A text with more URLs than one registration takes gives one more than that") {
+    std::string text;
+    for (size_t i = 0; i < 1200; ++i) text += std::format("https://example.com/{}\n", i);
+
+    const Urls urls = parseUrlText(text);
+
+    REQUIRE(urls.size() == 1001);
+    CHECK(urls.back() == "https://example.com/1000");
+}
+
+TEST_CASE("The URL of an Internet Shortcut is that of its own section") {
+    const std::string_view content =
+            "[{000214A0-0000-0000-C000-000000000046}]\r\n"
+            "URL=https://example.com/other\r\n"
+            "[InternetShortcut]\r\n"
+            "IconIndex=0\r\n"
+            " url = https://example.com/file.zip \r\n";
+
+    CHECK(parseInternetShortcut(content) == "https://example.com/file.zip");
 }
 
 }  // namespace

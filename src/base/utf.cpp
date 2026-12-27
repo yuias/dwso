@@ -12,13 +12,12 @@ constexpr char32_t kReplacement = 0xFFFD;
 bool isHighSurrogate(char16_t unit) { return unit >= 0xD800 && unit <= 0xDBFF; }
 bool isLowSurrogate(char16_t unit) { return unit >= 0xDC00 && unit <= 0xDFFF; }
 
-// The property White_Space.
+}  // namespace
+
 bool isWhiteSpace(char32_t c) {
     return (c >= 0x09 && c <= 0x0D) || c == 0x20 || c == 0x85 || c == 0xA0 || c == 0x1680 ||
            (c >= 0x2000 && c <= 0x200A) || c == 0x2028 || c == 0x2029 || c == 0x202F || c == 0x205F || c == 0x3000;
 }
-
-}  // namespace
 
 char32_t decodeUtf8(std::string_view text, size_t& pos) {
     const auto lead = static_cast<uint8_t>(text[pos++]);

@@ -19,6 +19,13 @@ TEST_CASE("A size is written in binary units") {
     CHECK(formatSize(uint64_t{2048} << 40) == "2048.00 TB");
 }
 
+TEST_CASE("A speed is written in binary units with one decimal above bytes") {
+    CHECK(formatSpeed(500.0) == "500 B/s");
+    CHECK(formatSpeed(1.7 * 1024 * 1024) == "1.7 MB/s");
+}
+
+TEST_CASE("A duration is written in hours, minutes and seconds") { CHECK(formatDuration(3661) == "1:01:01"); }
+
 TEST_CASE("A percentage stops at 255 and is 0 for nothing of nothing") {
     CHECK(percent(50, 200) == 25);
     CHECK(percent(1000, 1) == 255);

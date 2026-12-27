@@ -15,6 +15,12 @@ std::string quoted(std::string_view text);
 // In binary units up to TB, with two decimals above bytes.
 std::string formatSize(uint64_t bytes);
 
+// Bytes per second in binary units up to GB, with one decimal above bytes.
+std::string formatSpeed(double bytes_per_second);
+
+// `h:mm:ss`.
+std::string formatDuration(uint64_t seconds);
+
 // `downloaded` of `total` in whole percent, at most 255; 0 when both are 0.
 uint8_t percent(uint64_t downloaded, uint64_t total);
 

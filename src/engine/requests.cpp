@@ -18,7 +18,7 @@
 #include "engine/http_thread.h"
 #include "engine/part_plan.h"
 #include "engine/response.h"
-#include "engine/url.h"
+#include "model/url.h"
 #include "model/config.h"
 #include "model/header_rules.h"
 #include "model/messages.h"

@@ -15,7 +15,7 @@
 #include <system_error>
 
 #include "base/utf.h"
-#include "engine/url.h"
+#include "model/url.h"
 #include "model/proxy_sources.h"
 
 namespace dwso {

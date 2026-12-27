@@ -45,6 +45,18 @@ std::string formatSize(uint64_t bytes) {
     return unit == 0 ? std::format("{} B", bytes) : std::format("{:.2f} {}", size, kUnits[unit]);
 }
 
+std::string formatSpeed(double bytes_per_second) {
+    constexpr std::array<std::string_view, 4> kUnits = {"B/s", "KB/s", "MB/s", "GB/s"};
+    double speed = bytes_per_second;
+    size_t unit = 0;
+    for (; speed >= 1024.0 && unit + 1 < kUnits.size(); ++unit) speed /= 1024.0;
+    return unit == 0 ? std::format("{:.0f} {}", speed, kUnits[unit]) : std::format("{:.1f} {}", speed, kUnits[unit]);
+}
+
+std::string formatDuration(uint64_t seconds) {
+    return std::format("{}:{:02}:{:02}", seconds / 3600, seconds % 3600 / 60, seconds % 60);
+}
+
 uint8_t percent(uint64_t downloaded, uint64_t total) {
     // Checked before the conversion, which is undefined in C++ for a value that does not fit.
     const double value = static_cast<double>(downloaded) / static_cast<double>(total) * 100.0;

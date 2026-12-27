@@ -26,7 +26,7 @@
 #include "engine/queue.h"
 #include "engine/slots.h"
 #include "engine/store.h"
-#include "engine/url.h"
+#include "model/url.h"
 #include "model/config.h"
 #include "model/messages.h"
 #include "model/naming.h"

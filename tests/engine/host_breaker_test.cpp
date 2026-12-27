@@ -6,7 +6,7 @@
 #include <limits>
 #include <string>
 
-#include "engine/url.h"
+#include "model/url.h"
 
 namespace dwso {
 namespace {

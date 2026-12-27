@@ -11,6 +11,9 @@ namespace dwso {
 std::u16string toUtf16(std::string_view text);
 std::string toUtf8(std::u16string_view text);
 
+// The characters with the Unicode property White_Space.
+bool isWhiteSpace(char32_t c);
+
 // The text without the white space at its ends: the characters with the Unicode property White_Space.
 std::string_view trimWhiteSpace(std::string_view text);
 

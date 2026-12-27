@@ -1,7 +1,8 @@
-#include "engine/url.h"
+#include "model/url.h"
 
 #include <ada.h>
 
+#include <algorithm>
 #include <charconv>
 #include <cstddef>
 #include <cstdint>
@@ -10,6 +11,7 @@
 #include <string>
 #include <string_view>
 #include <system_error>
+#include <unordered_set>
 #include <vector>
 
 #include "base/utf.h"
@@ -89,6 +91,25 @@ std::optional<Range> findRange(std::string_view url) {
                      .last = url.substr(dash + 1, close - dash - 1)};
     }
     return std::nullopt;
+}
+
+bool sameIgnoringAsciiCase(std::string_view text, std::string_view lower) {
+    return std::ranges::equal(text, lower, {},
+                              [](char c) { return c >= 'A' && c <= 'Z' ? static_cast<char>(c - 'A' + 'a') : c; });
+}
+
+// The words that white space separates.
+std::vector<std::string_view> words(std::string_view text) {
+    std::vector<std::string_view> found;
+    size_t start = 0;
+    for (size_t pos = 0; pos < text.size();) {
+        const size_t before = pos;
+        if (!isWhiteSpace(decodeUtf8(text, pos))) continue;
+        if (before > start) found.push_back(text.substr(start, before - start));
+        start = pos;
+    }
+    if (start < text.size()) found.push_back(text.substr(start));
+    return found;
 }
 
 }  // namespace
@@ -193,6 +214,57 @@ std::optional<std::string> refererFor(const Referrer& policy, std::string_view u
     const size_t slash = path.rfind('/');
     referer += with_path && slash != std::string_view::npos ? path.substr(0, slash + 1) : std::string_view("/");
     return referer;
+}
+
+std::vector<std::string> parseUrlText(std::string_view text) {
+    constexpr std::string_view kWrappers = "<>\"'()";
+    constexpr size_t kStopAt = kMaxUrlsPerRegistration + 1;
+    std::vector<std::string> urls;
+    std::unordered_set<std::string_view> seen;
+    const auto take = [&](std::string_view candidate) {
+        if (urls.size() < kStopAt && seen.insert(candidate).second) urls.emplace_back(candidate);
+    };
+    for (size_t start = 0; start < text.size() && urls.size() < kStopAt;) {
+        const size_t end = std::min(text.find('\n', start), text.size());
+        const std::string_view line = trimWhiteSpace(text.substr(start, end - start));
+        start = end + 1;
+        const std::vector<std::string_view> parts = words(line);
+        // A URL may be written with spaces, so that `url url` would be read as one; only a single word is a line.
+        if (parts.size() == 1 && isDownloadUrl(line)) {
+            take(line);
+            continue;
+        }
+        for (std::string_view word : parts) {
+            const size_t first = word.find_first_not_of(kWrappers);
+            if (first == std::string_view::npos) continue;
+            word = word.substr(first, word.find_last_not_of(kWrappers) - first + 1);
+            if (isDownloadUrl(word)) take(word);
+        }
+    }
+    return urls;
+}
+
+std::optional<std::string> parseInternetShortcut(std::string_view content) {
+    bool in_section = false;
+    for (size_t start = 0; start < content.size();) {
+        const size_t end = std::min(content.find('\n', start), content.size());
+        const std::string_view line = trimWhiteSpace(content.substr(start, end - start));
+        start = end + 1;
+        if (line.starts_with('[') && line.ends_with(']')) {
+            in_section = sameIgnoringAsciiCase(trimWhiteSpace(line.substr(1, line.size() - 2)), "internetshortcut");
+            continue;
+        }
+        const size_t equals = line.find('=');
+        if (!in_section || equals == std::string_view::npos ||
+            !sameIgnoringAsciiCase(trimWhiteSpace(line.substr(0, equals)), "url")) {
+            continue;
+        }
+        // Only the first one counts, as for Windows.
+        const std::string_view value = trimWhiteSpace(line.substr(equals + 1));
+        if (!isDownloadUrl(value)) return std::nullopt;
+        return std::string(value);
+    }
+    return std::nullopt;
 }
 
 }  // namespace dwso

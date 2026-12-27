@@ -1,6 +1,7 @@
-#ifndef DWSO_ENGINE_URL_H_
-#define DWSO_ENGINE_URL_H_
+#ifndef DWSO_MODEL_URL_H_
+#define DWSO_MODEL_URL_H_
 
+#include <cstddef>
 #include <cstdint>
 #include <optional>
 #include <string>
@@ -47,6 +48,18 @@ std::vector<std::string> expandUrl(std::string_view url);
 // the host of a URL that has none.
 std::optional<std::string> refererFor(const Referrer& policy, std::string_view url);
 
+// The most URLs that one paste, drop or added range may give.
+inline constexpr size_t kMaxUrlsPerRegistration = 1000;
+
+// The URLs of a pasted or dropped text, in its order, each once and as written: a line that holds nothing else, or
+// each word that is one, without the brackets and quotes around it. Stops after one URL more than
+// kMaxUrlsPerRegistration, so that the caller sees that the text has more.
+std::vector<std::string> parseUrlText(std::string_view text);
+
+// The URL of the text of an Internet Shortcut (`.url`) file: the first `URL` of its `[InternetShortcut]` section, when
+// that is a URL that can be queued.
+std::optional<std::string> parseInternetShortcut(std::string_view content);
+
 }  // namespace dwso
 
-#endif  // DWSO_ENGINE_URL_H_
+#endif  // DWSO_MODEL_URL_H_
