@@ -33,6 +33,7 @@
 #include "cli/route.h"
 #include "cli/streams.h"
 #include "cli/task_commands.h"
+#include "cli/writer.h"
 #include "engine/engine.h"
 #include "log/app_log.h"
 #include "model/pipe_name.h"
@@ -42,6 +43,7 @@
 #include "platform/windows/pipe_server.h"
 #include "platform/windows/proxy_settings.h"
 #include "platform/windows/registry.h"
+#include "platform/windows/writer_lock.h"
 
 namespace dwso {
 namespace {
@@ -109,12 +111,22 @@ private:
     wil::unique_hfile name_{};  // keeps the name taken once the server has stopped
 };
 
+TakeWriterLock writerLockOf(const ConfigDir& dir) {
+    return [dir](std::chrono::milliseconds wait) -> std::expected<WriterHold, Error> {
+        auto taken = WriterLock::tryTake(dir, wait);
+        if (!taken) return std::unexpected(std::move(taken.error()));
+        if (!*taken) return WriterHold();
+        return std::make_shared<WriterLock>(std::move(**taken));
+    };
+}
+
 int runHeadless(const ConfigDir& dir, AppLog& log) {
     StopEvent stop;
     WindowsControlPipe pipe;
     return runDaemon({.engine = engineOptions(dir),
                       .pipe_name = pipeName(dir, pipeOverride()),
                       .pipe = pipe,
+                      .take_writer_lock = writerLockOf(dir),
                       .wait_for_stop = [&stop] { stop.wait(); },
                       .request_stop = [&stop] { stop.set(); },
                       .version = std::string(programVersion()),
@@ -179,6 +191,7 @@ int runHere(const Command& command, const ConfigDir& dir, AppLog& log) {
 int runOne(const Command& command, const ConfigDir& dir, AppLog& log) {
     return runCommand(command, {.pipe_name = pipeName(dir, pipeOverride()),
                                 .connect = linkTo,
+                                .take_writer_lock = writerLockOf(dir),
                                 .run_here = [&dir, &log](const Command& here) { return runHere(here, dir, log); },
                                 .io = standardStreams()});
 }

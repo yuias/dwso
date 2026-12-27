@@ -58,6 +58,13 @@ int runDaemon(DaemonContext context) {
     if (!context.pipe_name) return failed(context.io, {.message = context.pipe_name.error().message});
     const std::string pipe_name = *context.pipe_name;
 
+    // Until the pipe is served, a command that changes a file in its own process would not see this daemon: the writer
+    // lock keeps it from doing so while the files are loaded, and lets it find the daemon afterwards.
+    auto taken = context.take_writer_lock(kWriterWait);
+    if (!taken) return failed(context.io, writerLockFailed(taken.error()));
+    WriterHold hold = std::move(*taken);  // declared first: given up after everything below
+    if (!hold) return failed(context.io, writerBusy());
+
     // The name is claimed before anything is loaded, so that a second daemon neither reads nor writes the files.
     if (const auto claimed = context.pipe.claim(pipe_name); !claimed) {
         return failed(context.io, claimFailure(claimed.error(), pipe_name));
@@ -116,6 +123,7 @@ int runDaemon(DaemonContext context) {
                                               const std::string& message) { context.log.write(severity, message); }});
         co_return;
     });
+    hold.reset();  // here, on the thread that took it
 
     context.io.out(std::format("dwso daemon running (pid {}, pipe {})\n", context.pid, pipe_name));
     context.log.write(LogSeverity::Info, std::format("daemon running on {}", pipe_name));

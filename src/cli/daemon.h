@@ -12,6 +12,7 @@
 
 #include "base/error.h"
 #include "cli/streams.h"
+#include "cli/writer.h"
 #include "engine/engine.h"
 #include "log/app_log.h"
 #include "platform/windows/pipe_server.h"
@@ -38,6 +39,8 @@ struct DaemonContext {
     EngineOptions engine;  // runDaemon sets auto_start and what writes to the log
     std::expected<std::string, Error> pipe_name;
     ControlPipe& pipe;
+    // Held from before the pipe is claimed until it is served.
+    TakeWriterLock take_writer_lock;
     // Returns when the daemon is asked to end: by the console, or by request_stop.
     std::function<void()> wait_for_stop;
     std::function<void()> request_stop;

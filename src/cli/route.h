@@ -11,11 +11,13 @@
 #include "cli/arguments.h"
 #include "cli/error.h"
 #include "cli/streams.h"
+#include "cli/writer.h"
 #include "model/messages.h"
 #include "platform/windows/pipe_client.h"
 
 // Which process runs a command, the request that a daemon gets for it, and what is written for the reply. A command
-// that runs in its own process gets the same replies from a Host there, so both ways print and end alike.
+// that runs in its own process gets the same replies from a Host there, so both ways print and end alike. One that
+// changes a file there holds the writer lock meanwhile.
 
 namespace dwso {
 
@@ -52,6 +54,7 @@ struct DaemonLink {
 struct CommandContext {
     std::expected<std::string, Error> pipe_name;
     std::function<DaemonLink(const std::string&)> connect;
+    TakeWriterLock take_writer_lock;
     std::function<int(const Command&)> run_here;  // in this process
     Streams io;
 };

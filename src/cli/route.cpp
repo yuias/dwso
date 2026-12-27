@@ -136,6 +136,58 @@ constexpr Handler handlerFor(const command::ScriptDisable& /*command*/) { return
 constexpr Handler handlerFor(const command::ScriptTest& /*command*/) { return Handler::None; }
 constexpr Handler handlerFor(const command::ScriptReload& /*command*/) { return Handler::None; }
 
+// Whether it changes a file when it runs in this process. The same rule as above.
+// Without a daemon `--immediate` is refused.
+constexpr bool writesFor(const command::Add& command) { return !command.immediate; }
+constexpr bool writesFor(const command::BatchAdd& /*command*/) { return true; }
+constexpr bool writesFor(const command::List& /*command*/) { return false; }
+constexpr bool writesFor(const command::Status& /*command*/) { return false; }
+// Without a daemon only `start --wait` starts anything.
+constexpr bool writesFor(const command::Start& command) { return command.wait; }
+constexpr bool writesFor(const command::Pause& /*command*/) { return true; }
+constexpr bool writesFor(const command::Remove& /*command*/) { return true; }
+constexpr bool writesFor(const command::StartAll& /*command*/) { return false; }
+constexpr bool writesFor(const command::PauseAll& /*command*/) { return true; }
+constexpr bool writesFor(const command::Wait& /*command*/) { return false; }
+constexpr bool writesFor(const command::Modify& /*command*/) { return true; }
+constexpr bool writesFor(const command::Priority& /*command*/) { return true; }
+constexpr bool writesFor(const command::Move& /*command*/) { return true; }
+constexpr bool writesFor(const command::Clear& /*command*/) { return true; }
+constexpr bool writesFor(const command::ConfigGet& /*command*/) { return false; }
+constexpr bool writesFor(const command::ConfigSet& /*command*/) { return true; }
+constexpr bool writesFor(const command::ConfigShow& /*command*/) { return false; }
+constexpr bool writesFor(const command::FolderList& /*command*/) { return false; }
+constexpr bool writesFor(const command::FolderShow& /*command*/) { return false; }
+constexpr bool writesFor(const command::FolderCreate& /*command*/) { return true; }
+constexpr bool writesFor(const command::FolderConfig& /*command*/) { return true; }
+constexpr bool writesFor(const command::FolderDelete& /*command*/) { return true; }
+constexpr bool writesFor(const command::ExportQueue& /*command*/) { return false; }
+constexpr bool writesFor(const command::ExportConfig& /*command*/) { return false; }
+constexpr bool writesFor(const command::ImportQueue& /*command*/) { return true; }
+constexpr bool writesFor(const command::ImportConfig& /*command*/) { return true; }
+constexpr bool writesFor(const command::Logs& /*command*/) { return false; }
+constexpr bool writesFor(const command::History& /*command*/) { return false; }
+constexpr bool writesFor(const command::Stats& /*command*/) { return false; }
+constexpr bool writesFor(const command::DebugManagerState& /*command*/) { return false; }
+constexpr bool writesFor(const command::DebugFolderSlots& /*command*/) { return false; }
+constexpr bool writesFor(const command::DebugTask& /*command*/) { return false; }
+constexpr bool writesFor(const command::DebugValidateConfig& /*command*/) { return false; }
+constexpr bool writesFor(const command::DebugCheckQueue& /*command*/) { return false; }
+constexpr bool writesFor(const command::TestGenerateTasks& /*command*/) { return true; }
+constexpr bool writesFor(const command::TestResetQueue& /*command*/) { return true; }
+constexpr bool writesFor(const command::TestResetConfig& /*command*/) { return true; }
+constexpr bool writesFor(const command::BridgeInstall& /*command*/) { return false; }
+constexpr bool writesFor(const command::BridgeUninstall& /*command*/) { return false; }
+constexpr bool writesFor(const command::BridgeStatus& /*command*/) { return false; }
+constexpr bool writesFor(const command::DaemonPing& /*command*/) { return false; }
+constexpr bool writesFor(const command::DaemonStatus& /*command*/) { return false; }
+constexpr bool writesFor(const command::DaemonStop& /*command*/) { return false; }
+constexpr bool writesFor(const command::ScriptList& /*command*/) { return false; }
+constexpr bool writesFor(const command::ScriptEnable& /*command*/) { return false; }
+constexpr bool writesFor(const command::ScriptDisable& /*command*/) { return false; }
+constexpr bool writesFor(const command::ScriptTest& /*command*/) { return false; }
+constexpr bool writesFor(const command::ScriptReload& /*command*/) { return false; }
+
 std::unexpected<CliError> invalidInput(std::string message) {
     return std::unexpected(CliError{.code = exit_code::kInvalidInput, .message = std::move(message)});
 }
@@ -423,8 +475,18 @@ int runCommand(const Command& command, const CommandContext& context) {
     };
     if (!context.pipe_name) return unreachable(context.pipe_name.error().message);
     const DaemonLink daemon = context.connect(*context.pipe_name);
-    // Once, and before anything is loaded or looked at.
-    const DaemonProbe probe = daemon.probe();
+    // Before anything is loaded or looked at.
+    DaemonProbe probe = daemon.probe();
+    WriterHold hold;
+    const bool writes = std::visit([](const auto& body) { return writesFor(body); }, command);
+    if (probe.kind == DaemonProbe::Kind::NotRunning && route != Route::Daemon && writes) {
+        auto taken = context.take_writer_lock(kWriterWait);
+        if (!taken) return failed(context.io, writerLockFailed(taken.error()));
+        hold = std::move(*taken);
+        // A daemon holds the lock until it serves its pipe, so one that has started since the first probe is found now.
+        probe = daemon.probe();
+        if (probe.kind == DaemonProbe::Kind::NotRunning && !hold) return failed(context.io, writerBusy());
+    }
     switch (probe.kind) {
         case DaemonProbe::Kind::Unreachable: return unreachable(probe.detail);
         case DaemonProbe::Kind::NotRunning:
@@ -432,6 +494,7 @@ int runCommand(const Command& command, const CommandContext& context) {
             return failed(context.io, {.code = exit_code::kUnreachable, .message = "dwso is not running"});
         case DaemonProbe::Kind::Running: break;
     }
+    hold.reset();  // the daemon keeps the files from here on
     if (route == Route::Refused) {
         return failed(context.io,
                       {.code = exit_code::kAlreadyRunning,

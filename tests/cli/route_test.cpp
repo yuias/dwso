@@ -1,8 +1,10 @@
-// Which process runs a command, and the talk with a daemon whose answers the test gives.
+// Which process runs a command, and the talk with a daemon whose answers the test gives, as it does those of the
+// writer lock.
 
 #include "cli/route.h"
 
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 #include <chrono>
 #include <cstddef>
 #include <deque>
@@ -18,6 +20,7 @@
 
 #include "base/uuid.h"
 #include "cli/arguments.h"
+#include "cli/writer.h"
 #include "model/messages.h"
 
 namespace dwso {
@@ -45,19 +48,31 @@ struct Routing {
             return DaemonLink{.probe = [this] { return probe(); },
                               .send = [this](const Request& request, Limit limit) -> Answer {
                                   sent.push_back(request);
+                                  held_when_sent = held;
                                   limits.push_back(limit);
                                   return answer(request);
                               },
                               .now = [this] { return time; },
                               .pause = [this] { time += 200ms; }};
         };
+        const auto take_lock = [this](std::chrono::milliseconds wait) -> std::expected<WriterHold, Error> {
+            ++lock_asked;
+            lock_wait = wait;
+            if (lock_error) return std::unexpected(*lock_error);
+            if (!lock_free) return WriterHold();
+            held = true;
+            return WriterHold(this, [this](Routing* /*routing*/) { held = false; });
+        };
         const auto run_here = [this](const Command& here) {
+            held_when_run = held;
             ran_here.emplace_back(std::visit([](const auto& body) { return body.kName; }, here));
             return 0;
         };
         const Streams io{.out = [this](std::string_view text) { output += text; },
                          .err = [this](std::string_view text) { errors += text; }};
-        return runCommand(command, {.pipe_name = pipe, .connect = connect, .run_here = run_here, .io = io});
+        return runCommand(
+                command,
+                {.pipe_name = pipe, .connect = connect, .take_writer_lock = take_lock, .run_here = run_here, .io = io});
     }
 
     // The probes in turn; the last one stays.
@@ -72,7 +87,15 @@ struct Routing {
     std::deque<DaemonProbe> probes{kRunning};
     std::function<Answer(const Request&)> answer = [](const Request&) -> Answer { return response::Ok{"done"}; };
 
+    bool lock_free = true;  // false: another keeps it for as long as the command waits
+    std::optional<Error> lock_error;
+
     std::string connected_to;
+    int lock_asked = 0;
+    std::chrono::milliseconds lock_wait{};
+    bool held = false;
+    bool held_when_run = false;
+    bool held_when_sent = false;
     int probed = 0;
     std::vector<Request> sent;
     std::vector<Limit> limits;
@@ -83,6 +106,11 @@ struct Routing {
 };
 
 const Uuid kTask = Uuid::parse(kId).value();
+
+template <size_t... Index>
+std::vector<Command> everyCommand(std::index_sequence<Index...> /*indices*/) {
+    return {Command(std::in_place_index<Index>)...};
+}
 
 TEST_CASE("Each command has its kind") {
     const std::vector<std::pair<Command, Route>> kinds{
@@ -382,11 +410,6 @@ TEST_CASE("daemon stop without a reply succeeds when the daemon is gone") {
     CHECK(routing.errors == "Error: closed\n");
 }
 
-template <size_t... Index>
-std::vector<Command> everyCommand(std::index_sequence<Index...> /*indices*/) {
-    return {Command(std::in_place_index<Index>)...};
-}
-
 TEST_CASE("Every command that can run in its own process has what runs it there") {
     for (const Command& command : everyCommand(std::make_index_sequence<std::variant_size_v<Command>>())) {
         const std::string_view name = std::visit([](const auto& body) { return body.kName; }, command);
@@ -394,6 +417,113 @@ TEST_CASE("Every command that can run in its own process has what runs it there"
         const bool never_here = routeOf(command) == Route::Daemon || name.starts_with("script ");
         CHECK((handlerOf(command) == Handler::None) == never_here);
     }
+}
+
+TEST_CASE("Without a daemon only a command that changes a file takes the writer lock") {
+    const std::set<std::string_view> changing{"add",
+                                              "batch-add",
+                                              "pause",
+                                              "remove",
+                                              "pause-all",
+                                              "modify",
+                                              "priority",
+                                              "move",
+                                              "clear",
+                                              "config set",
+                                              "folder create",
+                                              "folder config",
+                                              "folder delete",
+                                              "import queue",
+                                              "import config",
+                                              "test generate-tasks",
+                                              "test reset-queue",
+                                              "test reset-config"};
+    Routing routing;
+    routing.probes = {kNotRunning};
+    const auto check = [&routing](const Command& command, bool takes) {
+        routing.lock_asked = 0;
+        routing.held_when_run = false;
+        routing.run(command);
+        CHECK(routing.lock_asked == (takes ? 1 : 0));
+        CHECK(routing.held_when_run == takes);
+        CHECK_FALSE(routing.held);
+    };
+    for (const Command& command : everyCommand(std::make_index_sequence<std::variant_size_v<Command>>())) {
+        const std::string_view name = std::visit([](const auto& body) { return body.kName; }, command);
+        INFO(name);
+        check(command, changing.contains(name));
+    }
+    // What only a daemon can do is refused without one, so it changes nothing.
+    INFO("start --wait and add --immediate");
+    check(command::Start{.id = kId, .wait = true}, true);
+    check(command::Add{.url = "http://host.test/a", .immediate = true}, false);
+}
+
+TEST_CASE("Beside a daemon no command takes the writer lock") {
+    Routing routing;
+    for (const Command& command :
+         {Command(command::PauseAll{}), Command(command::Clear{.status = "error"}), Command(command::ConfigShow{})}) {
+        routing.run(command);
+        CHECK(routing.lock_asked == 0);
+    }
+}
+
+TEST_CASE("A command waits for the writer lock for 10 seconds, and probes again when it has it") {
+    Routing routing;
+    routing.probes = {kNotRunning};
+    CHECK(routing.run(command::PauseAll{}) == 0);
+    CHECK(routing.lock_wait == 10s);
+    CHECK(routing.probed == 2);
+    CHECK(routing.ran_here == std::vector<std::string>{"pause-all"});
+    CHECK(routing.held_when_run);
+    CHECK_FALSE(routing.held);
+}
+
+TEST_CASE("A daemon that has started while a command waited for the writer lock gets the command, or refuses it") {
+    // Whether the command got the lock or gave up.
+    const bool got = GENERATE(true, false);
+    Routing routing;
+    routing.lock_free = got;
+
+    routing.probes = {kNotRunning, kRunning};
+    CHECK(routing.run(command::PauseAll{}) == 0);
+    CHECK(routing.sent == std::vector<Request>{request::PauseAll{}});
+    CHECK_FALSE(routing.held_when_sent);
+    CHECK(routing.ran_here.empty());
+
+    routing.probes = {kNotRunning, kRunning};
+    CHECK(routing.run(command::Clear{.status = "error"}) == 4);
+    CHECK(routing.errors ==
+          "Error: dwso is running (pid 77) for this config directory; stop it first with `dwso daemon stop`\n");
+    CHECK(routing.ran_here.empty());
+}
+
+TEST_CASE("A writer lock that another keeps gives 4, and nothing is run") {
+    Routing routing;
+    routing.probes = {kNotRunning};
+    routing.lock_free = false;
+    CHECK(routing.run(command::PauseAll{}) == 4);
+    CHECK(routing.errors == "Error: another dwso is working on this config directory; try again when it has ended\n");
+    CHECK(routing.ran_here.empty());
+    CHECK(routing.sent.empty());
+}
+
+TEST_CASE("A name of the pipe that is taken without an answer after the wait gives 5") {
+    Routing routing;
+    routing.probes = {kNotRunning, kUnreachable};
+    CHECK(routing.run(command::PauseAll{}) == 5);
+    CHECK(routing.errors == "Error: daemon unreachable: no answer\n");
+    CHECK(routing.ran_here.empty());
+    CHECK_FALSE(routing.held);
+}
+
+TEST_CASE("A writer lock that cannot be taken gives 1") {
+    Routing routing;
+    routing.probes = {kNotRunning};
+    routing.lock_error = Error{"access is denied"};
+    CHECK(routing.run(command::PauseAll{}) == 1);
+    CHECK(routing.errors == "Error: failed to lock the config directory: access is denied\n");
+    CHECK(routing.ran_here.empty());
 }
 
 }  // namespace

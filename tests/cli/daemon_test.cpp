@@ -1,4 +1,4 @@
-// The daemon in the test process: the control pipe and the request to end are those of the test.
+// The daemon in the test process: the control pipe, the writer lock and the request to end are those of the test.
 
 #include "cli/daemon.h"
 
@@ -21,11 +21,13 @@
 #include <stdexcept>
 #include <string>
 #include <string_view>
+#include <thread>
 #include <utility>
 #include <variant>
 #include <vector>
 
 #include "cli/engine_fixture.h"
+#include "cli/writer.h"
 #include "model/messages.h"
 
 namespace dwso {
@@ -108,6 +110,7 @@ struct Daemon : CliHome {
         return runDaemon({.engine = std::move(options),
                           .pipe_name = std::move(pipe_name),
                           .pipe = pipe,
+                          .take_writer_lock = [this](std::chrono::milliseconds wait) { return takeLock(wait); },
                           .wait_for_stop =
                                   [this] {
                                       if (while_serving) while_serving();
@@ -119,15 +122,32 @@ struct Daemon : CliHome {
                           .io = streams()});
     }
 
+    std::expected<WriterHold, Error> takeLock(std::chrono::milliseconds wait) {
+        lock_wait = wait;
+        if (while_locking) while_locking();
+        if (!lock_free) {
+            steps.add("busy");
+            return WriterHold();
+        }
+        steps.add("lock");
+        return WriterHold(this, [this, taker = std::this_thread::get_id()](Daemon* /*daemon*/) {
+            steps.add(std::this_thread::get_id() == taker ? "unlock" : "unlock on another thread");
+        });
+    }
+
     Steps steps;
     FakePipe pipe{steps};
+    bool lock_free = true;
+    std::chrono::milliseconds lock_wait{};
+    std::function<void()> while_locking;  // what another does while the daemon waits for the lock
     std::function<void()> while_serving;
     int stop_requests = 0;
 };
 
 // The steps end with the pipe stopping, the last save and the release of the name, in that order. A save that was
-// under way when the pipe stopped can come in between.
-void checkEnd(const std::vector<std::string>& steps) {
+// under way when the pipe stopped can come in between. The writer lock is left out.
+void checkEnd(std::vector<std::string> steps) {
+    std::erase(steps, "unlock");
     const auto stop = std::ranges::find(steps, "stop");
     REQUIRE(stop != steps.end());
     REQUIRE(steps.size() >= 3);
@@ -156,7 +176,6 @@ TEST_CASE("The daemon serves until a shutdown request, and frees the name of the
                            "\n");
     CHECK(daemon.errors.empty());
     const std::vector<std::string> steps = daemon.steps.all();
-    CHECK(steps.front() == "claim");
     checkEnd(steps);
     // The auto-start folder started it, and the next start takes it up.
     REQUIRE(daemon.queue().size() == 1);
@@ -175,7 +194,37 @@ TEST_CASE("A taken name of the pipe ends the daemon with 4 before it loads anyth
     CHECK(daemon.run() == 4);
     CHECK(daemon.errors == "Error: dwso is already running (pid unknown) for this config directory\n");
     CHECK(daemon.output.empty());
-    CHECK(daemon.steps.all() == std::vector<std::string>{"claim", "claim"});
+    CHECK(daemon.steps.all() == std::vector<std::string>{"lock", "claim", "unlock", "lock", "claim", "unlock"});
+}
+
+TEST_CASE("The daemon holds the writer lock from before it claims the pipe until it serves it, and then loads") {
+    Daemon daemon;
+    daemon.write();
+    const DownloadTask task = queuedTask();
+    // What a command that held the lock has written last.
+    daemon.while_locking = [&daemon, &task] { daemon.write({task}); };
+    Response listed;
+    daemon.while_serving = [&] { listed = daemon.pipe.ask(request::List{}); };
+
+    CHECK(daemon.run() == 0);
+    CHECK(daemon.lock_wait == std::chrono::seconds(10));
+    REQUIRE(std::holds_alternative<response::Tasks>(listed));
+    REQUIRE(std::get<response::Tasks>(listed).tasks.size() == 1);
+    CHECK(std::get<response::Tasks>(listed).tasks.front().id == task.id);
+    std::vector<std::string> steps = daemon.steps.all();
+    std::erase(steps, "save");
+    CHECK(steps == std::vector<std::string>{"lock", "claim", "serve", "unlock", "stop", "release"});
+}
+
+TEST_CASE("A writer lock that another keeps ends the daemon with 4 before it claims or loads anything") {
+    Daemon daemon;
+    std::ofstream(daemon.directory.configFile()) << "[download\n";
+    daemon.lock_free = false;
+
+    CHECK(daemon.run() == 4);
+    CHECK(daemon.errors == "Error: another dwso is working on this config directory; try again when it has ended\n");
+    CHECK(daemon.output.empty());
+    CHECK(daemon.steps.all() == std::vector<std::string>{"busy"});
 }
 
 TEST_CASE("A pipe override that names no pipe ends the daemon with 1, and nothing is claimed") {
