@@ -80,7 +80,11 @@ TEST_CASE("A content that does not fit has a bar that the pointer finds") {
     REQUIRE(f.frame.elements().size() == 1);
     CHECK(f.frame.elements()[0].rect == Rect{190, 0, 10, 100});
     CHECK(f.frame.elements()[0].id == scrollBarId(area, ScrollAxis::Y));
-    CHECK(f.callsOf(DrawCall::Type::Fill).at(0).rect == Rect{192, 0, 6, 25});
+    // The thumb is as wide as the bar, with the small radius.
+    CHECK(f.callsOf(DrawCall::Type::Fill) == std::vector<DrawCall>{{.type = DrawCall::Type::Fill,
+                                                                    .rect = {190, 0, 10, 25},
+                                                                    .color = f.look.palette.scrollbar,
+                                                                    .radius = 3}});
 }
 
 }  // namespace

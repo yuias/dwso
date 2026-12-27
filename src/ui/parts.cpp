@@ -157,17 +157,7 @@ void scrollBars(Frame& frame, const ScrollArea& area) {
     for (const ScrollAxis axis : {ScrollAxis::X, ScrollAxis::Y}) {
         const std::optional<ScrollBar> bar = scrollBar(area, axis, sizes.scrollbar_width);
         if (!bar) continue;
-        // The thumb keeps a gap to the sides of its track.
-        Rect thumb = bar->thumb;
-        const float gap = sizes.space_1;
-        if (axis == ScrollAxis::X) {
-            thumb.y += gap;
-            thumb.height -= 2 * gap;
-        } else {
-            thumb.x += gap;
-            thumb.width -= 2 * gap;
-        }
-        frame.canvas.fillRect(thumb, frame.look.palette.scrollbar, std::min(thumb.width, thumb.height) / 2);
+        frame.canvas.fillRect(bar->thumb, frame.look.palette.scrollbar, sizes.radius_sm);
         frame.add({.id = scrollBarId(area, axis), .rect = bar->track, .role = Role::ScrollBar, .name = "Scroll bar"});
     }
 }
