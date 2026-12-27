@@ -53,6 +53,11 @@ target_link_libraries(dwso_log_tests PRIVATE dwso_log Catch2::Catch2WithMain)
 dwso_configure_target(dwso_log_tests)
 catch_discover_tests(dwso_log_tests)
 
+add_executable(dwso_cli_tests cli/arguments_test.cpp)
+target_link_libraries(dwso_cli_tests PRIVATE dwso_cli Catch2::Catch2WithMain)
+dwso_configure_target(dwso_cli_tests)
+catch_discover_tests(dwso_cli_tests)
+
 # What the tests of programs share.
 add_library(dwso_test_process STATIC support/bridge_process.cpp support/process.cpp support/pipe_server.cpp)
 target_include_directories(dwso_test_process PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
