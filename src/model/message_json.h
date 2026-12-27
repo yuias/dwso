@@ -18,6 +18,9 @@ std::expected<Request, Error> decodeRequest(std::string_view line);
 std::string encodeResponse(const Response& response);
 std::expected<Response, Error> decodeResponse(std::string_view line);
 
+// The value of `type` of the request, which names it without any of its content.
+std::string_view requestType(const Request& request);
+
 // The value of `type` of the response.
 std::string_view responseType(const Response& response);
 

@@ -41,6 +41,9 @@ struct EngineOptions {
     std::chrono::milliseconds save_period{30000};      // of the periodic save and auto start
     std::chrono::milliseconds stall_timeout{300000};   // a server that sends nothing for this long ends the attempt
     std::chrono::milliseconds stop_limit{5000};        // of each of the two waits of the shutdown
+    // Called on the engine thread for each event of the downloads. It misses none, also not those of the downloads that
+    // the start itself begins.
+    std::function<void(const Downloads&, const DownloadEvent&)> on_event{};
     // For tests: in place of the downloading over HTTP.
     std::shared_ptr<Attempts> attempts{};
     // For tests: called on the Store thread before each write of queue.json.

@@ -1,11 +1,13 @@
 add_library(dwso_cli STATIC
     arguments.cpp
+    daemon.cpp
+    engine_access.cpp
     report.cpp
     report_json.cpp
 )
 target_link_libraries(dwso_cli
-    PUBLIC dwso_model
-    PRIVATE dwso_engine argparse::argparse glaze::glaze
+    PUBLIC dwso_engine dwso_log dwso_model dwso_pipe_server
+    PRIVATE argparse::argparse glaze::glaze WIL::WIL
 )
 # The text of --version: the version of this project and the commit that was built.
 target_compile_definitions(dwso_cli PRIVATE "DWSO_VERSION=\"${PROJECT_VERSION}\"")

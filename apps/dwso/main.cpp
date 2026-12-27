@@ -1,12 +1,18 @@
-// The download manager. In this version it only reads its command line: the commands and the daemon are not there yet.
+// The download manager. It reads its command line and connects what runs the command to Windows.
 
 #include <windows.h>
 
 #include <wil/resource.h>
 
+#include <asio/any_io_executor.hpp>
+#include <asio/awaitable.hpp>
+#include <chrono>
 #include <csignal>
 #include <exception>
+#include <expected>
 #include <format>
+#include <memory>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -16,10 +22,16 @@
 #include "base/paths.h"
 #include "base/utf.h"
 #include "cli/arguments.h"
+#include "cli/daemon.h"
 #include "cli/error.h"
+#include "cli/streams.h"
+#include "engine/engine.h"
 #include "log/app_log.h"
+#include "model/pipe_name.h"
 #include "platform/windows/console.h"
 #include "platform/windows/folders.h"
+#include "platform/windows/pipe_server.h"
+#include "platform/windows/proxy_settings.h"
 
 namespace dwso {
 namespace {
@@ -43,21 +55,72 @@ void onAbort(int /*signal*/) {
     writeError(std::format("dwso: {}\n", text));
 }
 
-// Writes `Error: <message>` and gives the exit code.
-int failed(const CliError& error) {
-    writeError(std::format("Error: {}\n", error.message));
-    return error.code;
+Streams standardStreams() {
+    // Nothing is left to do for a reader that has closed.
+    return {.out = [](std::string_view text) { writeOutput(text); },
+            .err = [](std::string_view text) { writeError(text); }};
 }
 
-int run(const Arguments& arguments) {
-    if (!arguments.command && !arguments.global.headless) {
+EngineOptions engineOptions(const ConfigDir& dir) {
+    return {.config_dir = dir, .default_directory = pathText(defaultDownloadDirectory()), .proxy = readProxySources()};
+}
+
+class WindowsControlPipe final : public ControlPipe {
+public:
+    std::expected<void, ClaimError> claim(std::string_view name) override {
+        auto claimed = claimPipe(name);
+        if (!claimed) return std::unexpected(std::move(claimed.error()));
+        claimed_ = std::move(*claimed);
+        return {};
+    }
+
+    void serve(const asio::any_io_executor& engine, PipeHandlers handlers) override {
+        server_ = std::make_unique<PipeServer>(engine, std::move(*claimed_), std::move(handlers));
+    }
+
+    asio::awaitable<void> stop(std::chrono::milliseconds limit) override {
+        if (!server_) co_return;
+        name_ = co_await server_->stop(limit);
+        server_.reset();
+    }
+
+    void release() override {
+        name_.reset();
+        claimed_.reset();
+    }
+
+private:
+    std::optional<ClaimedPipe> claimed_{};
+    std::unique_ptr<PipeServer> server_{};
+    wil::unique_hfile name_{};  // keeps the name taken once the server has stopped
+};
+
+int runHeadless(const ConfigDir& dir, AppLog& log) {
+    StopEvent stop;
+    WindowsControlPipe pipe;
+    return runDaemon({.engine = engineOptions(dir),
+                      .pipe_name = pipeName(dir, pipeOverride()),
+                      .pipe = pipe,
+                      .wait_for_stop = [&stop] { stop.wait(); },
+                      .request_stop = [&stop] { stop.set(); },
+                      .version = std::string(programVersion()),
+                      .pid = GetCurrentProcessId(),
+                      .log = log,
+                      .io = standardStreams()});
+}
+
+int run(const Arguments& arguments, const ConfigDir& dir, AppLog& log) {
+    const Streams io = standardStreams();
+    if (!arguments.command) {
+        if (arguments.global.headless) return runHeadless(dir, log);
         const std::string_view mode = arguments.global.tui ? "the terminal interface" : "the window";
-        return failed({.message = std::format("{} is not available in this version yet; run dwso --headless", mode)});
+        return failed(io,
+                      {.message = std::format("{} is not available in this version yet; run dwso --headless", mode)});
     }
     if (commandName(arguments).starts_with("script ")) {
-        return failed({.message = "scripts are not available in this version yet"});
+        return failed(io, {.message = "scripts are not available in this version yet"});
     }
-    return failed({.message = "not implemented yet"});
+    return failed(io, {.message = "not implemented yet"});
 }
 
 int start(std::vector<std::string> command_line) {
@@ -90,7 +153,7 @@ int start(std::vector<std::string> command_line) {
     if (const auto error = log.openError()) {
         writeError(std::format("Warning: file logging is off: {}\n", *error));
     }
-    return run(*arguments);
+    return run(*arguments, *dir, log);
 }
 
 }  // namespace

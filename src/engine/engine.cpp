@@ -137,6 +137,11 @@ void Engine::serve() {
         asio::steady_timer period(context);
         downloads_ = &downloads;
         period_ = &period;
+        Subscription observer;
+        if (options_.on_event) {
+            observer = downloads.subscribe(
+                    [this, &downloads](const DownloadEvent& event) { options_.on_event(downloads, event); });
+        }
         // The first tick starts the interrupted tasks of the folders that start by themselves, so it comes before any
         // command.
         downloads.tick();

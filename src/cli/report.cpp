@@ -113,8 +113,8 @@ std::string modifiedText(const DownloadTask& task) {
     return text;
 }
 
-AddReport addReport(const response::Added& reply, bool quiet, bool json) {
-    AddReport report;
+AddText addReport(const response::Added& reply, bool quiet, bool json) {
+    AddText report;
     if (json) {
         report.output = addedJson(reply);
     } else {

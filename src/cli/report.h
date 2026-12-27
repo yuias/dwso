@@ -33,13 +33,13 @@ std::string statusText(const DownloadTask& task, bool in_history);
 // `modify`: the headers, which are all that it changes.
 std::string modifiedText(const DownloadTask& task);
 
-struct AddReport {
+struct AddText {
     std::string output{};  // for standard output
     std::string errors{};  // for standard error: what could not be started or queued
     int code = 0;          // the exit code
 };
 // `add`. `quiet` gives the ids alone, `json` the reply as JSON.
-AddReport addReport(const response::Added& reply, bool quiet, bool json);
+AddText addReport(const response::Added& reply, bool quiet, bool json);
 // For standard error, one line for each URL that was not queued.
 std::string skippedText(std::span<const SkippedUrl> skipped);
 
