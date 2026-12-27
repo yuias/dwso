@@ -30,6 +30,8 @@ constexpr int kNarrow = 60;
 constexpr int kWide = 100;
 // Lines that one step of the wheel moves by.
 constexpr int kWheelLines = 3;
+// A place behind the last line of any text, which the next frame brings back to the end.
+constexpr int kToEnd = 1 << 24;
 
 // Gives the paste of the front ends the text that the terminal sent, in the place of the clipboard.
 class PastedText : public CommandHost {
@@ -49,14 +51,6 @@ private:
 };
 
 }  // namespace
-
-void TuiScreen::Scroll::settle(int rows, int total, int cursor) {
-    if ((reveal || rows != seen) && cursor >= 0) top = scrolledTo(top, cursor, rows);
-    top = std::clamp(top, 0, std::max(0, total - rows));
-    seen = rows;
-    reveal = false;
-    cursor_seen = cursor >= top && cursor < top + rows;
-}
 
 TuiScreen::TuiScreen(CommandHost& host, ProgramInfo program, std::function<void(std::string_view)> warn)
     : host_(host),
@@ -89,6 +83,13 @@ void TuiScreen::takeSnapshot(std::shared_ptr<const Snapshot> snapshot) {
         if (!view_.history) list_.reveal = true;
     }
     followList();
+    // A menu or a picker goes with what it was opened for.
+    if (const auto* menu = std::get_if<tui::Menu>(&layer_); menu != nullptr && !menuAlive(*menu, view_, *snapshot_)) {
+        open({});
+    } else if (const auto* picker = std::get_if<tui::Picker>(&layer_);
+               picker != nullptr && picker->moved && picker->moved->targets(shownIds(*snapshot_, view_)).empty()) {
+        open({});
+    }
     // A cursor that was seen stays seen when rows come and go above it.
     list_.reveal = list_.reveal || list_.cursor_seen;
     tree_.reveal = tree_.reveal || tree_.cursor_seen;
@@ -107,7 +108,7 @@ void TuiScreen::reportFocus() {
 
 void TuiScreen::onInput(const InputEvent& event) {
     if (const auto* key = std::get_if<KeyPress>(&event)) {
-        if (const std::optional<KeyAction> action = bindings_.resolve(KeyContext::Normal, *key)) act(*action);
+        onKey(*key);
         return;
     }
     if (!snapshot_) return;
@@ -118,12 +119,28 @@ void TuiScreen::onInput(const InputEvent& event) {
     }
 }
 
-void TuiScreen::command(Command command) {
-    QueueView acting = view_;
-    acting.selection = view_.selection.orFocus();
+void TuiScreen::onKey(const KeyPress& key) {
+    if (std::holds_alternative<Search>(layer_)) {
+        searchKey(key);
+    } else if (std::holds_alternative<tui::Menu>(layer_)) {
+        menuKey(key);
+    } else if (std::holds_alternative<tui::Picker>(layer_)) {
+        pickerKey(key);
+    } else if (std::holds_alternative<tui::Help>(layer_)) {
+        helpKey(key);
+    } else if (const std::optional<KeyAction> action = bindings_.resolve(KeyContext::Normal, key)) {
+        act(*action);
+    }
+}
+
+void TuiScreen::command(Command command) { this->command(command, view_.selection.orFocus()); }
+
+void TuiScreen::command(Command command, const Selection& acting) {
+    QueueView view = view_;
+    view.selection = acting;
     // False for a command that the screen carries out itself, none of which comes here.
-    run(command, acting, *snapshot_, host_);
-    view_.notice = acting.notice;
+    run(command, view, *snapshot_, host_);
+    view_.notice = view.notice;
 }
 
 void TuiScreen::act(KeyAction action) {
@@ -183,20 +200,191 @@ void TuiScreen::act(KeyAction action) {
             view_.notice.reset();
             host_.send(intent::ReloadConfig{});
             break;
-        // These open a menu, a picker or a dialog, which the screen does not have yet.
+        case KeyAction::OpenContextMenu: openMenu(std::nullopt); break;
+        case KeyAction::OpenSearch:
+            if (view_.history) startSearch();
+            break;
+        case KeyAction::OpenHelp: open(tui::Help{}); break;
+        case KeyAction::SwitchFolder: openPicker(std::nullopt); break;
+        // These open a dialog, which the screen does not have yet.
         case KeyAction::AddDownload:
         case KeyAction::DeleteDownload:
-        case KeyAction::OpenContextMenu:
         case KeyAction::EditItem:
-        case KeyAction::OpenSearch:
-        case KeyAction::OpenHelp:
+        // There is no screen for the settings.
         case KeyAction::OpenSettings:
-        case KeyAction::SwitchFolder:
         // Not bound on the main screen, or handled above.
         case KeyAction::Back:
         case KeyAction::ConfirmYes:
         case KeyAction::ConfirmNo:
         case KeyAction::Quit: break;
+    }
+}
+
+void TuiScreen::open(Layer layer) {
+    layer_ = std::move(layer);
+    hits_.clear();
+}
+
+void TuiScreen::openMenu(std::optional<tui::Anchor> at) {
+    tui::Menu menu{.at = at};
+    if (pane_ != Pane::Tree) {
+        const std::optional<Uuid> focus = view_.selection.focus();
+        if (!focus) return;
+        menu.target = tui::RowTarget{.row = *focus, .acting = view_.selection.orFocus()};
+        list_.reveal = true;
+    } else {
+        if (view_.history) {
+            menu.target = tui::HistoryTarget{};
+        } else {
+            menu.target = tui::FolderTarget{.folder = view_.folder};
+        }
+        tree_.reveal = true;
+    }
+    stepMenu(menu, menuEntries(menu, view_, *snapshot_, bindings_), 1);
+    open(std::move(menu));
+}
+
+void TuiScreen::menuKey(const KeyPress& key) {
+    auto& menu = std::get<tui::Menu>(layer_);
+    const std::vector<tui::MenuEntry> entries = menuEntries(menu, view_, *snapshot_, bindings_);
+    if (const std::optional<KeyAction> action = bindings_.resolve(KeyContext::Menu, key)) {
+        if (*action == KeyAction::MoveUp || *action == KeyAction::MoveDown) {
+            stepMenu(menu, entries, *action == KeyAction::MoveUp ? -1 : 1);
+        } else if (*action == KeyAction::Back) {
+            open({});
+        } else if (const std::optional<size_t> index =
+                           *action == KeyAction::SelectItem ? menu.highlight : entryOf(entries, *action)) {
+            chooseEntry(*index);
+        }
+        return;
+    }
+    if (key.code != KeyCode::Character || key.ctrl || key.alt) return;
+    const auto entry = std::ranges::find(entries, key.character, &tui::MenuEntry::letter);
+    if (entry != entries.end()) chooseEntry(static_cast<size_t>(entry - entries.begin()));
+}
+
+void TuiScreen::chooseEntry(size_t index) {
+    const tui::Menu menu = std::get<tui::Menu>(layer_);
+    const std::vector<tui::MenuEntry> entries = menuEntries(menu, view_, *snapshot_, bindings_);
+    if (index >= entries.size() || !entries[index].enabled) return;
+    open({});
+    const std::optional<Command> chosen = entries[index].command;
+    if (const auto* row = std::get_if<tui::RowTarget>(&menu.target)) {
+        if (chosen) {
+            command(*chosen, row->acting);
+        } else {
+            openPicker(row->acting);
+        }
+    } else if (const auto* folder = std::get_if<tui::FolderTarget>(&menu.target)) {
+        // False for Delete all, whose dialog the screen does not have yet.
+        runIn(folder->folder, *chosen, view_, *snapshot_, host_);
+    } else {
+        run(*chosen, view_, *snapshot_, host_);
+    }
+}
+
+void TuiScreen::openPicker(std::optional<Selection> moved) {
+    tui::Picker picker{.moved = std::move(moved), .highlight = view_.folder};
+    picker.scroll.reveal = true;
+    open(std::move(picker));
+}
+
+void TuiScreen::pickerKey(const KeyPress& key) {
+    auto& picker = std::get<tui::Picker>(layer_);
+    const std::optional<KeyAction> action = bindings_.resolve(KeyContext::Dialog, key);
+    if (!action) return;
+    const auto rows = [](ptrdiff_t count) { return Step{.kind = Step::Kind::Rows, .rows = count}; };
+    const ptrdiff_t page = std::max(1, picker.scroll.seen - 1);
+    switch (*action) {
+        case KeyAction::MoveUp: stepPicker(picker, *snapshot_, rows(-1)); break;
+        case KeyAction::MoveDown: stepPicker(picker, *snapshot_, rows(1)); break;
+        case KeyAction::PageUp: stepPicker(picker, *snapshot_, rows(-page)); break;
+        case KeyAction::PageDown: stepPicker(picker, *snapshot_, rows(page)); break;
+        case KeyAction::MoveToTop: stepPicker(picker, *snapshot_, {.kind = Step::Kind::First}); break;
+        case KeyAction::MoveToBottom: stepPicker(picker, *snapshot_, {.kind = Step::Kind::Last}); break;
+        // A copy, because picking closes the picker.
+        case KeyAction::SelectItem: pick(std::string(picker.highlight)); break;
+        case KeyAction::Back: open({}); break;
+        default: break;
+    }
+}
+
+void TuiScreen::pick(const std::string& folder) {
+    const auto found = std::ranges::find(snapshot_->folders, folder, &FolderEntry::id);
+    // A folder that is gone does nothing.
+    if (found == snapshot_->folders.end()) return;
+    const std::optional<Selection> moved = std::get<tui::Picker>(layer_).moved;
+    open({});
+    if (moved) {
+        QueueView view = view_;
+        view.selection = *moved;
+        changeFolder(folder, view, *snapshot_, host_);
+        view_.notice = view.notice;
+    } else {
+        showNode(static_cast<size_t>(found - snapshot_->folders.begin()));
+        tree_.reveal = true;
+    }
+}
+
+void TuiScreen::helpKey(const KeyPress& key) {
+    auto& help = std::get<tui::Help>(layer_);
+    const std::optional<KeyAction> action = bindings_.resolve(KeyContext::Help, key);
+    if (!action) return;
+    const int page = std::max(1, help.seen - 1);
+    // The next frame keeps the place within the lines.
+    switch (*action) {
+        case KeyAction::MoveUp: help.top -= 1; break;
+        case KeyAction::MoveDown: help.top += 1; break;
+        case KeyAction::PageUp: help.top -= page; break;
+        case KeyAction::PageDown: help.top += page; break;
+        case KeyAction::MoveToTop: help.top = 0; break;
+        case KeyAction::MoveToBottom: help.top = kToEnd; break;
+        case KeyAction::Back:
+        case KeyAction::OpenHelp: open({}); break;
+        default: break;
+    }
+}
+
+void TuiScreen::startSearch() {
+    pane_ = Pane::List;
+    layer_ = Search{.line = LineEdit(view_.search)};
+}
+
+void TuiScreen::searchKey(const KeyPress& key) {
+    const bool plain = !key.ctrl && !key.alt;
+    if (plain && key.code == KeyCode::Enter) {
+        layer_ = {};
+        return;
+    }
+    if (plain && key.code == KeyCode::Escape) {
+        std::get<Search>(layer_).line = LineEdit();
+        applySearch();
+        layer_ = {};
+        return;
+    }
+    LineEdit& line = std::get<Search>(layer_).line;
+    if (isPasteKey(key)) {
+        insertInto(line, host_);
+    } else {
+        line.onKey(key);
+    }
+    applySearch();
+}
+
+void TuiScreen::applySearch() {
+    const std::string& text = std::get<Search>(layer_).line.text();
+    if (view_.search == text) return;
+    view_.search = text;
+    list_.reveal = true;
+    followList();
+}
+
+void TuiScreen::insertInto(LineEdit& line, CommandHost& from) {
+    const std::expected<UrlInput, ClipboardError> input = from.readUrls();
+    if (!input) {
+        view_.notice = clipboardNotice(input.error());
+    } else if (const auto* pasted = std::get_if<PastedData>(&*input)) {
+        line.insert(pasted->text);
     }
 }
 
@@ -279,7 +467,12 @@ void TuiScreen::cycleDetails() {
 
 void TuiScreen::paste(const input::Paste& paste) {
     PastedText pasted(host_, paste);
-    run(Command::Paste, view_, *snapshot_, pasted);
+    if (std::holds_alternative<std::monostate>(layer_)) {
+        run(Command::Paste, view_, *snapshot_, pasted);
+    } else if (auto* search = std::get_if<Search>(&layer_)) {
+        insertInto(search->line, pasted);
+        applySearch();
+    }
 }
 
 void TuiScreen::onMouse(const input::Mouse& mouse) {
@@ -292,9 +485,19 @@ void TuiScreen::onMouse(const input::Mouse& mouse) {
     };
 
     if (mouse.kind == input::Mouse::Kind::WheelUp || mouse.kind == input::Mouse::Kind::WheelDown) {
+        const int lines = mouse.kind == input::Mouse::Kind::WheelUp ? -kWheelLines : kWheelLines;
+        // A card has the wheel to itself.
+        if (auto* picker = std::get_if<tui::Picker>(&layer_)) {
+            picker->scroll.top += lines;
+            return;
+        }
+        if (auto* help = std::get_if<tui::Help>(&layer_)) {
+            help->top += lines;
+            return;
+        }
+        if (std::holds_alternative<tui::Menu>(layer_)) return;
         const Hit* const hit = under([](const Hit& h) { return std::holds_alternative<hit::OfPane>(h.what); });
         if (hit == nullptr) return;
-        const int lines = mouse.kind == input::Mouse::Kind::WheelUp ? -kWheelLines : kWheelLines;
         const Pane pane = std::get<hit::OfPane>(hit->what).pane;
         // The tree and the list move what is seen, not the cursor. The next frame keeps the place within the rows.
         if (pane == Pane::Tree) {
@@ -311,6 +514,40 @@ void TuiScreen::onMouse(const input::Mouse& mouse) {
     if (hit == nullptr) return;
     const bool left = mouse.kind == input::Mouse::Kind::Left;
     const Target what = hit->what;
+    const bool beside = std::holds_alternative<hit::Beside>(what);
+    if (std::holds_alternative<tui::Menu>(layer_)) {
+        if (const auto* entry = std::get_if<hit::OfEntry>(&what)) {
+            if (left) chooseEntry(entry->index);
+        } else if (beside) {
+            open({});
+        }
+        return;
+    }
+    if (std::holds_alternative<tui::Picker>(layer_)) {
+        if (const auto* choice = std::get_if<hit::OfChoice>(&what)) {
+            if (left) pick(choice->id);
+        } else if (beside) {
+            open({});
+        }
+        return;
+    }
+    if (std::holds_alternative<tui::Help>(layer_)) {
+        if (beside) open({});
+        return;
+    }
+    if (auto* search = std::get_if<Search>(&layer_)) {
+        if (std::holds_alternative<hit::OfSearch>(what)) {
+            if (!left) {
+                insertInto(search->line, host_);
+                applySearch();
+            }
+            return;
+        }
+        // The search stays as it is, and the press does what it does.
+        layer_ = {};
+    }
+    // Where a menu of a right click goes.
+    const tui::Anchor pointer{.x = mouse.x, .below = mouse.y, .above = mouse.y};
     if (const auto* pane = std::get_if<hit::OfPane>(&what)) {
         pane_ = pane->pane;
     } else if (const auto* row = std::get_if<hit::OfRow>(&what)) {
@@ -319,18 +556,23 @@ void TuiScreen::onMouse(const input::Mouse& mouse) {
         view_.selection.focusRow(shownIds(*snapshot_, view_), row->id);
         list_.reveal = true;
         reportFocus();
+        if (!left && view_.selection.focus() == row->id) openMenu(pointer);
     } else if (const auto* folder = std::get_if<hit::OfFolder>(&what)) {
         pane_ = Pane::Tree;
         const auto found = std::ranges::find(snapshot_->folders, folder->id, &FolderEntry::id);
-        if (left && found != snapshot_->folders.end()) {
+        if (found != snapshot_->folders.end()) {
             showNode(static_cast<size_t>(found - snapshot_->folders.begin()));
+            if (!left) openMenu(pointer);
         }
     } else if (std::holds_alternative<hit::OfHistory>(what)) {
         pane_ = Pane::Tree;
-        if (left) showNode(snapshot_->folders.size());
+        showNode(snapshot_->folders.size());
+        if (!left) openMenu(pointer);
+    } else if (std::holds_alternative<hit::OfSearch>(what)) {
+        if (left) startSearch();
     } else if (std::holds_alternative<hit::Undo>(what)) {
         if (left) command(Command::Undo);
-    } else {
+    } else if (std::holds_alternative<hit::Help>(what)) {
         if (left) act(KeyAction::OpenHelp);
     }
 }
@@ -338,6 +580,7 @@ void TuiScreen::onMouse(const input::Mouse& mouse) {
 void TuiScreen::draw(ftxui::Screen& screen) {
     screen.Clear();
     hits_.clear();
+    caret_.reset();
     rows_laid_out_ = 0;
     log_entries_laid_out_ = 0;
     if (!snapshot_) return;
@@ -381,8 +624,9 @@ void TuiScreen::draw(ftxui::Screen& screen) {
                  static_cast<int>(currentNode()));
     details_seen_ = std::max(0, details.height - 1);
 
-    ftxui::Element right =
-            listView(*snapshot_, view_, rows, pane_ == Pane::List, list_.top, list, hits_, rows_laid_out_);
+    auto* const search = std::get_if<Search>(&layer_);
+    ftxui::Element right = listView(*snapshot_, view_, rows, pane_ == Pane::List, list_.top, list, hits_,
+                                    rows_laid_out_, search != nullptr ? &search->line : nullptr, caret_);
     if (details.width > 0 && details.height > 0) {
         ftxui::Element text = detailsView(*snapshot_->translator, shownTask(*snapshot_, view_), details_scroll_,
                                           pane_ == Pane::Details, details, log_entries_laid_out_);
@@ -404,6 +648,37 @@ void TuiScreen::draw(ftxui::Screen& screen) {
     lines.push_back(statusView(*snapshot_, view_, bindings_.label(KeyAction::OpenHelp),
                                {.y = height, .width = width, .height = 1}, hits_));
     ftxui::Render(screen, ftxui::vbox(std::move(lines)));
+    // Above the status line, which keeps its notice.
+    drawLayer(screen, {.width = width, .height = height});
+}
+
+tui::Anchor TuiScreen::atCursor(const tui::Menu& menu) const {
+    const auto* const row = std::get_if<tui::RowTarget>(&menu.target);
+    for (const Hit& hit : hits_) {
+        bool of_menu = false;
+        if (const auto* one = std::get_if<hit::OfRow>(&hit.what)) {
+            of_menu = row != nullptr && one->id == row->row;
+        } else if (const auto* folder = std::get_if<hit::OfFolder>(&hit.what)) {
+            const auto* const target = std::get_if<tui::FolderTarget>(&menu.target);
+            of_menu = target != nullptr && folder->id == target->folder;
+        } else if (std::holds_alternative<hit::OfHistory>(hit.what)) {
+            of_menu = std::holds_alternative<tui::HistoryTarget>(menu.target);
+        }
+        // Behind the blank and the mark of a row.
+        if (of_menu) return {.x = hit.box.x_min + 3, .below = hit.box.y_min + 1, .above = hit.box.y_min};
+    }
+    return {};
+}
+
+void TuiScreen::drawLayer(ftxui::Screen& screen, const Area& room) {
+    if (const auto* menu = std::get_if<tui::Menu>(&layer_)) {
+        const tui::Anchor at = menu->at ? *menu->at : atCursor(*menu);
+        drawMenu(screen, *menu, menuEntries(*menu, view_, *snapshot_, bindings_), room, at, hits_);
+    } else if (auto* picker = std::get_if<tui::Picker>(&layer_)) {
+        drawPicker(screen, *picker, *snapshot_, view_.folder, room, hits_);
+    } else if (auto* help = std::get_if<tui::Help>(&layer_)) {
+        drawHelp(screen, *help, *snapshot_->translator, bindings_, program_, room, hits_);
+    }
 }
 
 }  // namespace dwso

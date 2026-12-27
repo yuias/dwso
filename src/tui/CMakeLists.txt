@@ -6,9 +6,12 @@ add_library(dwso_tui STATIC
     line_edit.cpp
     look.cpp
     loop.cpp
+    picker.cpp
     tui_screen.cpp
     view/details.cpp
+    view/help.cpp
     view/list.cpp
+    view/menu.cpp
     view/parts.cpp
     view/status.cpp
     view/tree.cpp

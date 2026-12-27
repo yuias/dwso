@@ -211,11 +211,14 @@ dwso_configure_target(dwso_mock_data)
 add_executable(dwso_tui_tests
     tui/details_test.cpp
     tui/fit_test.cpp
+    tui/help_test.cpp
     tui/input_test.cpp
     tui/keys_test.cpp
     tui/line_edit_test.cpp
     tui/loop_test.cpp
     tui/main_screen_test.cpp
+    tui/menu_test.cpp
+    tui/search_test.cpp
 )
 target_link_libraries(dwso_tui_tests PRIVATE dwso_tui dwso_mock_data Catch2::Catch2WithMain)
 dwso_configure_target(dwso_tui_tests)

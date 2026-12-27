@@ -63,7 +63,8 @@ std::string percentText(const Row& row) {
 }  // namespace
 
 ftxui::Element listView(const Snapshot& snapshot, const QueueView& view, std::span<const Row* const> rows, bool keys,
-                        int top, const Area& area, std::vector<Hit>& hits, size_t& laid_out) {
+                        int top, const Area& area, std::vector<Hit>& hits, size_t& laid_out, LineEdit* search,
+                        std::optional<Caret>& caret) {
     const Translator& t = *snapshot.translator;
     int status_width = 0;
     for (const DownloadStatus status : {DownloadStatus::Pending, DownloadStatus::Downloading, DownloadStatus::Paused,
@@ -116,6 +117,22 @@ ftxui::Element listView(const Snapshot& snapshot, const QueueView& view, std::sp
     title += " ";
     if (view.selection.size() > 0) title += std::to_string(view.selection.size()) + '/';
     title += std::to_string(total);
+    if (view.history && (search != nullptr || !view.search.empty())) {
+        // A fixed mark, then the searched text. paneOf puts a blank before the title.
+        title += "  / ";
+        const int before = 1 + ftxui::string_width(title);
+        if (search == nullptr) {
+            title += view.search;
+        } else if (const int room = area.width - before; room > 0 && area.height > 0) {
+            const LineEdit::View field = search->view(room);
+            title += field.text;
+            caret = Caret{.x = area.x + before + field.caret, .y = area.y};
+        }
+        if (area.width > 0) {
+            hits.push_back({.box = boxOf({.x = area.x, .y = area.y, .width = area.width, .height = 1}),
+                            .what = hit::OfSearch{}});
+        }
+    }
     return paneOf(title, keys, std::move(lines), area);
 }
 

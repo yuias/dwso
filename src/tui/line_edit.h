@@ -43,6 +43,11 @@ private:
     size_t first_ = 0;  // the byte offset of the first character that was seen
 };
 
+// Ctrl+v, which the owner of a line answers with the text of the clipboard.
+constexpr bool isPasteKey(const KeyPress& key) {
+    return key.code == KeyCode::Character && key.character == U'v' && key.ctrl && !key.alt;
+}
+
 }  // namespace dwso
 
 #endif  // DWSO_TUI_LINE_EDIT_H_

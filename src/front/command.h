@@ -6,6 +6,7 @@
 #include <string_view>
 
 #include "contract/intent.h"
+#include "contract/notice.h"
 #include "contract/snapshot.h"
 #include "front/queue_view.h"
 
@@ -53,6 +54,9 @@ bool opensDialog(Command command);
 
 // Why the clipboard gave nothing.
 enum class ClipboardError { InUse, TooLarge };
+
+// What the user is told then.
+Notice clipboardNotice(ClipboardError error);
 
 // What a command needs from the front end that runs it.
 class CommandHost {

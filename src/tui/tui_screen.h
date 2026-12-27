@@ -6,7 +6,9 @@
 #include <functional>
 #include <memory>
 #include <optional>
+#include <string>
 #include <string_view>
+#include <variant>
 #include <vector>
 
 #include "contract/event.h"
@@ -17,19 +19,17 @@
 #include "front/selection.h"
 #include "tui/input.h"
 #include "tui/keys.h"
+#include "tui/line_edit.h"
+#include "tui/picker.h"
 #include "tui/view/details.h"
+#include "tui/view/help.h"
+#include "tui/view/menu.h"
 #include "tui/view/parts.h"
 
-// The main screen of the terminal interface: what is shown and where the keys are, what an event of the core changes,
-// and what a key, the mouse or a paste does.
+// The screen of the terminal interface: what is shown and where the keys are, what an event of the core changes, and
+// what a key, the mouse or a paste does.
 
 namespace dwso {
-
-// The cell at which the terminal is to show its cursor.
-struct Caret {
-    int x = 0;
-    int y = 0;
-};
 
 class TuiScreen {
 public:
@@ -40,8 +40,8 @@ public:
     void onInput(const InputEvent& event);
     // The frame for a screen of this size. Nothing is drawn before the first snapshot.
     void draw(ftxui::Screen& screen);
-    // Of the frame drawn last; nothing while no text is typed, which this screen has no field for.
-    std::optional<Caret> caret() const { return std::nullopt; }
+    // Of the frame drawn last; nothing while no text is typed.
+    std::optional<Caret> caret() const { return caret_; }
     // A snapshot is there, so that there is something to draw.
     bool ready() const { return snapshot_ != nullptr; }
     // The user quit, or the core asked to.
@@ -54,18 +54,12 @@ public:
 private:
     enum class Details { Below, Beside, Hidden };
 
-    // The place that is shown of the tree or the list.
-    struct Scroll {
-        int top = 0;
-        int seen = 0;  // the rows of the frame drawn last
-        // The next frame moves the place so that the cursor is seen.
-        bool reveal = false;
-        // The cursor was among the rows of the frame drawn last. A place that was scrolled away from it stays when a
-        // snapshot arrives.
-        bool cursor_seen = false;
-
-        void settle(int rows, int total, int cursor);
+    // The search field of History, while it has the keys.
+    struct Search {
+        LineEdit line{};
     };
+    // What has the keys in the place of the panes.
+    using Layer = std::variant<std::monostate, Search, tui::Menu, tui::Picker, tui::Help>;
 
     void takeSnapshot(std::shared_ptr<const Snapshot> snapshot);
     // Takes what is shown now into the selection, puts the cursor on a row when there is one, and tells the core when
@@ -74,7 +68,25 @@ private:
     void reportFocus();
     // Runs a command on the marked rows when the cursor is on one of them, else on the row under the cursor.
     void command(Command command);
+    void command(Command command, const Selection& acting);
+    void onKey(const KeyPress& key);
     void act(KeyAction action);
+    // Another layer over the panes, or none. What the frame drawn last showed can no longer be clicked.
+    void open(Layer layer);
+    // The menu of what the pane with the keys has its cursor on, at the pointer or at that cursor.
+    void openMenu(std::optional<tui::Anchor> at);
+    void openPicker(std::optional<Selection> moved);
+    void startSearch();
+    void searchKey(const KeyPress& key);
+    void menuKey(const KeyPress& key);
+    void pickerKey(const KeyPress& key);
+    void helpKey(const KeyPress& key);
+    void chooseEntry(size_t index);
+    void pick(const std::string& folder);
+    // The text of the clipboard, or of a paste in its place, at the caret of a field.
+    void insertInto(LineEdit& line, CommandHost& from);
+    // Shows what the search field has now.
+    void applySearch();
     void move(Step step);
     // Shows the folder or History at this place of the tree, which has History behind the folders.
     void showNode(size_t node);
@@ -85,6 +97,9 @@ private:
     void cycleDetails();
     void paste(const input::Paste& paste);
     void onMouse(const input::Mouse& mouse);
+    void drawLayer(ftxui::Screen& screen, const Area& room);
+    // Where a menu that no pointer opened goes: under the row that it is of.
+    tui::Anchor atCursor(const tui::Menu& menu) const;
 
     CommandHost& host_;
     ProgramInfo program_;
@@ -99,8 +114,10 @@ private:
     Scroll tree_{};
     Scroll list_{};
     DetailsScroll details_scroll_{};
-    int details_seen_ = 0;     // the lines of the text in the frame drawn last
-    std::vector<Hit> hits_{};  // of the frame drawn last, those on top last
+    int details_seen_ = 0;  // the lines of the text in the frame drawn last
+    Layer layer_{};
+    std::optional<Caret> caret_{};  // of the frame drawn last
+    std::vector<Hit> hits_{};       // of the frame drawn last, those on top last
     size_t rows_laid_out_ = 0;
     size_t log_entries_laid_out_ = 0;
     bool ended_ = false;

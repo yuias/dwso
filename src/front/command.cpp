@@ -78,6 +78,11 @@ bool opensDialog(Command command) {
            command == Command::Delete || command == Command::DeleteFolderTasks;
 }
 
+Notice clipboardNotice(ClipboardError error) {
+    if (error == ClipboardError::InUse) return notice::ClipboardBusy{};
+    return notice::ClipboardTooLarge{};
+}
+
 bool canRun(Command command, const QueueView& view, const Snapshot& snapshot) {
     // Only a folder holds downloads of the queue. A row of History is a copy that can be neither started, moved nor
     // deleted.
@@ -175,10 +180,8 @@ bool run(Command command, QueueView& view, const Snapshot& snapshot, CommandHost
             std::expected<UrlInput, ClipboardError> input = host.readUrls();
             if (input) {
                 host.send(intent::Register{.input = std::move(*input), .folder = view.folder});
-            } else if (input.error() == ClipboardError::InUse) {
-                view.notice = notice::ClipboardBusy{};
             } else {
-                view.notice = notice::ClipboardTooLarge{};
+                view.notice = clipboardNotice(input.error());
             }
             break;
         }

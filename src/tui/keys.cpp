@@ -232,7 +232,7 @@ KeyBindings::Built KeyBindings::build(const Table& table) {
                         std::format("Ignoring invalid key '{}' for keybinding action '{}'", text, action.name));
                 continue;
             }
-            if (built.bindings.labels_[i].empty()) built.bindings.labels_[i] = shownKey(*key);
+            built.bindings.labels_[i].push_back(shownKey(*key));
             if (std::ranges::any_of(kNotReported, [&key](KeyTest test) { return test(*key); })) {
                 built.warnings.push_back(std::format(
                         "Key '{}' for keybinding action '{}' cannot be reported by a terminal", text, action.name));
@@ -268,6 +268,13 @@ std::optional<KeyAction> KeyBindings::resolve(KeyContext context, KeyPress key) 
     return std::nullopt;
 }
 
-std::string KeyBindings::label(KeyAction action) const { return labels_[static_cast<size_t>(action)]; }
+std::string KeyBindings::label(KeyAction action) const {
+    const std::vector<std::string>& all = labels(action);
+    return all.empty() ? std::string() : all.front();
+}
+
+const std::vector<std::string>& KeyBindings::labels(KeyAction action) const {
+    return labels_[static_cast<size_t>(action)];
+}
 
 }  // namespace dwso

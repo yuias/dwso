@@ -113,10 +113,12 @@ public:
     std::optional<KeyAction> resolve(KeyContext context, KeyPress key) const;
     // The first key of the action that parses, as it is shown; empty when there is none.
     std::string label(KeyAction action) const;
+    // All keys of the action that parse, as they are shown.
+    const std::vector<std::string>& labels(KeyAction action) const;
 
 private:
     std::map<std::pair<KeyContext, KeyPress>, KeyAction> actions_;
-    std::array<std::string, kKeyActionCount> labels_;
+    std::array<std::vector<std::string>, kKeyActionCount> labels_;
 };
 
 struct KeyBindings::Built {

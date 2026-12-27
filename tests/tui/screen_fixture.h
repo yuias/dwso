@@ -52,9 +52,13 @@ class RecordingHost : public CommandHost {
 public:
     void send(Intent intent) override { sent.push_back(std::move(intent)); }
     std::expected<UrlInput, ClipboardError> readUrls() override { return PastedData{}; }
-    bool writeClipboard(std::string_view /*text*/) override { return true; }
+    bool writeClipboard(std::string_view text) override {
+        written = text;
+        return true;
+    }
 
     std::vector<Intent> sent{};
+    std::string written{};  // to the clipboard
 };
 
 // A place of the frame, in cells.
@@ -99,6 +103,13 @@ public:
     void showMovies() {
         press(U'h');
         press(U'g');
+        press(U'l');
+    }
+
+    // Shows History, with the cursor in the list.
+    void showHistory() {
+        press(U'h');
+        press(U'G');
         press(U'l');
     }
 

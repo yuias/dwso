@@ -14,6 +14,9 @@ gui-notice-folder-busy = "The folder was kept: {{.count}} download(s) are still 
 gui-limit-invalid = "Enter a whole number from 1."
 gui-limit-invalid-optional = "Enter a whole number from 1, or leave empty."
 tui-help = "Help"
+tui-help-next-pane = "Next pane"
+tui-help-prev-pane = "Previous pane"
+tui-help-reload-config = "Reload config.toml"
 
 [ja]
 gui-notice-clipboard-busy = "クリップボードが他のプログラムで使用中です。再試行してください"
@@ -29,3 +32,6 @@ gui-notice-folder-busy = "{{.count}}件のダウンロードが停止処理中�
 gui-limit-invalid = "1以上の整数を入力してください"
 gui-limit-invalid-optional = "1以上の整数を入力するか、空欄にしてください"
 tui-help = "ヘルプ"
+tui-help-next-pane = "次のペイン"
+tui-help-prev-pane = "前のペイン"
+tui-help-reload-config = "config.toml を再読み込み"
