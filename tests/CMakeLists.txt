@@ -110,8 +110,10 @@ add_executable(dwso_engine_tests
     engine/requests_test.cpp
     engine/response_test.cpp
     engine/slots_test.cpp
+    engine/store_test.cpp
     engine/test_server_test.cpp
     engine/url_test.cpp
+    engine/worker_thread_test.cpp
 )
 target_include_directories(dwso_engine_tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
 target_link_libraries(dwso_engine_tests PRIVATE dwso_engine dwso_test_server CURL::libcurl Catch2::Catch2WithMain)

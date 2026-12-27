@@ -8,6 +8,7 @@ add_library(dwso_engine STATIC
     requests.cpp
     response.cpp
     slots.cpp
+    store.cpp
     url.cpp
 )
 target_include_directories(dwso_engine PUBLIC "${PROJECT_SOURCE_DIR}/src")

@@ -7,7 +7,6 @@
 #include <span>
 #include <string>
 #include <string_view>
-#include <system_error>
 #include <utility>
 #include <vector>
 
@@ -74,9 +73,9 @@ std::expected<void, Error> QueueFile::save(std::span<const DownloadTask> tasks) 
     if (!isUtf8(text)) {
         return std::unexpected(Error{std::format("write {}: a text of a task is not UTF-8", pathText(path_))});
     }
-    std::error_code code;
-    std::filesystem::create_directories(path_.parent_path(), code);
-    if (code) return std::unexpected(Error{std::format("create config directory: {}", errorText(code))});
+    if (const auto made = createDirectories(path_.parent_path()); !made) {
+        return std::unexpected(Error{std::format("create config directory: {}", made.error().message)});
+    }
     return writeAtomic(path_, text);
 }
 
