@@ -12,10 +12,11 @@ add_library(dwso_engine STATIC
     queue.cpp
     requests.cpp
     response.cpp
+    script_hooks.cpp
     slots.cpp
     store.cpp
     url.cpp
 )
 target_include_directories(dwso_engine PUBLIC "${PROJECT_SOURCE_DIR}/src")
-target_link_libraries(dwso_engine PUBLIC dwso_model asio::asio PRIVATE ada::ada CURL::libcurl)
+target_link_libraries(dwso_engine PUBLIC dwso_model dwso_script asio::asio PRIVATE ada::ada CURL::libcurl)
 dwso_configure_target(dwso_engine)

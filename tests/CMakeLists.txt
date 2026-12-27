@@ -184,6 +184,7 @@ add_executable(dwso_engine_tests
     engine/queue_test.cpp
     engine/requests_test.cpp
     engine/response_test.cpp
+    engine/script_hooks_test.cpp
     engine/slots_test.cpp
     engine/store_test.cpp
     engine/test_server_test.cpp
