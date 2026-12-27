@@ -37,6 +37,8 @@ inline constexpr size_t kColumnCount = 8;
 struct Columns {
     std::optional<float> name{};
     std::array<std::optional<float>, kColumnCount - 1> widths{};  // of those after the name
+
+    bool operator==(const Columns&) const = default;
 };
 
 // Where the log of one download is scrolled to.

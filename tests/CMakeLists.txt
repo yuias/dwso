@@ -316,6 +316,13 @@ if(WIN32)
     target_link_libraries(dwso_shell_tests PRIVATE dwso_shell dwso_fields_screen Catch2::Catch2WithMain)
     dwso_configure_target(dwso_shell_tests)
     catch_discover_tests(dwso_shell_tests)
+
+    # A program of its own, so that the tests of the commands are not linked with what draws a window.
+    add_executable(dwso_window_mode_tests cli/window_state_test.cpp)
+    target_include_directories(dwso_window_mode_tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
+    target_link_libraries(dwso_window_mode_tests PRIVATE dwso_window_mode Catch2::Catch2WithMain)
+    dwso_configure_target(dwso_window_mode_tests)
+    catch_discover_tests(dwso_window_mode_tests)
 endif()
 
 # src/ui and src/contract must stay free of system headers and of the engine. ninja knows which headers each of their

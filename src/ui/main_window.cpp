@@ -44,6 +44,12 @@ MainWindow::MainWindow(WindowHost& host, bool system_dark, ProgramInfo program)
     makeCurrentLook(false);
 }
 
+void MainWindow::setLayout(const WindowLayout& layout) {
+    state_.panes = layout.panes;
+    state_.columns = layout.columns;
+    host_.requestRedraw();
+}
+
 void MainWindow::onEvent(const UiEvent& event) {
     if (const auto* changed = std::get_if<ui_event::SnapshotChanged>(&event)) {
         takeSnapshot(changed->snapshot);

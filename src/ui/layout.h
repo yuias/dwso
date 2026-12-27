@@ -22,6 +22,8 @@ struct Panes {
     float details_share = 0.5F;           // of the lower width, when both panes are shown
     bool details = true;
     bool log = true;
+
+    bool operator==(const Panes&) const = default;
 };
 
 // A splitter is the line of one unit between its two neighbours.

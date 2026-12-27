@@ -783,6 +783,23 @@ TEST_CASE("A change of the message font reaches the screen") {
     CHECK(f.screen.font_changes == 1);
 }
 
+TEST_CASE("The size that a window is opened with again stays while it is minimised") {
+    Fixture f;
+    f.send(WM_SIZE, SIZE_RESTORED, MAKELPARAM(800, 600));
+    f.send(WM_SIZE, SIZE_MINIMIZED, 0);
+    CHECK(f.window.placement().size.cx == 800);
+    CHECK(f.window.placement().size.cy == 600);
+}
+
+TEST_CASE("A maximised window keeps the size that it had before, also when it is minimised then") {
+    Fixture f;
+    f.send(WM_SIZE, SIZE_RESTORED, MAKELPARAM(800, 600));
+    f.send(WM_SIZE, SIZE_MAXIMIZED, MAKELPARAM(1920, 1040));
+    f.send(WM_SIZE, SIZE_MINIMIZED, 0);
+    CHECK(f.window.placement().maximised);
+    CHECK(f.window.placement().size.cx == 800);
+}
+
 TEST_CASE("A way of drawing that is set before the first frame makes no device until that frame") {
     Fixture f;
     REQUIRE(f.window.setDrawing(Drawing::Gpu));

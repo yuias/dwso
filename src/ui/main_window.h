@@ -27,6 +27,14 @@
 
 namespace dwso {
 
+// What the user dragged and closed, which is kept from one run to the next.
+struct WindowLayout {
+    Panes panes{};
+    Columns columns{};
+
+    bool operator==(const WindowLayout&) const = default;
+};
+
 // The main window. It holds what the window remembers, the pointer, the focus and the tooltip; the files in view/ draw
 // the regions and handle the clicks on them.
 class MainWindow final : public Screen {
@@ -39,6 +47,8 @@ public:
     std::span<const Element> elements() const { return elements_; }
     // Opens a dialog above what is open. Only after the first snapshot, which has the texts.
     void pushDialog(std::unique_ptr<Dialog> dialog);
+    void setLayout(const WindowLayout& layout);
+    WindowLayout layout() const { return {.panes = state_.panes, .columns = state_.columns}; }
 
     void draw(Canvas& canvas, Rect window) override;
     void pointerMove(Point at) override;

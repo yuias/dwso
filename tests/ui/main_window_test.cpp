@@ -87,6 +87,20 @@ TEST_CASE("A splitter stops where a pane would be too narrow") {
     CHECK(f.rectOf("folder", "k1").width == 798);
 }
 
+TEST_CASE("The layout that the window is given is drawn, and a splitter that is dragged changes it") {
+    WindowFixture f;
+    f.window.setLayout({.panes = {.tree_width = 300.0F, .log = false}});
+    f.show(mockSnapshot());
+    CHECK(f.find("close", "log") == nullptr);
+    const Point line = WindowFixture::centreOf(f.rectOf("splitter", "tree"));
+    CHECK(line.x == 300.5F);
+
+    f.window.pointerDown(Button::Left, {.position = line, .shift = false, .click_count = 1});
+    f.window.pointerMove({line.x + 50, line.y});
+
+    CHECK(f.window.layout() == WindowLayout{.panes = {.tree_width = 350.0F, .log = false}});
+}
+
 TEST_CASE("A tooltip is shown after 500 ms and goes with a key") {
     WindowFixture f(mockSnapshot());
     const std::string path = R"(\\example-nas\media\Movies)";

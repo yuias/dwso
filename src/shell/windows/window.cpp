@@ -149,6 +149,7 @@ Window::Window(const wchar_t* title, SIZE client_size, Renderer renderer, Window
     // The frame is worked out anew, now that the window can answer for it.
     THROW_IF_WIN32_BOOL_FALSE(::SetWindowPos(window_, nullptr, 0, 0, outer.cx, outer.cy,
                                              SWP_FRAMECHANGED | SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE));
+    placement_ = {.size = client_size};
 }
 
 Window::~Window() {
@@ -158,7 +159,7 @@ Window::~Window() {
     if (window_ != nullptr) ::DestroyWindow(window_);
 }
 
-void Window::place(std::optional<SIZE> saved) {
+void Window::place(std::optional<SIZE> saved, bool maximised) {
     MONITORINFO monitor{};
     monitor.cbSize = sizeof(monitor);
     if (window_ == nullptr || !::GetMonitorInfoW(::MonitorFromWindow(window_, MONITOR_DEFAULTTONEAREST), &monitor)) {
@@ -175,6 +176,17 @@ void Window::place(std::optional<SIZE> saved) {
     const LONG x = std::max(work.left, std::min(area.left, work.right - outer.cx));
     const LONG y = std::max(work.top, std::min(area.top, work.bottom - outer.cy));
     ::SetWindowPos(window_, nullptr, x, y, outer.cx, outer.cy, SWP_NOZORDER | SWP_NOACTIVATE);
+    // Noted last, because the call above can report the window as restored.
+    placement_ = {.size = units, .maximised = maximised};
+}
+
+void Window::show() {
+    if (window_ == nullptr) return;
+    const bool maximised = placement_.maximised;
+    ::ShowWindow(window_, maximised ? SW_SHOWMAXIMIZED : SW_SHOWDEFAULT);
+    // The first call of a program that was given startup information can show the window as that says instead. The
+    // next one is taken as given.
+    if (maximised && !::IsZoomed(window_) && !::IsIconic(window_)) ::ShowWindow(window_, SW_SHOWMAXIMIZED);
 }
 
 SIZE Window::windowSize(SIZE client, UINT dpi) const {
@@ -389,6 +401,13 @@ LRESULT Window::onMessage(UINT message, WPARAM wparam, LPARAM lparam) {
             requestRedraw();
             if (wparam == SIZE_RESTORED || wparam == SIZE_MAXIMIZED) {
                 shell_.maximised = wparam == SIZE_MAXIMIZED;
+                placement_.maximised = shell_.maximised;
+                if (wparam == SIZE_RESTORED && LOWORD(lparam) != 0 && HIWORD(lparam) != 0) {
+                    const auto units = [this](int pixels) {
+                        return ::MulDiv(pixels, USER_DEFAULT_SCREEN_DPI, static_cast<int>(dpi_));
+                    };
+                    placement_.size = {.cx = units(LOWORD(lparam)), .cy = units(HIWORD(lparam))};
+                }
                 pushShellState();
             }
             placeCandidateWindow();

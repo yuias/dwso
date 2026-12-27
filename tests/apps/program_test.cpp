@@ -141,6 +141,16 @@ TEST_CASE("dwso without arguments draws the first frame of its window and ends w
     CHECK(setup.logged("first frame drawn"));
 }
 
+TEST_CASE("A window that ended has written what it is opened with next time") {
+    const Setup setup;
+
+    const testing::DwsoRun run = setup.run({});
+
+    INFO(run.errors);
+    CHECK(run.code == 0u);
+    CHECK(fs::exists(setup.config / "gui-state.json"));
+}
+
 TEST_CASE("A second dwso beside a daemon ends with 4 without a window") {
     const testing::DaemonSetup setup;
     const auto daemon = setup.startDaemon();

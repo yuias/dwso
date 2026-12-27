@@ -57,6 +57,13 @@ struct WindowServices {
 // frame is drawn once more. Throws when the device is lost the second time too.
 void drawFrame(const std::function<FrameResult()>& draw, const std::function<void()>& rebuild);
 
+// What a window is opened with again: the size of its client area, in units of 1/96 inch, as it was while it was
+// neither minimised nor maximised, and whether it was maximised.
+struct WindowPlacement {
+    SIZE size{};
+    bool maximised = false;
+};
+
 // Who draws the title bar. With Own the screen draws it, at the places of titleZones(), and the window is not smaller
 // than the smallest size of the design.
 enum class Caption { Windows, Own };
@@ -84,7 +91,12 @@ public:
     void setOnEvent(std::function<void(UiEvent)> handler);
     void setRenderer(Renderer renderer);
     // Gives the window the size that fits its monitor, which initialSize() decides, and keeps it inside the work area.
-    void place(std::optional<SIZE> saved);
+    // show() maximises it when `maximised`.
+    void place(std::optional<SIZE> saved, bool maximised = false);
+    // Shows the window for the first time.
+    void show();
+    // Also after the window was destroyed.
+    const WindowPlacement& placement() const { return placement_; }
     // Draws a frame now, also into a window that is not shown. A window that is shown draws when Windows asks for it.
     void drawNow();
     // Lets other programs drop on the window until it is destroyed, which needs OLE on this thread. The error is why it
@@ -158,6 +170,7 @@ private:
     Screen* screen_ = nullptr;
     bool takes_drops_ = false;  // registered as a drop target
     ShellState shell_{.active = false};
+    WindowPlacement placement_{};
     std::string failure_;
 
     bool has_focus_ = false;

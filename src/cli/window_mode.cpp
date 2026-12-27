@@ -7,6 +7,7 @@
 #include <wil/result.h>
 
 #include <algorithm>
+#include <cmath>
 #include <exception>
 #include <format>
 #include <mutex>
@@ -18,6 +19,7 @@
 
 #include "cli/engine_access.h"
 #include "cli/error.h"
+#include "cli/window_state.h"
 #include "contract/event.h"
 #include "contract/intent.h"
 #include "platform/windows/folders.h"
@@ -108,6 +110,11 @@ std::optional<std::string> showWindow(const WindowRun& run) {
     };
     services.read_urls = readClipboardUrls;
     services.system_dark = systemUsesDark;
+
+    const std::filesystem::path state_file = run.config_dir.path() / kWindowStateFile;
+    const auto warn = [&log = run.log](const std::string& message) { log.write(LogSeverity::Warn, message); };
+    const WindowStateFile saved = loadWindowState(state_file, warn);
+
     const tokens::Sizes& sizes = tokens::kComfortable;
     Window window(L"dwso", {.cx = static_cast<LONG>(sizes.page_width), .cy = static_cast<LONG>(sizes.page_height)},
                   Renderer::Software, std::move(services), Caption::Own);
@@ -115,13 +122,14 @@ std::optional<std::string> showWindow(const WindowRun& run) {
     run.log.write(LogSeverity::Info, "console detached");
 
     MainWindow screen(window, systemUsesDark(), run.program);
+    screen.setLayout(saved.layout);
     window.attach(screen);
     bool has_snapshot = false;
     window.setOnEvent([&screen, &has_snapshot](const UiEvent& event) {
         screen.onEvent(event);
         has_snapshot = has_snapshot || std::holds_alternative<ui_event::SnapshotChanged>(event);
     });
-    window.place(std::nullopt);
+    window.place(SIZE{.cx = std::lround(saved.width), .cy = std::lround(saved.height)}, saved.maximised);
     run.quit.attach(&window);
     const auto leave = wil::scope_exit([&run] { run.quit.attach(nullptr); });
 
@@ -146,7 +154,7 @@ std::optional<std::string> showWindow(const WindowRun& run) {
             if (const std::expected<void, std::string> accepted = window.acceptDrops(); !accepted) {
                 run.log.write(LogSeverity::Warn, "drops from other programs are off: " + accepted.error());
             }
-            ::ShowWindow(window.hwnd(), SW_SHOWDEFAULT);
+            window.show();
         } else if (*run.frames <= 1) {
             window.closeWindow();
         }
@@ -154,6 +162,13 @@ std::optional<std::string> showWindow(const WindowRun& run) {
     handleMessages(window, [] { return false; });
 
     if (!window.failure().empty()) return window.failure();
+    const WindowPlacement& placement = window.placement();
+    const std::expected<void, Error> written =
+            saveWindowState(state_file, {.width = static_cast<float>(placement.size.cx),
+                                         .height = static_cast<float>(placement.size.cy),
+                                         .maximised = placement.maximised,
+                                         .layout = screen.layout()});
+    if (!written) warn(written.error().message);
     return std::nullopt;
 }
 
