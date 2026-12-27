@@ -1,0 +1,43 @@
+#ifndef DWSO_ENGINE_URL_H_
+#define DWSO_ENGINE_URL_H_
+
+#include <cstdint>
+#include <optional>
+#include <string>
+#include <string_view>
+#include <vector>
+
+#include "model/config.h"
+
+// URLs as the WHATWG URL Standard reads and writes them.
+
+namespace dwso {
+
+// A URL in that form. The fragment is dropped, because it is never sent.
+struct ParsedUrl {
+    std::string href{};
+    std::string scheme{};        // without `:`
+    std::string host{};          // without the port; an IPv6 address is in brackets
+    uint16_t port = 0;           // that of the scheme when the URL names none; 0 when the scheme has none
+    std::string without_user{};  // href without user and password
+};
+
+std::optional<ParsedUrl> parseUrl(std::string_view url);
+// `location` as a reference that is found on the page `base`.
+std::optional<ParsedUrl> resolveUrl(std::string_view base, std::string_view location);
+
+// Whether the text is a URL that can be queued. `ftp` and `ftps` are accepted, although the download of one
+// fails.
+bool isDownloadUrl(std::string_view url);
+
+// One URL for each number of the first `[start-end]` in the text, padded with zeros when the start is written so; the
+// text itself when it has none. None at all when the range ends before it starts or has more than 1,000 numbers.
+std::vector<std::string> expandUrl(std::string_view url);
+
+// The Referer that the policy gives for the download of this URL. Nothing when the policy sends none, or when it needs
+// the host of a URL that has none.
+std::optional<std::string> refererFor(const Referrer& policy, std::string_view url);
+
+}  // namespace dwso
+
+#endif  // DWSO_ENGINE_URL_H_

@@ -1,4 +1,4 @@
-add_library(dwso_engine STATIC download_file.cpp http_thread.cpp task_runner.cpp)
+add_library(dwso_engine STATIC download_file.cpp http_thread.cpp task_runner.cpp url.cpp)
 target_include_directories(dwso_engine PUBLIC "${PROJECT_SOURCE_DIR}/src")
-target_link_libraries(dwso_engine PUBLIC dwso_model asio::asio PRIVATE CURL::libcurl)
+target_link_libraries(dwso_engine PUBLIC dwso_model asio::asio PRIVATE ada::ada CURL::libcurl)
 dwso_configure_target(dwso_engine)
