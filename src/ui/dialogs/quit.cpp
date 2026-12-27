@@ -30,4 +30,9 @@ After QuitDialog::press(size_t button, DialogContext& context) {
     return After::Close;
 }
 
+After QuitDialog::onSnapshot(const Snapshot& snapshot) {
+    // There is nothing left to ask about.
+    return inFlight(snapshot) == 0 ? After::Close : After::Stay;
+}
+
 }  // namespace dwso

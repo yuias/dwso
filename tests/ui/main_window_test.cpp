@@ -215,6 +215,21 @@ TEST_CASE("A second request to close while the question is open changes nothing"
     CHECK(f.host.closes == 0);
 }
 
+TEST_CASE("The question before closing goes without quitting when no download runs any more") {
+    WindowFixture f(closing("ask"));
+    f.window.requestClose();
+    f.draw();
+    Snapshot over = closing("ask");
+    for (FolderEntry& folder : over.folders) {
+        for (Row& row : folder.rows) row.in_flight = false;
+    }
+
+    f.show(std::move(over));
+
+    CHECK(f.find("button", "0") == nullptr);
+    CHECK(f.host.closes == 0);
+}
+
 TEST_CASE("Hiding the window closes its dialog") {
     WindowFixture f(closing("tray"));
     f.key(Key::N, false, true);
