@@ -985,5 +985,38 @@ TEST_CASE("Progress is announced with the speed of this attempt, without what th
     CHECK(f.saved(id)->downloaded == 5000);
 }
 
+TEST_CASE("The speed of an attempt is that of the bytes that it received itself, over the time since it began") {
+    Fixture f;
+    const Uuid id = f.add();
+    f.start(id);
+    f.until([&] { return f.attempts.running(id) != nullptr; });
+    TaskAccess& access = *f.attempts.running(id)->access;
+    access.task(id).downloaded = 1000;
+    access.progress(id, 1000);
+    CHECK_FALSE(f.downloads->speed(id));
+    access.progress(id, 7000);
+
+    f.clock += 3s;
+
+    CHECK(f.downloads->speed(id) == 2000);
+}
+
+TEST_CASE("A download has no speed while it waits for a slot, nor between two attempts") {
+    Fixture f({.attempts = 3, .total = 1});
+    const Uuid first = f.add("http://blocker.test/x");
+    const Uuid second = f.add();
+    f.start(first);
+    f.start(second);
+    f.until([&] { return f.attempts.running(first) != nullptr; });
+    f.attempts.running(first)->access->progress(first, 4000);
+    f.clock += 2s;
+
+    CHECK_FALSE(f.downloads->speed(second));
+
+    f.finish(first, {.error = "boom"});
+    f.until([&] { return f.downloads->runState(first) == RunState::RetryBackoff; });
+    CHECK_FALSE(f.downloads->speed(first));
+}
+
 }  // namespace
 }  // namespace dwso

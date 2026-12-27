@@ -556,6 +556,11 @@ std::vector<DownloadTask> Downloads::tasks(std::optional<std::string_view> folde
     return tasks;
 }
 
+void Downloads::visitTasks(const std::function<void(const DownloadTask&)>& visit) const {
+    thread_.check();
+    queue_.visit(visit);
+}
+
 const DownloadTask* Downloads::task(Uuid id) const {
     thread_.check();
     return queue_.find(id);
@@ -587,6 +592,21 @@ RunState Downloads::runState(Uuid id) const {
 bool Downloads::hasRuns() const {
     thread_.check();
     return !runs_.empty();
+}
+
+std::optional<double> Downloads::speed(Uuid id) const {
+    thread_.check();
+    const auto run = runs_.find(id);
+    if (run == runs_.end() || !run->second.attempting) return std::nullopt;
+    const double speed = attemptSpeed(run->second, queue_.find(id)->downloaded, settings_.now());
+    if (speed <= 0) return std::nullopt;
+    return speed;
+}
+
+double Downloads::attemptSpeed(const Run& run, uint64_t downloaded, std::chrono::steady_clock::time_point time) {
+    if (!run.attempt_offset || downloaded <= *run.attempt_offset) return 0;
+    const double seconds = std::chrono::duration<double>(time - run.attempt_started).count();
+    return seconds > 0 ? static_cast<double>(downloaded - *run.attempt_offset) / seconds : 0;
 }
 
 Subscription Downloads::subscribe(std::function<void(const DownloadEvent&)> callback) {
@@ -676,9 +696,7 @@ void Downloads::Access::progress(Uuid id, uint64_t downloaded) {
     task.downloaded = downloaded;
     owner_.changed_ = true;
     const std::chrono::steady_clock::time_point time = owner_.settings_.now();
-    const double seconds = std::chrono::duration<double>(time - run.attempt_started).count();
-    const uint64_t received = downloaded > *run.attempt_offset ? downloaded - *run.attempt_offset : 0;
-    const double speed = seconds > 0 ? static_cast<double>(received) / seconds : 0;
+    const double speed = attemptSpeed(run, downloaded, time);
     if (owner_.settings_.hooks && time - run.script_progress >= kScriptProgressInterval) {
         run.script_progress = time;
         if (auto switches = scriptSwitches(owner_.config_, task.folder_id)) {

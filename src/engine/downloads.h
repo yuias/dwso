@@ -240,6 +240,9 @@ public:
     const Limits& limits() const;
     // Folders by key, queue order within; of one folder or of all.
     std::vector<DownloadTask> tasks(std::optional<std::string_view> folder_id = {}) const;
+    // Every record in the order of tasks(), without a copy. The reference is good only during the call of `visit`,
+    // which calls nothing that changes the queue.
+    void visitTasks(const std::function<void(const DownloadTask&)>& visit) const;
     // Null when there is none. Good until the next call that changes the queue or History.
     const DownloadTask* task(Uuid id) const;
     const DownloadTask* historyTask(Uuid id) const;
@@ -248,6 +251,9 @@ public:
     std::span<const Uuid> recovered() const;
     RunState runState(Uuid id) const;
     bool hasRuns() const;
+    // Bytes per second of the attempt that runs, without what the file had before it, by the time since it began: the
+    // average of the attempt. Nothing outside an attempt and before its first byte.
+    std::optional<double> speed(Uuid id) const;
 
     // The callback must not wait, and may call any command, subscribe or end a subscription. An event that a command
     // of a callback causes is delivered after the current one has reached every subscriber.
@@ -322,6 +328,8 @@ private:
 
     // The record of a task that has a run.
     DownloadTask& record(Uuid id);
+    // Of the attempt of the run, whose file has this size; 0 when it has received nothing or no time has passed.
+    static double attemptSpeed(const Run& run, uint64_t downloaded, std::chrono::steady_clock::time_point time);
     std::expected<StartOutcome, Error> startRun(Uuid id, bool by_user);
     // Gives these downloads, which the line has just chosen, their coroutine.
     void begin(std::span<const Uuid> granted);

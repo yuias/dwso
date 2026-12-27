@@ -106,7 +106,7 @@ asio::awaitable<Response> Host::handle(request::Status /*status*/) {
                         .config_dir = pathText(options_.config_dir.path()),
                         .scripts_active = engine_.hooks() != nullptr,
                         .history = downloads.history().size()};
-    for (const DownloadTask& task : downloads.tasks()) {
+    downloads.visitTasks([&status](const DownloadTask& task) {
         switch (task.status) {
             case DownloadStatus::Pending: ++status.pending; break;
             case DownloadStatus::Downloading: ++status.downloading; break;
@@ -115,7 +115,7 @@ asio::awaitable<Response> Host::handle(request::Status /*status*/) {
             case DownloadStatus::Completed:
             case DownloadStatus::Deleted: break;
         }
-    }
+    });
     co_return response::Status{.status = std::move(status)};
 }
 
@@ -126,8 +126,10 @@ asio::awaitable<Response> Host::handle(request::Add add) {
     // AddRequest takes an empty text as "none", so a folder that is given is resolved here.
     const auto folder = namedFolder(downloads.config(), add.folder);
     if (!folder) co_return folder.error();
+    std::string folder_id = folder->value_or(std::string());
+    if (!add.folder && options_.default_folder) folder_id = options_.default_folder();
     auto report = co_await downloads.add({.urls = {std::move(add.url)},
-                                          .folder_id = folder->value_or(std::string()),
+                                          .folder_id = std::move(folder_id),
                                           .referrer = std::move(add.referrer),
                                           .headers = std::move(add.headers),
                                           .immediate = add.immediate,
@@ -141,11 +143,11 @@ asio::awaitable<Response> Host::handle(request::List list) {
     const Downloads& downloads = engine_.downloads();
     const auto folder = namedFolder(downloads.config(), list.folder);
     if (!folder) co_return folder.error();
-    std::vector<DownloadTask> tasks = downloads.tasks(*folder);
-    if (!list.statuses.empty()) {
-        std::erase_if(tasks,
-                      [&](const DownloadTask& task) { return !std::ranges::contains(list.statuses, task.status); });
-    }
+    std::vector<DownloadTask> tasks;
+    downloads.visitTasks([&](const DownloadTask& task) {
+        if (*folder && task.folder_id != **folder) return;
+        if (list.statuses.empty() || std::ranges::contains(list.statuses, task.status)) tasks.push_back(task);
+    });
     co_return response::Tasks{.tasks = std::move(tasks)};
 }
 

@@ -44,6 +44,8 @@ public:
     std::vector<Uuid> order(std::string_view folder_id) const;
     // Folders by key, queue order within: the order of queue.json.
     std::vector<DownloadTask> all() const;
+    // Every record in the order of all(), without a copy. `visit` changes no record of the queue.
+    void visit(const std::function<void(const DownloadTask&)>& visit) const;
 
 private:
     struct Place {

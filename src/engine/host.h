@@ -4,6 +4,7 @@
 #include <asio/awaitable.hpp>
 #include <chrono>
 #include <cstdint>
+#include <functional>
 #include <optional>
 #include <string>
 
@@ -28,6 +29,9 @@ struct HostOptions {
     std::optional<std::string> config_error = std::nullopt;
     std::optional<std::string> queue_error = std::nullopt;
     bool may_start = true;  // false: an `add` starts nothing
+    // The folder of an `add` that names none, asked on the engine thread. Without it, or when it gives an empty text,
+    // that is the default folder of the configuration.
+    std::function<std::string()> default_folder{};
 };
 
 // Whether the request can change the queue.

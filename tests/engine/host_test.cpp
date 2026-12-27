@@ -80,7 +80,8 @@ struct Home {
                                           .pid = 4321,
                                           .config_error = engine->loadReport().config_error,
                                           .queue_error = engine->loadReport().queue_error,
-                                          .may_start = may_start});
+                                          .may_start = may_start,
+                                          .default_folder = default_folder});
     }
 
     // Runs the function on the engine thread.
@@ -217,6 +218,7 @@ struct Home {
     std::optional<std::string> broken_config;
     std::optional<std::string> broken_queue;
     bool may_start = true;
+    std::function<std::string()> default_folder;
     bool run_scripts = false;
     std::shared_ptr<FakeAttempts> attempts = std::make_shared<FakeAttempts>();
     std::unique_ptr<Engine> engine;
@@ -356,6 +358,14 @@ TEST_CASE("An add names its folder by key or name, and without one goes to the d
     CHECK(home.task(home.add("http://host.test/1", "other"))->folder_id == "b");
     CHECK(home.task(home.add("http://host.test/2", "b"))->folder_id == "b");
     CHECK(home.task(home.add("http://host.test/3"))->folder_id == "a");
+}
+
+TEST_CASE("An add without a folder goes to the folder that the host is told of") {
+    Home home;
+    home.default_folder = [] { return std::string("b"); };
+    home.start();
+
+    CHECK(home.task(home.add())->folder_id == "b");
 }
 
 TEST_CASE("An add with a folder that there is not, also an empty text, is refused") {

@@ -101,6 +101,11 @@ std::vector<DownloadTask> Queue::all() const {
     return all;
 }
 
+void Queue::visit(const std::function<void(const DownloadTask&)>& visit) const {
+    thread_.check();
+    for (const auto& [folder, tasks] : folders_) std::ranges::for_each(tasks, visit);
+}
+
 std::optional<Queue::Place> Queue::placeOf(Uuid id) {
     for (auto& [folder, tasks] : folders_) {
         const auto at = std::ranges::find(tasks, id, &DownloadTask::id);
