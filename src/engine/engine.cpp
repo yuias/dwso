@@ -163,6 +163,7 @@ void Engine::serve() {
                                    .claim_wait = bounded(config.download.claim_wait_ms, std::chrono::milliseconds(1)),
                                    .second = options_.second,
                                    .auto_start = options_.auto_start,
+                                   .folders_known = !report_.config_error,
                                    .log = options_.log,
                                    .hooks = hooks.get()};
         Attempts* used = options_.attempts ? options_.attempts.get() : &attempts;

@@ -1019,6 +1019,49 @@ TEST_CASE("A reload of a file that cannot be used changes nothing") {
     CHECK(f.downloads->config() == before);
 }
 
+TEST_CASE("At the start the downloads of a folder that is not there go to the default folder") {
+    const DownloadTask stray = makeTask("http://host.test/a.bin", "gone");
+    const DownloadTask other = makeTask("http://host.test/b.bin", "b");
+
+    Fixture f({.tasks = {stray, other}});
+
+    CHECK(f.task(stray.id).folder_id == "a");
+    CHECK(f.task(other.id).folder_id == "b");
+    CHECK(f.messages == std::vector<std::string>{"moved 1 download(s) of folders that config.toml does not have to the "
+                                                 "default folder"});
+}
+
+TEST_CASE("A reload moves the downloads of a folder that the file no longer has to the default folder") {
+    Fixture f;
+    const Uuid id = addSettled(f, "file.bin", "b");
+    editConfigFile(f, [](Config& config) { config.folders.erase("b"); });
+
+    REQUIRE(f.complete(f.downloads->reloadConfig()));
+    f.flush();
+
+    CHECK(f.task(id).folder_id == "a");
+    CHECK(hasPart(f.task(id)));  // it is still saved where it was
+    CHECK(f.saved(id)->folder_id == "a");
+    CHECK(f.messages == std::vector<std::string>{"moved 1 download(s) of folders that config.toml does not have to the "
+                                                 "default folder"});
+}
+
+TEST_CASE("The reload after a start without a readable config.toml forgets no part") {
+    // What stands in for the file knows nothing of the folder, so it puts the part elsewhere than the file does.
+    DownloadTask task = makeTask("http://host.test/file.bin", "c");
+    task.save_path = "videos";
+    settle(task);
+    Fixture f({.tasks = {task}, .folders_known = false});
+    editConfigFile(f, [](Config& config) {
+        config.folders["c"] = {.name = "videos", .save_path = "videos", .auto_date_directory = true};
+    });
+
+    REQUIRE(f.complete(f.downloads->reloadConfig()));
+
+    CHECK(f.task(task.id).folder_id == "c");
+    CHECK(hasPart(f.task(task.id)));
+}
+
 TEST_CASE("A new default directory forgets the part of a task whose directory changes with it, and no other") {
     Fixture f;
     // With the default directory as its path, a task of another folder is in the directory of that folder, and keeps

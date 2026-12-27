@@ -75,8 +75,7 @@ asio::awaitable<AddReport> Downloads::addTask(DownloadTask task) {
         added.skipped.push_back({.url = task.url, .reason = "duplicate"});
         co_return added;
     }
-    // No list shows the queue of a folder that the configuration does not have.
-    if (!config_.folders.contains(task.folder_id)) task.folder_id = defaultFolderId(config_);
+    task.folder_id = shownFolder(task.folder_id);
     if (task.status == DownloadStatus::Downloading) {
         task.status = DownloadStatus::Paused;
     } else if (task.status == DownloadStatus::Completed || task.status == DownloadStatus::Deleted) {
@@ -86,6 +85,10 @@ asio::awaitable<AddReport> Downloads::addTask(DownloadTask task) {
     if (task.filename_settled && !keepsPart(task)) forgetPart(task);
     addRecord(std::move(task), false, true, added);
     co_return added;
+}
+
+std::string Downloads::shownFolder(const std::string& folder_id) const {
+    return config_.folders.contains(folder_id) ? folder_id : defaultFolderId(config_);
 }
 
 bool Downloads::keepsPart(const DownloadTask& task) {
@@ -333,7 +336,7 @@ asio::awaitable<std::expected<void, ConfigError>> Downloads::updateConfig(
     thread_.check();
     std::expected<Config, ConfigError> updated = co_await store_.updateConfig(std::move(change));
     if (!updated) co_return std::unexpected(std::move(updated.error()));
-    makeCurrent(std::move(*updated));
+    makeCurrent(std::move(*updated), false);
     co_return std::expected<void, ConfigError>{};
 }
 
@@ -351,30 +354,51 @@ asio::awaitable<std::expected<void, ConfigError>> Downloads::reloadConfig() {
     for (const std::string& problem : lookProblems(reloaded->config.gui)) {
         report(LogLevel::Warn, "config.toml: " + problem);
     }
-    makeCurrent(std::move(reloaded->config));
+    makeCurrent(std::move(reloaded->config), true);
+    folders_known_ = true;
     co_return std::expected<void, ConfigError>{};
 }
 
-void Downloads::makeCurrent(Config next) {
+void Downloads::makeCurrent(Config next, bool reloaded) {
     const Config before = std::exchange(config_, std::move(next));
-
-    // A part is only where it was written. Looked for in another directory, an unrelated file of its name would be
-    // taken as the part.
-    for (const DownloadTask& task : queue_.all()) {
-        if (samePath(saveDirectory(before, task), saveDirectory(config_, task))) continue;
-        const auto run = runs_.find(task.id);
-        if (run != runs_.end() && run->second.phase == RunPhase::Finishing) continue;
-        if (run != runs_.end() && run->second.attempting) {
-            // The attempt keeps the directory that it began with.
-            run->second.directory_changed = true;
-        } else if (task.filename_settled) {
-            forgetPart(record(task.id));
-        }
-    }
+    // The stand-in for a file that did not load never said where a part is, so nothing is compared with it.
+    placeRecords(folders_known_ ? before : config_, reloaded);
     // A raised limit starts waiting downloads; a lowered one stops none.
     begin(slots_.setLimits(limitsOf(config_)));
     scheduleSave();
     emit({.kind = DownloadEvent::Kind::Changed});
+}
+
+void Downloads::placeRecords(const Config& before, bool adopt) {
+    // The ids first, because a move changes the queue.
+    std::vector<Uuid> ids;
+    queue_.visit([&ids](const DownloadTask& task) { ids.push_back(task.id); });
+    size_t adopted = 0;
+    for (const Uuid id : ids) {
+        const auto run = runs_.find(id);
+        if (run != runs_.end() && run->second.phase == RunPhase::Finishing) continue;
+        // A part is only where it was written. Looked for in another directory, an unrelated file of its name would be
+        // taken as the part.
+        const std::filesystem::path directory = saveDirectory(before, record(id));
+        if (adopt && shownFolder(record(id).folder_id) != record(id).folder_id) {
+            DownloadTask moved = *queue_.take(id);
+            moved.folder_id = shownFolder(moved.folder_id);
+            queue_.add(std::move(moved));
+            ++adopted;
+        }
+        if (samePath(directory, saveDirectory(config_, record(id)))) continue;
+        if (run != runs_.end() && run->second.attempting) {
+            // The attempt keeps the directory that it began with.
+            run->second.directory_changed = true;
+        } else if (record(id).filename_settled) {
+            forgetPart(record(id));
+        }
+    }
+    if (adopted > 0) {
+        report(LogLevel::Warn,
+               std::format("moved {} download(s) of folders that config.toml does not have to the default folder",
+                           adopted));
+    }
 }
 
 void Downloads::scheduleSweep() {

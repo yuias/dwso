@@ -152,6 +152,9 @@ struct DownloadsSettings {
     std::chrono::milliseconds claim_wait{2000};  // how long a command waits for a run to end; 0 means 2000
     std::chrono::milliseconds second{1000};      // the length of a second of the retry delay
     bool auto_start = false;
+    // False: config.toml did not load and the configuration stands in for it, so it does not say which folders there
+    // are. Every record stays in its folder then, until a reload reads the file.
+    bool folders_known = true;
     // For the pausing of hosts and the speed.
     std::function<std::chrono::steady_clock::time_point()> now = [] { return std::chrono::steady_clock::now(); };
     std::function<void(LogLevel, std::string)> log{};
@@ -170,7 +173,8 @@ struct DownloadsSettings {
 class Downloads {
 public:
     // The records are those of queue.json. One that is `Downloading` there was interrupted: it becomes `Paused` and is
-    // listed in recovered(). Nothing is written for that alone.
+    // listed in recovered(). One of a folder that the configuration does not have goes to the default one. Nothing is
+    // written for that alone.
     Downloads(asio::any_io_executor engine, DownloadsSettings settings, Config config, std::vector<DownloadTask> tasks,
               Store& store, Attempts& attempts);
     Downloads(const Downloads&) = delete;
@@ -220,8 +224,9 @@ public:
     asio::awaitable<std::expected<void, ConfigError>> updateConfig(
             std::function<std::expected<void, ConfigError>(Config&)> change);
 
-    // Reads config.toml again and makes it current, as updateConfig does with a changed one. Busy while a download has
-    // a run. A file that cannot be used changes nothing.
+    // Reads config.toml again and makes it current, as updateConfig does with a changed one, and moves the records of
+    // the folders that the file does not have to the default one. Busy while a download has a run. A file that cannot
+    // be used changes nothing.
     asio::awaitable<std::expected<void, ConfigError>> reloadConfig();
 
     // Writes the queue; the result is that of a write that began after the call.
@@ -332,8 +337,15 @@ private:
         Downloads& owner_;
     };
 
-    // Takes up a configuration that was saved or read.
-    void makeCurrent(Config next);
+    // Takes up a configuration that was saved or read. `reloaded`: it is the file as somebody else left it, which may
+    // lack the folder of a record.
+    void makeCurrent(Config next, bool reloaded);
+    // For a current configuration that took the place of `before`: forgets the part of each record that is not looked
+    // for where it was written. With `adopt` the records of the folders that there are not go to the default one first.
+    void placeRecords(const Config& before, bool adopt);
+    // The folder of a record that says it is of `folder_id`: that one, or the default one when there is no such folder,
+    // because no list shows the queue of a folder that the configuration does not have.
+    std::string shownFolder(const std::string& folder_id) const;
     // The record of a task that has a run.
     DownloadTask& record(Uuid id);
     // Of the attempt of the run, whose file has this size; 0 when it has received nothing or no time has passed.
@@ -399,6 +411,7 @@ private:
     bool sweep_scheduled_ = false;
     bool swept_ = false;  // whether the recovered tasks have had their auto start
     bool closing_ = false;
+    bool folders_known_ = settings_.folders_known;  // of the configuration in use
     ThreadCheck thread_;
     // What is queued to run later looks here first, because this object can be gone by then. The last member, so that
     // it is destroyed first.

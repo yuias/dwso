@@ -109,7 +109,8 @@ struct FixtureOptions {
     bool auto_start = false;
     std::vector<DownloadTask> tasks{};
     std::function<void(Config&)> configure{};
-    bool scripts = false;  // the downloads ask `hooks`
+    bool scripts = false;       // the downloads ask `hooks`
+    bool folders_known = true;  // false: the configuration stands in for a file that did not load
 };
 
 // An event, and what was true when it was sent.
@@ -141,6 +142,7 @@ struct Fixture {
                                    .claim_wait = options.claim_wait,
                                    .second = options.second,
                                    .auto_start = options.auto_start,
+                                   .folders_known = options.folders_known,
                                    .now = [this] { return clock; },
                                    .log = [this](LogLevel, std::string message) { messages.push_back(message); },
                                    .hooks = options.scripts ? &hooks : nullptr};

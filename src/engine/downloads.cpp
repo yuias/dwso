@@ -94,6 +94,7 @@ Downloads::Downloads(asio::any_io_executor engine, DownloadsSettings settings, C
         }
         queue_.add(std::move(task));
     }
+    if (folders_known_) placeRecords(config_, true);
 }
 
 asio::awaitable<std::expected<StartOutcome, Error>> Downloads::start(Uuid id) {

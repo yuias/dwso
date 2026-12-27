@@ -421,6 +421,23 @@ TEST_CASE("A configuration that does not load is never written") {
     CHECK(contentOf(home.directory.queueFile()) == queue);
 }
 
+TEST_CASE("After a configuration that did not load, every download stays in its folder") {
+    Home home;
+    // A folder of the file, which the defaults that stand in for it do not have.
+    const DownloadTask task = home.task("/a.bin", "auto");
+    home.writeQueue(std::vector{task});
+    REQUIRE(writeAtomic(home.directory.configFile(), "[[["));
+
+    const auto engine = Engine::start(home.options());
+    CHECK(queued(*engine, task.id)->folder_id == "auto");
+    CHECK(ask<bool>(*engine, [](Downloads& downloads) -> asio::awaitable<bool> {
+        co_return (co_await downloads.save()).has_value();
+    }));
+    engine->shutdown();
+
+    CHECK(home.savedTasks().at(0).folder_id == "auto");
+}
+
 TEST_CASE("A running, a waiting and a retrying download are saved so, and the next start recovers two of them") {
     Home home;
     home.config.download.max_concurrent = 2;

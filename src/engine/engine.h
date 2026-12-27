@@ -63,7 +63,8 @@ struct EngineOptions {
 
 // What the start found. A file with an error is not overwritten; refusing commands then is the task of the host.
 struct LoadReport {
-    std::optional<std::string> config_error = std::nullopt;  // the engine runs with the defaults
+    // The engine runs with the defaults, and leaves every download in its folder.
+    std::optional<std::string> config_error = std::nullopt;
     std::optional<std::string> config_save_error = std::nullopt;
     std::optional<std::string> queue_error = std::nullopt;  // the engine runs with an empty queue
     std::vector<Uuid> recovered{};                          // the interrupted tasks, Paused now
