@@ -105,6 +105,7 @@ add_executable(dwso_engine_tests
     engine/download_file_test.cpp
     engine/downloads_commands_test.cpp
     engine/downloads_test.cpp
+    engine/engine_test.cpp
     engine/host_breaker_test.cpp
     engine/http_thread_test.cpp
     engine/part_plan_test.cpp

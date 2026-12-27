@@ -430,6 +430,11 @@ asio::awaitable<void> Downloads::writeQueue() {
     if (!saved) report(LogLevel::Error, std::format("cannot save the queue: {}", saved.error().message));
 }
 
+asio::awaitable<void> Downloads::saveChanges() {
+    thread_.check();
+    if (changed_) co_await writeQueue();
+}
+
 void Downloads::tick() {
     thread_.check();
     scheduleSweep();

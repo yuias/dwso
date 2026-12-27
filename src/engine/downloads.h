@@ -213,6 +213,9 @@ public:
 
     // Writes the queue; the result is that of a write that began after the call.
     asio::awaitable<std::expected<void, Error>> save();
+    // Writes the queue if anything changed since it was last saved; a failure goes to the log. The last save of a
+    // shutdown.
+    asio::awaitable<void> saveChanges();
     // The periodic work: with auto_start, the pending tasks of the folders that start by themselves are started, the
     // first time together with the recovered ones in them; and the queue is saved if anything changed since it was
     // last saved.
