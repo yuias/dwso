@@ -63,7 +63,9 @@ public:
         if (const auto* batch = std::get_if<command::BatchAdd>(&command)) return addBatch(*batch);
         const auto request = requestFor(command);
         if (!request) return failed(io_, request.error());
-        const bool setting = std::holds_alternative<command::ConfigSet>(command);
+        // These change config.toml only.
+        const bool setting = std::holds_alternative<request::ConfigSet>(*request) ||
+                             std::holds_alternative<request::SetScriptEnabled>(*request);
         if (setting || isMutating(*request)) {
             // A setting needs the configuration only.
             if (const std::optional<CliError> refused = notWritable(!setting)) return failed(io_, *refused);
@@ -81,7 +83,12 @@ public:
             io_.out(configSetText(config_set->key, config_set->value));
             return exit_code::kSuccess;
         }
-        return printReply(command, *reply, io_);
+        const int code = printReply(command, *reply, io_);
+        // This process runs no scripts, and ends with the command.
+        if (std::holds_alternative<request::SetScriptEnabled>(*request) && code == exit_code::kSuccess) {
+            io_.out("Saved. Takes effect the next time dwso starts.\n");
+        }
+        return code;
     }
 
 private:
@@ -224,6 +231,9 @@ private:
 
 int runOwnCommand(const Command& command, const OwnContext& context) {
     EngineOptions options = context.engine();
+    // Of the commands here, only `start --wait` downloads.
+    const auto* start = std::get_if<command::Start>(&command);
+    options.run_scripts = start && start->wait;
     writeToLog(options, context.log);
     const ConfigDir dir = options.config_dir;
     const std::unique_ptr<Engine> engine = Engine::start(std::move(options));

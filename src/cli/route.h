@@ -31,7 +31,7 @@ enum class Route {
 Route routeOf(const Command& command);
 
 // What runs a command in its own process. `None`: it never runs there.
-enum class Handler { Downloads, Files, Logs, Bridge, None };
+enum class Handler { Downloads, Files, Logs, Bridge, Scripts, None };
 
 Handler handlerOf(const Command& command);
 

@@ -70,6 +70,17 @@ std::string numberedIssues(std::span<const std::string> issues) {
     return text;
 }
 
+// The URL with its user and password masked.
+std::string withoutLogin(std::string_view url) {
+    const size_t scheme = url.find("://");
+    if (scheme == std::string_view::npos) return std::string(url);
+    const size_t start = scheme + 3;
+    const std::string_view authority = url.substr(start, url.find_first_of("/\\?#", start) - start);
+    const size_t at = authority.rfind('@');
+    if (at == std::string_view::npos) return std::string(url);
+    return std::format("{}<redacted>{}", url.substr(0, start), url.substr(start + at));
+}
+
 }  // namespace
 
 DownloadTask maskedTask(DownloadTask task) {
@@ -336,6 +347,29 @@ std::string generatingText(uint64_t count) { return std::format("Generating {} t
 std::string generatedText(uint64_t count) { return std::format("Generated {} test task(s)\n", count); }
 
 std::string queueResetText(size_t removed) { return std::format("Removed all {} task(s) from queue\n", removed); }
+
+std::string scriptListText(std::span<const ScriptState> scripts) {
+    std::string text = std::format("Scripts ({} total)\n\n", scripts.size());
+    for (const ScriptState& script : scripts) {
+        std::format_to(std::back_inserter(text), "{} {}\n", script.enabled ? "✓ enabled " : "✗ disabled", script.name);
+    }
+    return text;
+}
+
+std::string scriptTestText(std::string_view name, std::string_view event, std::string_view url) {
+    return std::format("Testing script: {}\nEvent: {}\nURL: {}\n\n", name, event, withoutLogin(url));
+}
+
+std::string scriptResultText(const BeforeRequestEvent& event, bool stopped) {
+    std::string text = std::format("Execution result: {}\n\nModified context:\n  URL: {}\n",
+                                   stopped ? "Stop" : "Continue", withoutLogin(event.url));
+    if (event.user_agent) std::format_to(std::back_inserter(text), "  User-Agent: {}\n", *event.user_agent);
+    if (!event.headers.empty()) text += "  Headers:\n";
+    for (const auto& [name, value] : event.headers) {
+        std::format_to(std::back_inserter(text), "    {}: {}\n", name, shownHeaderValue(name, value));
+    }
+    return text;
+}
 
 std::string followingLogText() { return "Following log file (Ctrl+C to stop)...\n"; }
 

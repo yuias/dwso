@@ -14,6 +14,8 @@
 #include "base/uuid.h"
 #include "cli/arguments.h"
 #include "cli/engine_fixture.h"
+#include "model/config.h"
+#include "model/config_file.h"
 #include "model/task.h"
 
 namespace dwso {
@@ -257,6 +259,47 @@ TEST_CASE("start --wait gives 6 after the last retry, with a notice for each") {
     CHECK(home.output.ends_with("\nDownload failed\n"));
     REQUIRE(home.queue().size() == 1);
     CHECK(home.queue().front().status == DownloadStatus::Error);
+}
+
+TEST_CASE("script disable without a daemon stores the switch and leaves the rest of config.toml") {
+    Home home;
+    home.config.download.user_agent = "agent";
+    home.write();
+    fs::create_directory(home.directory.path() / "scripts");
+    std::ofstream(home.directory.path() / "scripts" / "a.js") << "";
+
+    CHECK(home.run(command::ScriptDisable{.name = "a.js"}) == 0);
+
+    CHECK(home.output == "Disabled script: a.js\nSaved. Takes effect the next time dwso starts.\n");
+    Config expected = home.config;
+    expected.scripts.files["a.js"] = false;
+    ConfigFile file(home.directory.configFile(), pathText(home.temp.path()));
+    CHECK(file.load() == expected);
+}
+
+TEST_CASE("script enable without a daemon is refused while config.toml does not load") {
+    Home home;
+    const std::string config = "[download]\nretry_count = = 1\n";
+    REQUIRE(writeAtomic(home.directory.configFile(), config));
+
+    CHECK(home.run(command::ScriptEnable{.name = "a.js"}) == 1);
+
+    CHECK(home.errors.ends_with("Error: config.toml must be fixed first; nothing was changed\n"));
+    CHECK(testing::readFile(home.directory.configFile()) == config);
+}
+
+TEST_CASE("start --wait runs the scripts, and list does not") {
+    Home home;
+    const DownloadTask task = queuedTask();
+    home.write({task});
+    fs::create_directory(home.directory.path() / "scripts");
+    std::ofstream(home.directory.path() / "scripts" / "a.js") << "dwso.log('loaded');";
+    home.attempts->way = ScriptedAttempts::Way::Complete;
+
+    CHECK(home.run(command::List{}) == 0);
+    CHECK_FALSE(home.logged().contains("[Script] a.js: loaded"));
+    CHECK(home.run(command::Start{.id = idOf(task), .wait = true}) == 0);
+    CHECK(home.logged().contains("[Script] a.js: loaded"));
 }
 
 }  // namespace

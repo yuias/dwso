@@ -31,6 +31,7 @@
 #include "cli/file_commands.h"
 #include "cli/log_commands.h"
 #include "cli/route.h"
+#include "cli/script_commands.h"
 #include "cli/streams.h"
 #include "cli/task_commands.h"
 #include "cli/writer.h"
@@ -183,6 +184,10 @@ int runHere(const Command& command, const ConfigDir& dir, AppLog& log) {
                                                               [](const auto& local) { return local / "dwso"; }),
                                                       .program = programPath(),
                                                       .registry = userBridgeRegistry()}));
+        case Handler::Scripts:
+            return written(runScriptCommand(
+                    command,
+                    {.config_dir = dir, .default_directory = pathText(defaultDownloadDirectory()), .log = log}));
         case Handler::None: break;
     }
     throw std::logic_error("a command that does not run in this process");

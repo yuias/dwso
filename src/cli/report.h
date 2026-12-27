@@ -15,6 +15,7 @@
 #include "model/config.h"
 #include "model/messages.h"
 #include "model/task.h"
+#include "script/events.h"
 
 // The texts of the results of the commands. Each function gives the text as it is written,
 // with its line feeds. The values of headers that can be credentials are masked here, so that no caller can forget it.
@@ -98,6 +99,20 @@ std::string resetConfigText(std::string_view summary);
 std::string generatingText(uint64_t count);
 std::string generatedText(uint64_t count);
 std::string queueResetText(size_t removed);
+
+// ----- scripts -----
+
+struct ScriptState {
+    std::string name{};
+    bool enabled = true;
+};
+
+// `script list`.
+std::string scriptListText(std::span<const ScriptState> scripts);
+// `script test`: what is under test, and what the handlers have left of the request. A login in the URL and the values
+// of sensitive headers are masked.
+std::string scriptTestText(std::string_view name, std::string_view event, std::string_view url);
+std::string scriptResultText(const BeforeRequestEvent& event, bool stopped);
 
 // ----- logs, history and statistics -----
 

@@ -122,13 +122,6 @@ TEST_CASE("The terminal interface and the window are said to be missing") {
     CHECK(window.errors == "Error: the window is not available in this version yet; run dwso --headless\n");
 }
 
-TEST_CASE("A script command says that scripts are not available") {
-    const Setup setup;
-    const testing::DwsoRun run = setup.run({L"script", L"list"});
-    CHECK(run.code == 1u);
-    CHECK(run.errors == "Error: scripts are not available in this version yet\n");
-}
-
 TEST_CASE("Arguments with Japanese and quotes arrive as they are typed") {
     const Setup setup;
     const testing::DwsoRun run = setup.run({L"help", L"ダウン \"ロード\"\\"});
@@ -162,11 +155,11 @@ TEST_CASE("With -v the log has the arguments without the credentials in them") {
 TEST_CASE("A logs directory that is a file gives a warning, and the program goes on") {
     const Setup setup;
     std::ofstream(setup.config / "logs") << "not a directory";
-    const testing::DwsoRun run = setup.run({L"script", L"list"});
-    CHECK(run.code == 1u);
+    const testing::DwsoRun run = setup.run({L"daemon", L"ping"});
+    CHECK(run.code == 5u);
     CHECK(run.errors.starts_with("Warning: file logging is off: "));
     // What the command says follows the warning.
-    CHECK(run.errors.ends_with("\nError: scripts are not available in this version yet\n"));
+    CHECK(run.errors.ends_with("\nError: dwso is not running\n"));
 }
 
 }  // namespace

@@ -8,6 +8,7 @@ add_library(dwso_cli STATIC
     report.cpp
     report_json.cpp
     route.cpp
+    script_commands.cpp
     task_commands.cpp
 )
 target_link_libraries(dwso_cli

@@ -104,6 +104,10 @@ private:
 };
 
 struct Daemon : CliHome {
+    // Without scripts, a download has begun its attempt when a stop comes, and there is something to save. With them it
+    // can still wait for the scripts to load.
+    Daemon() { config.scripts.enabled = false; }
+
     int run(std::expected<std::string, Error> pipe_name = std::string(kPipe)) {
         EngineOptions options = engine();
         options.on_queue_write = [this](std::span<const DownloadTask>) { steps.add("save"); };
@@ -283,15 +287,22 @@ TEST_CASE("An error while the serving starts saves and then frees the name of th
     checkEnd(daemon.steps.all());
 }
 
-TEST_CASE("Scripts that would have run are said to be missing") {
+TEST_CASE("The daemon runs the scripts of the config directory") {
     Daemon daemon;
+    daemon.config.scripts.enabled = true;
     daemon.write();
     fs::create_directory(daemon.directory.path() / "scripts");
-    std::ofstream(daemon.directory.path() / "scripts" / "referer.js") << "";
+    std::ofstream(daemon.directory.path() / "scripts" / "a.js") << "dwso.log('loaded');";
+    daemon.while_serving = [&daemon] {
+        const Response status = daemon.pipe.ask(request::Status{});
+        REQUIRE(std::holds_alternative<response::Status>(status));
+        CHECK(std::get<response::Status>(status).status.scripts_active);
+    };
 
     CHECK(daemon.run() == 0);
-    CHECK(daemon.errors == "Warning: this version runs no scripts; downloads that need one may fail\n");
-    CHECK(daemon.logged().contains(R"("WARN","msg":"this version runs no scripts)"));
+
+    CHECK(daemon.errors.empty());
+    CHECK(daemon.logged().contains("[Script] a.js: loaded"));
 }
 
 TEST_CASE("The log of the daemon has its start, a completed download and its end, and no credentials") {

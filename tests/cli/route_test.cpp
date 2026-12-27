@@ -228,13 +228,6 @@ TEST_CASE("A pipe override that names no pipe stops the commands that need the p
     CHECK(routing.probed == 0);
 }
 
-TEST_CASE("A script command says that scripts are not available, whatever runs") {
-    Routing routing;
-    CHECK(routing.run(command::ScriptReload{}) == 1);
-    CHECK(routing.errors == "Error: scripts are not available in this version yet\n");
-    CHECK(routing.probed == 0);
-}
-
 TEST_CASE("Each command stands for one request") {
     const std::vector<std::pair<Command, Request>> requests{
             {command::Add{.url = "http://host.test/f[1-2]",
@@ -269,6 +262,9 @@ TEST_CASE("Each command stands for one request") {
             {command::Move{.id = kId, .folder = "other"}, request::Move{.id = kTask, .op = move_op::Folder{"other"}}},
             {command::ConfigSet{.key = "download.max_concurrent", .value = "5"},
              request::ConfigSet{.key = "download.max_concurrent", .value = "5"}},
+            {command::ScriptEnable{.name = "a.js"}, request::SetScriptEnabled{.name = "a.js", .enabled = true}},
+            {command::ScriptDisable{.name = "a.js"}, request::SetScriptEnabled{.name = "a.js", .enabled = false}},
+            {command::ScriptReload{}, request::ReloadScripts{}},
             {command::DaemonPing{}, request::Ping{}},
             {command::DaemonStatus{}, request::Status{}},
             {command::DaemonStop{}, request::Shutdown{}},
@@ -414,9 +410,13 @@ TEST_CASE("Every command that can run in its own process has what runs it there"
     for (const Command& command : everyCommand(std::make_index_sequence<std::variant_size_v<Command>>())) {
         const std::string_view name = std::visit([](const auto& body) { return body.kName; }, command);
         INFO(name);
-        const bool never_here = routeOf(command) == Route::Daemon || name.starts_with("script ");
+        const bool never_here = routeOf(command) == Route::Daemon;
         CHECK((handlerOf(command) == Handler::None) == never_here);
     }
+}
+
+TEST_CASE("Without a daemon script reload runs where no engine is started") {
+    CHECK(handlerOf(command::ScriptReload{}) == Handler::Scripts);
 }
 
 TEST_CASE("Without a daemon only a command that changes a file takes the writer lock") {
@@ -430,6 +430,8 @@ TEST_CASE("Without a daemon only a command that changes a file takes the writer 
                                               "move",
                                               "clear",
                                               "config set",
+                                              "script enable",
+                                              "script disable",
                                               "folder create",
                                               "folder config",
                                               "folder delete",

@@ -87,17 +87,27 @@ TEST_CASE("A daemon whose last save fails ends with 1") {
     CHECK(daemon->errorOutput().contains("Error: failed to save the queue: "));
 }
 
-TEST_CASE("A daemon says that it runs no scripts when there is one") {
+TEST_CASE("The daemon runs a script that sets a header, and script list lists it") {
+    TestServer server;
+    server.serve("/file.bin", Resource{.size = 100});
     const DaemonSetup setup;
-    setup.writeConfig("[scripts]\nenabled = true\ndirectory = 'scripts'\n");
     fs::create_directory(setup.config / "scripts");
-    std::ofstream(setup.config / "scripts" / "referer.js") << "";
+    std::ofstream(setup.config / "scripts" / "header.js")
+            << "dwso.on('beforeRequest', function (e) { e.headers['X-Script'] = 'yes'; });";
     const auto daemon = setup.startDaemon();
 
+    const Uuid id = setup.add(server.url("/file.bin"), "auto");
+    CHECK(setup.ask<response::Waited>(request::Wait{.id = id}).outcome == WaitOutcome::Completed);
+    const testing::DwsoRun listed = setup.run({L"script", L"list"});
+
+    CHECK(listed.code == 0u);
+    CHECK(listed.output.contains("header.js"));
+    const auto requests = server.requests();
+    REQUIRE(requests.size() == 2);
+    CHECK(requests[0].header("X-Script") == "yes");
+    CHECK(requests[1].header("X-Script") == "yes");
     setup.ask<response::Ok>(request::Shutdown{});
     CHECK(daemon->wait() == 0u);
-    CHECK(daemon->errorOutput() == "Warning: this version runs no scripts; downloads that need one may fail\n");
-    CHECK(setup.logged().contains(R"("WARN","msg":"this version runs no scripts)"));
 }
 
 TEST_CASE("The log of the daemon tells of the start, a download and the stop, and holds no credential") {

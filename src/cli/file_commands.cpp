@@ -37,6 +37,7 @@
 #include "model/task.h"
 #include "model/task_edit.h"
 #include "model/text.h"
+#include "script/files.h"
 
 namespace dwso {
 namespace {
@@ -503,7 +504,6 @@ Done run(const command::DebugTask& command, const FileContext& context, CommandR
     return {};
 }
 
-// The scripts directory is not checked: this version runs no scripts, and does not create it.
 Done run(const command::DebugValidateConfig& /*command*/, const FileContext& context, CommandResult& result) {
     const Loaded files = load(context, result);
     const Config& config = files.config;
@@ -515,6 +515,13 @@ Done run(const command::DebugValidateConfig& /*command*/, const FileContext& con
         issues.push_back("Default directory does not exist: " + config.download.default_directory);
     }
     if (config.download.max_concurrent == 0) issues.emplace_back("max_concurrent cannot be 0");
+    // A missing directory is none: the next start creates it.
+    if (config.scripts.enabled) {
+        const std::filesystem::path scripts = scriptsDirectory(context.config_dir, config.scripts);
+        if (nameTaken(scripts) && !isDirectory(scripts)) {
+            issues.push_back("Scripts directory is not a directory: " + pathText(scripts));
+        }
+    }
     for (const auto& [id, folder] : config.folders) {
         if (!isThere(pathFromText(folder.save_path))) {
             issues.push_back(std::format("Folder '{}' save path does not exist: {}", id, folder.save_path));

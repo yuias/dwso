@@ -16,6 +16,7 @@
 
 namespace dwso {
 
+struct ScriptState;
 struct Statistics;
 
 // ----- downloads -----
@@ -36,6 +37,11 @@ std::string daemonStatusJson(const DaemonStatus& status);
 std::string configJson(const Config& config);
 std::string folderListJson(const Config& config);
 std::string folderJson(const std::string& id, const Folder& folder);
+
+// ----- scripts -----
+
+// `script list`.
+std::string scriptListJson(std::span<const ScriptState> scripts);
 
 // ----- history and statistics -----
 

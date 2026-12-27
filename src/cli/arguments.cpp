@@ -473,7 +473,7 @@ void CommandLine::addOtherCommands() {
                   }).parser;
     check.add_argument("--json").flag().help("Output as JSON");
 
-    Node& script = group(top, "script", "Manage scripts (not available in this version yet)");
+    Node& script = group(top, "script", "Manage scripts");
     auto& script_list =
             leaf(script, "list", "List all scripts", [](const ArgumentParser& p) -> Parsed {
                 return command::ScriptList{.enabled_only = isSet(p, "--enabled-only"), .json = isSet(p, "--json")};

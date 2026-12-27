@@ -130,11 +130,11 @@ constexpr Handler handlerFor(const command::BridgeStatus& /*command*/) { return 
 constexpr Handler handlerFor(const command::DaemonPing& /*command*/) { return Handler::None; }
 constexpr Handler handlerFor(const command::DaemonStatus& /*command*/) { return Handler::None; }
 constexpr Handler handlerFor(const command::DaemonStop& /*command*/) { return Handler::None; }
-constexpr Handler handlerFor(const command::ScriptList& /*command*/) { return Handler::None; }
-constexpr Handler handlerFor(const command::ScriptEnable& /*command*/) { return Handler::None; }
-constexpr Handler handlerFor(const command::ScriptDisable& /*command*/) { return Handler::None; }
-constexpr Handler handlerFor(const command::ScriptTest& /*command*/) { return Handler::None; }
-constexpr Handler handlerFor(const command::ScriptReload& /*command*/) { return Handler::None; }
+constexpr Handler handlerFor(const command::ScriptList& /*command*/) { return Handler::Scripts; }
+constexpr Handler handlerFor(const command::ScriptEnable& /*command*/) { return Handler::Downloads; }
+constexpr Handler handlerFor(const command::ScriptDisable& /*command*/) { return Handler::Downloads; }
+constexpr Handler handlerFor(const command::ScriptTest& /*command*/) { return Handler::Scripts; }
+constexpr Handler handlerFor(const command::ScriptReload& /*command*/) { return Handler::Scripts; }
 
 // Whether it changes a file when it runs in this process. The same rule as above.
 // Without a daemon `--immediate` is refused.
@@ -183,8 +183,8 @@ constexpr bool writesFor(const command::DaemonPing& /*command*/) { return false;
 constexpr bool writesFor(const command::DaemonStatus& /*command*/) { return false; }
 constexpr bool writesFor(const command::DaemonStop& /*command*/) { return false; }
 constexpr bool writesFor(const command::ScriptList& /*command*/) { return false; }
-constexpr bool writesFor(const command::ScriptEnable& /*command*/) { return false; }
-constexpr bool writesFor(const command::ScriptDisable& /*command*/) { return false; }
+constexpr bool writesFor(const command::ScriptEnable& /*command*/) { return true; }
+constexpr bool writesFor(const command::ScriptDisable& /*command*/) { return true; }
 constexpr bool writesFor(const command::ScriptTest& /*command*/) { return false; }
 constexpr bool writesFor(const command::ScriptReload& /*command*/) { return false; }
 
@@ -321,6 +321,16 @@ std::expected<Request, CliError> build(const command::Move& command) {
 std::expected<Request, CliError> build(const command::ConfigSet& command) {
     return request::ConfigSet{.key = command.key, .value = command.value};
 }
+
+std::expected<Request, CliError> build(const command::ScriptEnable& command) {
+    return request::SetScriptEnabled{.name = command.name, .enabled = true};
+}
+
+std::expected<Request, CliError> build(const command::ScriptDisable& command) {
+    return request::SetScriptEnabled{.name = command.name, .enabled = false};
+}
+
+std::expected<Request, CliError> build(const command::ScriptReload& /*command*/) { return request::ReloadScripts{}; }
 
 std::expected<Request, CliError> build(const command::DaemonPing& /*command*/) { return request::Ping{}; }
 std::expected<Request, CliError> build(const command::DaemonStatus& /*command*/) { return request::Status{}; }
@@ -463,9 +473,6 @@ int printReply(const Command& command, const Response& reply, const Streams& io)
 }
 
 int runCommand(const Command& command, const CommandContext& context) {
-    if (std::visit([](const auto& body) { return body.kName.starts_with("script "); }, command)) {
-        return failed(context.io, {.message = "scripts are not available in this version yet"});
-    }
     const Route route = routeOf(command);
     if (route == Route::Own) return context.run_here(command);
 

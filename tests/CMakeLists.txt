@@ -79,6 +79,7 @@ add_executable(dwso_cli_tests
     cli/report_json_test.cpp
     cli/report_test.cpp
     cli/route_test.cpp
+    cli/script_commands_test.cpp
     cli/task_commands_test.cpp
 )
 target_include_directories(dwso_cli_tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")

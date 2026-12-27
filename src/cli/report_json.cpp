@@ -221,6 +221,8 @@ json_wire::Folder folderOf(const Folder& folder) {
 
 }  // namespace
 
+std::string scriptListJson(std::span<const ScriptState> scripts) { return withoutUnset(scripts); }
+
 std::string listJson(std::span<const DownloadTask> tasks) {
     std::vector<DownloadTask> masked;
     masked.reserve(tasks.size());

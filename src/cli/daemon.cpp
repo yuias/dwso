@@ -2,11 +2,9 @@
 
 #include <wil/resource.h>
 
-#include <algorithm>
 #include <asio/awaitable.hpp>
 #include <atomic>
 #include <chrono>
-#include <filesystem>
 #include <format>
 #include <memory>
 #include <optional>
@@ -15,13 +13,11 @@
 #include <utility>
 #include <variant>
 
-#include "base/file.h"
 #include "base/paths.h"
 #include "cli/engine_access.h"
 #include "cli/error.h"
 #include "cli/report.h"
 #include "engine/host.h"
-#include "model/config.h"
 #include "model/message_json.h"
 #include "model/messages.h"
 
@@ -42,14 +38,6 @@ CliError claimFailure(const ClaimError& error, std::string_view pipe_name) {
         case ClaimError::Kind::Other: break;
     }
     return {.message = std::format("failed to bind the control pipe: {}", error.message)};
-}
-
-bool hasScripts(const ConfigDir& dir, const Scripts& scripts) {
-    if (!scripts.enabled) return false;
-    // An absolute directory replaces that of the configuration.
-    const auto files = fileNames(dir.path() / pathFromText(scripts.directory));
-    return files &&
-           std::ranges::any_of(*files, [](const std::filesystem::path& file) { return file.extension() == ".js"; });
 }
 
 }  // namespace
@@ -74,20 +62,13 @@ int runDaemon(DaemonContext context) {
 
     const ConfigDir dir = context.engine.config_dir;
     context.engine.auto_start = true;
+    context.engine.run_scripts = true;
     writeToLog(context.engine, context.log);
     const std::unique_ptr<Engine> engine = Engine::start(std::move(context.engine));
     logLoaded(*engine, context.log);
 
     const LoadReport& loaded = engine->loadReport();
     context.io.err(loadWarningText(loaded.config_error, loaded.queue_error));
-    const Config config =
-            callEngine(*engine, [](Downloads& downloads) -> asio::awaitable<Config> { co_return downloads.config(); });
-    // Without its file the configuration is the default one, which says nothing about scripts.
-    if (!loaded.config_error && hasScripts(dir, config.scripts)) {
-        constexpr std::string_view kWarning = "this version runs no scripts; downloads that need one may fail";
-        context.io.err(std::format("Warning: {}\n", kWarning));
-        context.log.write(LogSeverity::Warn, kWarning);
-    }
 
     // The host and this flag are used by the handlers of the pipe, so they live until the engine has ended.
     Host host(*engine, {.config_dir = dir,

@@ -344,5 +344,19 @@ TEST_CASE("folder delete removes the downloads of the folder and leaves their fi
     CHECK(readFile(file) == "12345");
 }
 
+TEST_CASE("debug validate-config names a file in the place of the scripts directory, and no missing one") {
+    Home home;
+    home.write();
+    fs::create_directory(home.downloads());
+
+    CHECK(home.run(command::DebugValidateConfig{}).code == 0);
+    std::ofstream(home.directory.path() / "scripts") << "not a directory";
+    const CommandResult refused = home.run(command::DebugValidateConfig{});
+
+    CHECK(refused.code == 1);
+    CHECK(refused.output.contains("Scripts directory is not a directory: " +
+                                  pathText(home.directory.path() / "scripts")));
+}
+
 }  // namespace
 }  // namespace dwso
