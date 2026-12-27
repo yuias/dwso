@@ -1,5 +1,7 @@
 include(Catch)
 
+# tools/build.ps1 leaves out the tests with the label `programs`, which start a program.
+
 add_executable(dwso_base_tests
     base/error_test.cpp
     base/file_test.cpp
@@ -20,7 +22,7 @@ dwso_configure_target(dwso_thread_check_misuse)
 target_compile_definitions(dwso_base_tests PRIVATE "DWSO_THREAD_CHECK_MISUSE=\"$<TARGET_FILE:dwso_thread_check_misuse>\"")
 add_dependencies(dwso_base_tests dwso_thread_check_misuse)
 dwso_configure_target(dwso_base_tests)
-catch_discover_tests(dwso_base_tests)
+catch_discover_tests(dwso_base_tests ADD_TAGS_AS_LABELS)
 # See the same setting in src/base.
 set_source_files_properties(base/lowercase_test.cpp PROPERTIES COMPILE_OPTIONS "$<$<CONFIG:Debug>:-O2>")
 
@@ -120,7 +122,7 @@ if(WIN32)
     target_link_libraries(dwso_app_tests PRIVATE dwso_model dwso_test_process Catch2::Catch2WithMain)
     add_dependencies(dwso_app_tests dwso dwso_bridge dwsow dwso_record_arguments)
     dwso_configure_target(dwso_app_tests)
-    catch_discover_tests(dwso_app_tests)
+    catch_discover_tests(dwso_app_tests PROPERTIES LABELS programs)
 endif()
 
 add_executable(dwso_test_child support/child.cpp)
@@ -132,7 +134,7 @@ target_compile_definitions(dwso_support_tests PRIVATE "DWSO_TEST_CHILD=\"$<TARGE
 target_link_libraries(dwso_support_tests PRIVATE dwso_test_process dwso_base Catch2::Catch2WithMain)
 add_dependencies(dwso_support_tests dwso_test_child)
 dwso_configure_target(dwso_support_tests)
-catch_discover_tests(dwso_support_tests)
+catch_discover_tests(dwso_support_tests PROPERTIES LABELS programs)
 
 add_executable(dwso_ui_tests ui/text_field_test.cpp)
 target_link_libraries(dwso_ui_tests PRIVATE dwso_ui Catch2::Catch2WithMain)

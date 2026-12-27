@@ -419,17 +419,8 @@ TEST_CASE("Frames can be drawn before and after a change of size") {
     CHECK(f.window.hwnd() != nullptr);
 }
 
-// Waits for a timer of the window to fire.
-bool timerFires(HWND window, DWORD milliseconds) {
-    const DWORD start = ::GetTickCount();
-    MSG message{};
-    while (::PeekMessageW(&message, window, WM_TIMER, WM_TIMER, PM_REMOVE) == FALSE) {
-        const DWORD passed = ::GetTickCount() - start;
-        if (passed >= milliseconds) return false;
-        ::MsgWaitForMultipleObjects(0, nullptr, FALSE, milliseconds - passed, QS_TIMER);
-    }
-    return true;
-}
+// Whether the timer of the blinking caret, kCaretTimer of window.cpp, was running. It is stopped.
+bool stopCaretTimer(HWND window) { return ::KillTimer(window, 1) != FALSE; }
 
 TEST_CASE("The caret timer runs only while the caret blinks") {
     const UINT blink = ::GetCaretBlinkTime();
@@ -438,16 +429,22 @@ TEST_CASE("The caret timer runs only while the caret blinks") {
     f.send(WM_SETFOCUS);
     f.press(100, 26);
     f.send(WM_PAINT);
-    CHECK(timerFires(f.window.hwnd(), 2 * blink + 1000));
+    CHECK(stopCaretTimer(f.window.hwnd()));
 
-    // The caret stays visible while composing.
-    f.compose(u"\u306B");
     f.send(WM_PAINT);
-    CHECK_FALSE(timerFires(f.window.hwnd(), blink + 200));
-
     f.send(WM_KILLFOCUS);
     f.send(WM_PAINT);
-    CHECK_FALSE(timerFires(f.window.hwnd(), blink + 200));
+    CHECK_FALSE(stopCaretTimer(f.window.hwnd()));
+
+    f.send(WM_SETFOCUS);
+    f.send(WM_PAINT);
+    CHECK(stopCaretTimer(f.window.hwnd()));
+
+    // The caret stays visible while composing.
+    f.send(WM_PAINT);
+    f.compose(u"\u306B");
+    f.send(WM_PAINT);
+    CHECK_FALSE(stopCaretTimer(f.window.hwnd()));
 }
 
 }  // namespace

@@ -11,6 +11,7 @@
 #include <cstdint>
 #include <expected>
 #include <format>
+#include <functional>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -91,7 +92,7 @@ private:
     Clock::time_point start_ = Clock::now();
 };
 
-std::expected<wil::unique_hfile, PipeError> openPipe(std::string_view pipe_name) {
+std::expected<wil::unique_hfile, PipeError> openPipe(std::string_view pipe_name, const std::function<bool()>& on_busy) {
     const auto valid = validatePipeName(pipe_name);
     if (!valid) return failure(std::format("invalid pipe name: {}", valid.error().message));
 
@@ -115,6 +116,10 @@ std::expected<wil::unique_hfile, PipeError> openPipe(std::string_view pipe_name)
         if (error != ERROR_PIPE_BUSY) {
             return failure(std::format("failed to open control pipe: {}", systemText(error)));
         }
+        if (on_busy) {
+            if (!on_busy()) return failure("control pipe busy");
+            continue;
+        }
         if (Clock::now() >= deadline) return failure("control pipe busy");
         std::this_thread::sleep_for(kBusyPause);
     }
@@ -123,8 +128,9 @@ std::expected<wil::unique_hfile, PipeError> openPipe(std::string_view pipe_name)
 }  // namespace
 
 std::expected<std::string, PipeError> exchangeLine(std::string_view pipe_name, std::string_view line,
-                                                   std::optional<std::chrono::milliseconds> timeout) {
-    const auto pipe = openPipe(pipe_name);
+                                                   std::optional<std::chrono::milliseconds> timeout,
+                                                   const std::function<bool()>& on_busy) {
+    const auto pipe = openPipe(pipe_name, on_busy);
     if (!pipe) return std::unexpected(pipe.error());
     // Before the first byte, which may already hold what only the own dwso may see.
     const auto owner = checkPipeOwner(pipe->get());

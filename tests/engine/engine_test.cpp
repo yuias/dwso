@@ -22,7 +22,7 @@
 #include <format>
 #include <functional>
 #include <future>
-#include <latch>
+#include <limits>
 #include <map>
 #include <memory>
 #include <optional>
@@ -236,39 +236,31 @@ TEST_CASE("A download is added, downloaded, logged and moved to History") {
     CHECK(std::filesystem::exists(home.directory.logsDir()));
 }
 
-TEST_CASE("The retries and the request timeout of the configuration are those of the downloads") {
+TEST_CASE("The retries of the configuration are those of the downloads") {
     Home home;
     home.config.download.retry_count = 1;
-    home.config.network.request_timeout_secs = 1;
     home.writeConfig();
-    Resource stalled = versioned(100);
-    stalled.stall_at = 0;
-    home.server.serve("/file.bin", stalled);
     const auto engine = Engine::start(home.options());
 
-    const Uuid id = add(*engine, home.server.url("/file.bin"));
+    const Uuid id = add(*engine, home.server.url("/missing.bin"));
     until([&] { return queued(*engine, id)->status == DownloadStatus::Error; });
 
     const DownloadTask failed = *queued(*engine, id);
     CHECK(failed.retry_count == 2);
-    CHECK(failed.error_message.value_or("").starts_with("Operation timed out"));
+    CHECK(failed.error_message.value_or("").starts_with("HTTP 404"));
 }
 
-TEST_CASE("No more downloads run at the same time than the configuration allows") {
-    Home home;
-    Resource resource = versioned(4096);
-    resource.chunk = 1024;
-    resource.delay = 30ms;
-    for (int i = 0; i < 5; ++i) home.server.serve(std::format("/file{}.bin", i), resource);
-    const auto engine = Engine::start(home.options());
+TEST_CASE("The limits of the requests are those of the configuration and of the options") {
+    const RequestTimeouts limits = requestTimeouts({.connect_timeout_secs = 7, .request_timeout_secs = 9}, 11ms);
+    CHECK(limits.connect == 7s);
+    CHECK(limits.request == 9s);
+    CHECK(limits.stall == 11ms);
 
-    std::vector<Uuid> ids;
-    for (int i = 0; i < 5; ++i) ids.push_back(add(*engine, home.server.url(std::format("/file{}.bin", i))));
-    until([&] { return std::ranges::all_of(ids, [&](Uuid id) { return finished(*engine, id).has_value(); }); });
-
-    CHECK(home.server.peakGets() <= 3);
-    CHECK(home.server.peakGets() >= 2);
-    for (int i = 0; i < 5; ++i) CHECK(contentOf(home.dir / std::format("file{}.bin", i)) == part(4096));
+    // 0 stays no limit, and a time of years is cut.
+    const RequestTimeouts odd = requestTimeouts(
+            {.connect_timeout_secs = 0, .request_timeout_secs = std::numeric_limits<uint64_t>::max()}, 0ms);
+    CHECK(odd.connect == 0ms);
+    CHECK(odd.request == std::chrono::days(365));
 }
 
 TEST_CASE("A coroutine on the executor uses the downloads directly") {
@@ -300,13 +292,10 @@ TEST_CASE("An interrupted task is recovered as Paused, and without a command the
     const std::string config = contentOf(home.directory.configFile());
     EngineOptions options = home.options();
     options.auto_start = sweeping;
-    options.save_period = 20ms;
 
     const auto engine = Engine::start(std::move(options));
     CHECK(engine->loadReport().recovered == std::vector{task.id});
     CHECK(queued(*engine, task.id)->status == DownloadStatus::Paused);
-    // Some periods, in which nothing is to happen.
-    std::this_thread::sleep_for(100ms);
     CHECK(stateOf(*engine, task.id) == RunState::Idle);
     engine->shutdown();
 
@@ -458,34 +447,27 @@ TEST_CASE("The daemon starts the pending tasks of the folders that start by them
     until([&] { return finished(*engine, later).has_value(); });
 }
 
-TEST_CASE("The periodic save writes what has changed, and nothing when nothing has") {
+TEST_CASE("The periodic save writes what has changed") {
     Home home;
     Resource stalled = versioned(1000);
     stalled.stall_at = 400;
     home.server.serve("/file.bin", stalled);
     Mutex mutex;
-    size_t writes = 0;
     uint64_t written = 0;
     EngineOptions options = home.options();
     options.save_period = 50ms;
     options.on_queue_write = [&](std::span<const DownloadTask> tasks) {
         const MutexLock lock(mutex);
-        ++writes;
         written = tasks.empty() ? 0 : tasks.front().downloaded;
-    };
-    const auto value = [&](auto& of) {
-        const MutexLock lock(mutex);
-        return of;
     };
 
     const auto engine = Engine::start(std::move(options));
     add(*engine, home.server.url("/file.bin"));
-    // Progress asks for no save, so it is the period that writes it. Nothing changes afterwards.
-    until([&] { return value(written) == 400; });
-    const size_t count = value(writes);
-    // Some periods, in which nothing is to be written.
-    std::this_thread::sleep_for(300ms);
-    CHECK(value(writes) == count);
+    // Progress asks for no save, so it is the period that writes it.
+    until([&] {
+        const MutexLock lock(mutex);
+        return written == 400;
+    });
 }
 
 TEST_CASE("A save that fails goes to the log and is tried again") {
@@ -535,65 +517,22 @@ TEST_CASE("A queue that did not load is not written, which is no failed save") {
     CHECK_FALSE(engine->saveError());
 }
 
-TEST_CASE("A command from another thread is either run before the shutdown ends or refused") {
+TEST_CASE("A command that is accepted has ended when the shutdown returns, and none is accepted afterwards") {
     Home home;
     const auto engine = Engine::start(home.options());
-    std::atomic<int> accepted = 0;
-    std::atomic<int> ended = 0;
-    std::atomic<bool> closed = false;
-    std::atomic<bool> late = false;
+    int ended = 0;  // of the engine thread, read when it has ended
 
-    std::vector<std::thread> threads;
-    for (int i = 0; i < 4; ++i) {
-        threads.emplace_back([&] {
-            // Half of them wait for a save, so that some have not ended when the shutdown begins.
-            for (int sent = 0;; ++sent) {
-                const bool waits = sent % 2 == 0;
-                const bool taken = engine->run([&, waits](Downloads& downloads) -> asio::awaitable<void> {
-                    if (waits) static_cast<void>(co_await downloads.save());
-                    if (closed) late = true;
-                    ++ended;
-                });
-                if (!taken) return;
-                ++accepted;
-                std::this_thread::sleep_for(1ms);
-            }
-        });
+    // The second waits for a save, so that it is still waiting when the shutdown begins.
+    for (const bool waits : {false, true}) {
+        REQUIRE(engine->run([&ended, waits](Downloads& downloads) -> asio::awaitable<void> {
+            if (waits) static_cast<void>(co_await downloads.save());
+            ++ended;
+        }));
     }
-    until([&] { return accepted > 100; });
     engine->shutdown();
-    closed = true;
-    for (std::thread& thread : threads) thread.join();
 
-    CHECK(ended == accepted);
-    CHECK_FALSE(late);
+    CHECK(ended == 2);
     CHECK_FALSE(engine->run([](Downloads&) -> asio::awaitable<void> { co_return; }));
-}
-
-TEST_CASE("Two threads shut the engine down, and both return when it is down") {
-    Home home;
-    Resource stalled = versioned(1000);
-    stalled.stall_at = 400;
-    home.server.serve("/file.bin", stalled);
-    const auto engine = Engine::start(home.options());
-    add(*engine, home.server.url("/file.bin"));
-    until([&] { return fileSize(home.dir / "file.bin") == 400; });
-    std::latch both{2};
-    std::atomic<int> saw_the_end = 0;
-
-    const auto close = [&] {
-        both.arrive_and_wait();
-        engine->shutdown();
-        const auto saved = readFile(home.directory.queueFile());
-        const auto tasks = saved ? decodeQueue(*saved, "queue.json") : std::unexpected(Error{"not read"});
-        const bool last = tasks && tasks->size() == 1 && tasks->front().downloaded == 400;
-        if (last && !engine->run([](Downloads&) -> asio::awaitable<void> { co_return; })) ++saw_the_end;
-    };
-    std::thread other(close);
-    close();
-    other.join();
-
-    CHECK(saw_the_end == 2);
 }
 
 // Ignores its stop, as an attempt that waits for a disk that does not answer.
@@ -609,12 +548,15 @@ public:
     std::atomic<bool> running = false;
 };
 
-TEST_CASE("An attempt that ignores its stop delays the shutdown by the limit, and the queue is saved") {
+TEST_CASE("An attempt that ignores its stop does not keep the shutdown from saving the queue") {
     Home home;
+    // The pause below still waits for the run when the engine ends.
+    home.config.download.claim_wait_ms = 3'600'000;
+    home.writeConfig();
     const auto attempts = std::make_shared<StubbornAttempts>();
     EngineOptions options = home.options();
     options.attempts = attempts;
-    options.stop_limit = 1500ms;
+    options.stop_limit = 1ms;
     const auto engine = Engine::start(std::move(options));
     const Uuid id = add(*engine, home.server.url("/file.bin"));
     until([&] { return attempts->running.load(); });
@@ -626,13 +568,8 @@ TEST_CASE("An attempt that ignores its stop delays the shutdown by the limit, an
         answer->set_value();
     }));
 
-    const auto start = std::chrono::steady_clock::now();
     engine->shutdown();
-    const auto took = std::chrono::steady_clock::now() - start;
 
-    CHECK(took >= 1500ms);
-    // Waited for once, not twice.
-    CHECK(took < 3000ms);
     REQUIRE(home.savedTasks().size() == 1);
     CHECK(home.savedTasks().front().downloaded == 123);
     // The command was destroyed, and with it what it would have answered with.

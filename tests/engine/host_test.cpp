@@ -54,6 +54,7 @@ struct Home {
         config = testing::testConfig(temp.path() / "downloads");
         config.download.retry_count = 0;
         config.download.retry_delay_secs = 3600;
+        config.download.claim_wait_ms = 3'600'000;  // so that no run is given up as busy because the machine is slow
     }
 
     Home(const Home&) = delete;
@@ -722,15 +723,18 @@ TEST_CASE("A wait ends when its download completes, fails, is paused or is remov
     CHECK(reply.task.has_value() == (outcome != WaitOutcome::Removed));
 }
 
-TEST_CASE("A wait with a time limit ends with it") {
+TEST_CASE("A wait whose time limit has passed ends with it, and one with time left goes on") {
     Home home;
     home.start();
     const Uuid id = home.add();
-    const auto start = std::chrono::steady_clock::now();
 
-    CHECK(home.expect<response::Waited>(request::Wait{.id = id, .timeout_secs = 1}) ==
+    CHECK(home.expect<response::Waited>(request::Wait{.id = id, .timeout_secs = 0}) ==
           response::Waited{.outcome = WaitOutcome::Timeout});
-    CHECK(std::chrono::steady_clock::now() - start >= 1s);
+
+    std::future<Response> future = home.begin(request::Wait{.id = id, .timeout_secs = 3600});
+    CHECK(home.goesOn(future));
+    home.done(request::Remove{.id = id});
+    CHECK(waited(future).outcome == WaitOutcome::Removed);
 }
 
 TEST_CASE("A time limit that no clock holds is no limit") {
@@ -776,7 +780,7 @@ TEST_CASE("A wait goes on when its download is moved to another folder") {
     CHECK(waited(future).outcome == WaitOutcome::Removed);
 }
 
-TEST_CASE("A wait that is cancelled ends its coroutine at once") {
+TEST_CASE("A wait that is cancelled ends its coroutine") {
     Home home;
     home.start();
     const Uuid id = home.add();
@@ -796,7 +800,7 @@ TEST_CASE("A wait that is cancelled ends its coroutine at once") {
 
     home.onEngine([&] { cancel->emit(asio::cancellation_type::terminal); });
 
-    REQUIRE(failed.wait_for(100ms) == std::future_status::ready);
+    REQUIRE(failed.wait_for(20s) == std::future_status::ready);
     CHECK(failed.get());
 }
 

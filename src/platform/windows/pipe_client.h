@@ -4,6 +4,7 @@
 #include <chrono>
 #include <cstdint>
 #include <expected>
+#include <functional>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -28,8 +29,11 @@ struct PipeError {
 // Sends `line` and returns the line of the reply, both without their line feed. `timeout` covers the two together,
 // not the opening of the pipe, which waits for up to 2 seconds while every instance is taken. Without a timeout the
 // call waits for as long as the server takes.
+// `on_busy`, when given, decides about that wait in place of the 2 seconds: it is called each time every instance is
+// taken, and returns when the next try is to be made, or gives false to give up.
 std::expected<std::string, PipeError> exchangeLine(std::string_view pipe_name, std::string_view line,
-                                                   std::optional<std::chrono::milliseconds> timeout);
+                                                   std::optional<std::chrono::milliseconds> timeout,
+                                                   const std::function<bool()>& on_busy = {});
 
 std::expected<Response, PipeError> sendRequest(std::string_view pipe_name, const Request& request,
                                                std::optional<std::chrono::milliseconds> timeout);

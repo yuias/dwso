@@ -3,6 +3,8 @@
 #include <algorithm>
 #include <array>
 #include <asio/buffer.hpp>
+#include <asio/as_tuple.hpp>
+#include <asio/post.hpp>
 #include <asio/co_spawn.hpp>
 #include <asio/detached.hpp>
 #include <asio/read.hpp>
@@ -214,12 +216,6 @@ asio::awaitable<void> write(tcp::socket& socket, std::string_view bytes) {
     co_await asio::async_write(socket, asio::buffer(bytes), asio::use_awaitable);
 }
 
-asio::awaitable<void> pause(std::chrono::milliseconds length) {
-    if (length.count() == 0) co_return;
-    asio::steady_timer timer(co_await asio::this_coro::executor, length);
-    co_await timer.async_wait(asio::use_awaitable);
-}
-
 // Sends nothing until the client closes the connection, which ends this with an exception.
 asio::awaitable<void> hold(tcp::socket& socket) {
     std::array<char, 1024> ignored{};
@@ -259,6 +255,13 @@ void TestServer::serve(std::string path, Resource resource) {
 void TestServer::serveRaw(std::string path, std::string bytes, bool hold) {
     const MutexLock lock(mutex_);
     entries_.insert_or_assign(std::move(path), Entry{.resource = {}, .raw = std::move(bytes), .hold = hold});
+}
+
+void TestServer::resume() {
+    asio::post(context_, [this] {
+        ++resumes_;
+        resumed_.cancel();
+    });
 }
 
 std::vector<SeenRequest> TestServer::requests() const {
@@ -365,7 +368,6 @@ asio::awaitable<void> TestServer::converse(tcp::socket socket, size_t connection
             break;
         }
 
-        co_await pause(resource.header_delay);
         const Response response = respond(resource, request, answer->get_number);
         const uint64_t body_size = response.page.empty() ? response.end - response.begin : response.page.size();
         if (body_size == 0 && !response.chunked) get.end();
@@ -374,9 +376,16 @@ asio::awaitable<void> TestServer::converse(tcp::socket socket, size_t connection
         // Positions in the body where it stops.
         const uint64_t stall_at = std::min(resource.stall_at.value_or(body_size), body_size);
         const uint64_t cut_at = std::min(resource.cut_at.value_or(body_size), body_size);
-        const uint64_t send = std::min(stall_at, cut_at);
+        uint64_t send = std::min(stall_at, cut_at);
         const uint64_t chunk = std::max<uint64_t>(resource.chunk, 1);
-        for (uint64_t position = 0; position < send;) {
+        size_t resumes_taken = 0;
+        for (uint64_t position = 0; position < body_size;) {
+            if (position == send) {
+                if (!resource.resumable || send == cut_at) break;
+                while (resumes_ == resumes_taken) co_await resumed_.async_wait(asio::as_tuple(asio::use_awaitable));
+                ++resumes_taken;
+                send = std::min({body_size, cut_at, send + stall_at});
+            }
             const uint64_t next = std::min(send, position + chunk);
             std::string bytes =
                     response.page.empty()
@@ -386,10 +395,9 @@ asio::awaitable<void> TestServer::converse(tcp::socket socket, size_t connection
             position = next;
             if (position == body_size && !response.chunked) get.end();
             co_await write(socket, bytes);
-            co_await pause(resource.delay);
         }
         if (cut_at < body_size && cut_at <= stall_at) break;
-        if (stall_at < body_size) co_await hold(socket);
+        if (send < body_size) co_await hold(socket);
         if (response.chunked) {
             get.end();
             co_await write(socket, "0\r\n\r\n");

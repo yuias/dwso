@@ -19,6 +19,7 @@
 #include "base/thread_check.h"
 #include "log/app_log.h"
 #include "model/messages.h"
+#include "platform/windows/pipe_client.h"
 
 // The server of the control pipe: the claim of the name, which there is
 // one of for each config directory, and the connections, each of which answers one request after the other.
@@ -42,15 +43,18 @@ class ClaimedPipe {
 private:
     ClaimedPipe(wil::unique_hfile first, std::wstring name) : first_(std::move(first)), name_(std::move(name)) {}
 
-    friend std::expected<ClaimedPipe, ClaimError> claimPipe(std::string_view name);
+    friend std::expected<ClaimedPipe, ClaimError> claimPipe(std::string_view name,
+                                                            const std::function<DaemonProbe(std::string_view)>& probe);
     friend class PipeServer;
 
     wil::unique_hfile first_;
     std::wstring name_;
 };
 
-// From any thread. A name that is taken is asked who holds it, so that this can block for about 2.5 seconds.
-std::expected<ClaimedPipe, ClaimError> claimPipe(std::string_view name);
+// From any thread. A name that is taken is asked who holds it with `probe`, so that this can block for about 2.5
+// seconds.
+std::expected<ClaimedPipe, ClaimError> claimPipe(
+        std::string_view name, const std::function<DaemonProbe(std::string_view)>& probe = probeDaemon);
 
 // Called on the engine thread. They are kept as long as a coroutine of the server is, which can be longer than the
 // server itself, so what they refer to outlives the execution context or its last run.

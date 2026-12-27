@@ -17,6 +17,10 @@
 
 namespace dwso {
 
+// The time that the limits of the requests and the reports of progress go by.
+using MonotonicClock = std::function<std::chrono::steady_clock::time_point()>;
+inline std::chrono::steady_clock::time_point steadyNow() { return std::chrono::steady_clock::now(); }
+
 // One request and its answer. No redirect is followed.
 struct HttpRequest {
     bool head = false;
@@ -70,7 +74,9 @@ long transferTimeoutOption(std::chrono::milliseconds limit);
 // never resumes. This object has to be destroyed before the execution context.
 class HttpThread {
 public:
-    explicit HttpThread(asio::any_io_executor engine);
+    // `now` is called on both threads. Only the waits for the network take real time whatever it says, so a change of
+    // it is seen within 200 ms.
+    explicit HttpThread(asio::any_io_executor engine, MonotonicClock now = steadyNow);
     ~HttpThread();
     HttpThread(const HttpThread&) = delete;
     HttpThread& operator=(const HttpThread&) = delete;

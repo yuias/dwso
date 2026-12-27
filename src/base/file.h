@@ -4,6 +4,7 @@
 #include <cstdint>
 #include <expected>
 #include <filesystem>
+#include <functional>
 #include <memory>
 #include <optional>
 #include <string>
@@ -29,8 +30,9 @@ struct FileError {
 
 // The bytes of the file from `offset` on, none when it is not longer than that. Others may replace or delete the file
 // while it is read. While another process replaces a file, it can be missing for a moment, so a missing file is looked
-// for a few more times, some milliseconds apart.
-std::expected<std::string, FileError> readFile(const std::filesystem::path& path, uint64_t offset = 0);
+// for a few more times, some milliseconds apart. `between_attempts`, when given, is run in place of that pause.
+std::expected<std::string, FileError> readFile(const std::filesystem::path& path, uint64_t offset = 0,
+                                               const std::function<void()>& between_attempts = {});
 
 // The names of the files in the directory, without those of its directories, in no particular order.
 std::expected<std::vector<std::filesystem::path>, FileError> fileNames(const std::filesystem::path& directory);

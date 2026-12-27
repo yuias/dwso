@@ -13,6 +13,7 @@
 #include <asio/post.hpp>
 #include <asio/this_coro.hpp>
 #include <asio/use_awaitable.hpp>
+#include <atomic>
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
 #include <chrono>
@@ -89,8 +90,45 @@ asio::awaitable<void> sendInto(HttpThread& http, HttpRequest request, HttpEvents
     CHECK(std::this_thread::get_id() == engine_thread);
 }
 
+// For what another thread does. The limit turns a wait that never ends into a failure.
+void waitUntil(const std::function<bool()>& condition) {
+    const auto deadline = std::chrono::steady_clock::now() + 20s;
+    while (!condition()) {
+        REQUIRE(std::chrono::steady_clock::now() < deadline);
+        std::this_thread::yield();
+    }
+}
+
+// The time of an HttpThread, which stands still until the test moves it.
+class TestClock {
+public:
+    dwso::MonotonicClock clock() {
+        return [this] {
+            ++looks_;
+            return start_ + std::chrono::milliseconds(passed_.load());
+        };
+    }
+
+    void advance(std::chrono::milliseconds time) { passed_ += time.count(); }
+
+    // Returns when the HTTP thread, with an exchange running, has made a whole round after the call, in which it sees
+    // what has arrived and what time it is. It looks at the clock at least 3 times in each.
+    void awaitRound() const {
+        const int mark = looks_;
+        waitUntil([&] { return looks_ >= mark + 6; });
+    }
+
+private:
+    const std::chrono::steady_clock::time_point start_ = std::chrono::steady_clock::now();
+    std::atomic<std::chrono::milliseconds::rep> passed_ = 0;
+    std::atomic<int> looks_ = 0;
+};
+
 // The test thread is the engine thread.
 struct Engine {
+    Engine() = default;
+    explicit Engine(dwso::MonotonicClock now) : http{std::in_place, context.get_executor(), std::move(now)} {}
+
     void start(HttpRequest request, std::optional<HttpResult>& result, HttpEvents events = {},
                asio::cancellation_signal* cancel = nullptr) {
         auto exchange = sendInto(*http, std::move(request), std::move(events), result);
@@ -358,7 +396,7 @@ TEST_CASE("libcurl decodes a compressed body when asked to") {
 
 TEST_CASE("The accepted body is told before the progress and the result") {
     TestServer server;
-    server.serve("/data", {.size = 20000, .chunk = 5000, .delay = 20ms});
+    server.serve("/data", {.size = 10000, .stall_at = 5000, .resumable = true});
     const TempDir directory;
     Engine engine;
     const auto file = directory.file(u8"part");
@@ -371,7 +409,7 @@ TEST_CASE("The accepted body is told before the progress and the result") {
                           [&](long status, const std::vector<Header>& headers, BodyAction action) {
                               CHECK(status == 206);
                               CHECK(action == BodyAction::Append);
-                              CHECK(std::ranges::contains(headers, Header{"Content-Range", "bytes 1000-19999/20000"}));
+                              CHECK(std::ranges::contains(headers, Header{"Content-Range", "bytes 1000-9999/10000"}));
                               CHECK_FALSE(result.has_value());
                               events.emplace_back("body");
                           },
@@ -379,6 +417,7 @@ TEST_CASE("The accepted body is told before the progress and the result") {
                           [&](uint64_t) {
                               CHECK_FALSE(result.has_value());
                               events.emplace_back("progress");
+                              server.resume();
                           }});
     engine.run();
 
@@ -390,23 +429,39 @@ TEST_CASE("The accepted body is told before the progress and the result") {
 
 TEST_CASE("Progress is reported at most every 200 ms") {
     TestServer server;
-    server.serve("/data", {.size = 200000, .chunk = 5000, .delay = 12ms});
+    server.serve("/data", {.size = 12000, .stall_at = 4000, .resumable = true});
     const TempDir directory;
-    Engine engine;
+    TestClock time;
+    Engine engine(time.clock());
     const auto file = directory.file(u8"slow");
     writeFile(file, "");
     std::vector<uint64_t> sizes;
+    size_t before_due = 0;
 
-    const auto started = std::chrono::steady_clock::now();
-    const HttpResult result =
-            engine.send(get(server.url("/data"), file), {.on_progress = [&](uint64_t size) { sizes.push_back(size); }});
-    const auto elapsed = std::chrono::steady_clock::now() - started;
+    const HttpResult result = engine.send(get(server.url("/data"), file),
+                                          {.on_body =
+                                                   [&](long, const std::vector<Header>&, BodyAction) {
+                                                       // The first part is reported at once.
+                                                       waitUntil([&] { return dwso::fileSize(file) == 4000; });
+                                                       time.awaitRound();
+                                                       time.advance(199ms);
+                                                       server.resume();
+                                                       waitUntil([&] { return dwso::fileSize(file) == 8000; });
+                                                       time.awaitRound();
+                                                       // What the HTTP thread has reported so far comes before this.
+                                                       asio::post(engine.context, [&] {
+                                                           before_due = sizes.size();
+                                                           time.advance(1ms);
+                                                           time.awaitRound();
+                                                           server.resume();
+                                                       });
+                                                   },
+                                           .on_progress = [&](uint64_t size) { sizes.push_back(size); }});
 
     CHECK(result.end == HttpEnd::Answered);
-    REQUIRE(sizes.size() >= 2);
-    CHECK(sizes.size() <= static_cast<size_t>(elapsed / 200ms) + 1);
-    CHECK(std::ranges::adjacent_find(sizes, std::greater_equal<>{}) == sizes.end());
-    CHECK(sizes.back() <= 200000);
+    CHECK(before_due == 1);
+    REQUIRE(sizes.size() == 2);
+    CHECK(sizes.back() == 8000);
 }
 
 TEST_CASE("The headers arrive as they are given, and no Accept-Encoding is added") {
@@ -496,23 +551,22 @@ TEST_CASE("No connect timeout is the longest one, not the 300 s of libcurl") {
     CHECK(dwso::transferTimeoutOption(std::chrono::milliseconds::max()) == LONG_MAX);
 }
 
-TEST_CASE("A body slower than the timeout ends with the text of libcurl and keeps what arrived") {
+TEST_CASE("A server that does not answer within the timeout ends the exchange with the text of libcurl") {
     TestServer server;
-    server.serve("/data", {.size = 1000000, .chunk = 1000, .delay = 20ms});
+    server.serveRaw("/silent", "", true);
     const TempDir directory;
     Engine engine;
-    const auto file = directory.file(u8"slow");
-    writeFile(file, "");
-    HttpRequest request = get(server.url("/data"), file);
-    request.timeout = 200ms;
+    const auto file = directory.file(u8"unanswered");
+    writeFile(file, "kept");
+    HttpRequest request = get(server.url("/silent"), file);
+    request.timeout = 1ms;
 
     const HttpResult result = engine.send(std::move(request));
 
     CHECK(result.end == HttpEnd::Failed);
-    CHECK(result.status == 200);
-    CHECK(result.error.starts_with("Operation timed out after "));
-    CHECK(result.file_size > 0);
-    CHECK(readFile(file) == TestServer::content(0, result.file_size));
+    // libcurl names what it was doing when the time ran out, which can still be the connecting.
+    CHECK(result.error.contains("timed out after "));
+    CHECK(readFile(file) == "kept");
 }
 
 TEST_CASE("A server that sends nothing ends the exchange after the time without a byte") {
@@ -520,37 +574,53 @@ TEST_CASE("A server that sends nothing ends the exchange after the time without 
     server.serveRaw("/before-headers", "", true);
     server.serve("/in-body", {.size = 100000, .stall_at = 4000});
     const TempDir directory;
-    Engine engine;
+    TestClock time;
+    Engine engine(time.clock());
     const auto file = directory.file(u8"stalled");
     writeFile(file, "kept");
     const auto [path, size] = GENERATE(table<std::string, uint64_t>({{"/before-headers", 4}, {"/in-body", 4000}}));
     HttpRequest request = get(server.url(path), file);
-    request.stall_timeout = 200ms;
+    request.stall_timeout = 1h;
+    std::optional<HttpResult> result;
 
-    const auto started = std::chrono::steady_clock::now();
-    const HttpResult result = engine.send(std::move(request));
+    engine.start(std::move(request), result);
+    asio::post(engine.context, [&] {
+        waitUntil([&] { return !server.requests().empty() && dwso::fileSize(file) == size; });
+        time.advance(1h);
+    });
+    engine.run();
 
-    CHECK(std::chrono::steady_clock::now() - started >= 200ms);
-    CHECK(result.end == HttpEnd::Failed);
-    CHECK(result.error == "the server sent nothing for 0.2 s");
-    CHECK(result.file_size == size);
+    REQUIRE(result.has_value());
+    CHECK(result->end == HttpEnd::Failed);
+    CHECK(result->error == "the server sent nothing for 3600 s");
+    CHECK(result->file_size == size);
     CHECK(readFile(file) == (size == 4 ? std::string("kept") : TestServer::content(0, size)));
 }
 
 TEST_CASE("A body that goes on arriving is not stalled, however long it takes") {
     TestServer server;
-    server.serve("/data", {.size = 8000, .chunk = 1000, .delay = 60ms});
+    server.serve("/data", {.size = 12000, .stall_at = 4000, .resumable = true});
     const TempDir directory;
-    Engine engine;
+    TestClock time;
+    Engine engine(time.clock());
     const auto file = directory.file(u8"steady");
     writeFile(file, "");
     HttpRequest request = get(server.url("/data"), file);
-    request.stall_timeout = 300ms;
+    request.stall_timeout = 10s;
 
-    const HttpResult result = engine.send(std::move(request));
+    // 12 seconds in all, and never more than 6 without a byte.
+    const HttpResult result =
+            engine.send(std::move(request), {.on_body = [&](long, const std::vector<Header>&, BodyAction) {
+                            for (const uint64_t arrived : {uint64_t{4000}, uint64_t{8000}}) {
+                                waitUntil([&] { return dwso::fileSize(file) == arrived; });
+                                time.advance(6s);
+                                time.awaitRound();
+                                server.resume();
+                            }
+                        }});
 
     CHECK(result.end == HttpEnd::Answered);
-    CHECK(result.file_size == 8000);
+    CHECK(result.file_size == 12000);
 }
 
 TEST_CASE("A body that ends early is incomplete and keeps what arrived") {
@@ -722,9 +792,10 @@ TEST_CASE("A cancellation after the result was posted changes nothing") {
 TEST_CASE("A cancellation of an exchange that has ended does not reach the next one for the file") {
     TestServer server;
     server.serve("/first", {.size = 100});
-    server.serve("/second", {.size = 3000, .chunk = 1000, .delay = 30ms});
+    server.serve("/second", {.size = 2000, .stall_at = 1000, .resumable = true});
     const TempDir directory;
-    Engine engine;
+    TestClock time;
+    Engine engine(time.clock());
     const auto file = directory.file(u8"reused");
     writeFile(file, "");
     std::optional<HttpResult> first;
@@ -736,6 +807,9 @@ TEST_CASE("A cancellation of an exchange that has ended does not reach the next 
     engine.start(get(server.url("/second"), file), second,
                  {.on_body = [&](long, const std::vector<Header>&, BodyAction) {
                      cancel_first.emit(asio::cancellation_type::terminal);
+                     // The HTTP thread has seen a cancellation before the rest arrives.
+                     time.awaitRound();
+                     server.resume();
                  }});
     engine.run();
 
@@ -743,7 +817,7 @@ TEST_CASE("A cancellation of an exchange that has ended does not reach the next 
     CHECK(first->end == HttpEnd::Answered);
     REQUIRE(second.has_value());
     CHECK(second->end == HttpEnd::Answered);
-    CHECK(readFile(file) == TestServer::content(0, 3000));
+    CHECK(readFile(file) == TestServer::content(0, 2000));
 }
 
 TEST_CASE("A cancellation ends the exchange that the coroutine awaits, not an earlier one") {

@@ -28,8 +28,6 @@
 namespace dwso {
 namespace {
 
-using Clock = std::chrono::steady_clock;
-
 constexpr int kMaxRedirects = 10;
 
 char lowerAscii(char c) { return c >= 'A' && c <= 'Z' ? static_cast<char>(c - 'A' + 'a') : c; }
@@ -162,7 +160,7 @@ asio::awaitable<RequestResult> Requests::follow(std::string url, std::vector<Hea
         next_request.connect_timeout = timeouts_.connect;
         next_request.stall_timeout = timeouts_.stall;
         if (timeouts_.request.count() > 0) {
-            const auto left = std::chrono::ceil<std::chrono::milliseconds>(deadline - Clock::now());
+            const auto left = std::chrono::ceil<std::chrono::milliseconds>(deadline - now_());
             // 0 would be no limit.
             if (left.count() <= 0) {
                 co_return failed(parsed->without_user, redirected,
@@ -193,7 +191,7 @@ Requests::Deadline Requests::deadline() const {
     thread_.check();
     if (timeouts_.request.count() <= 0) return Deadline::max();
     // A limit of years, as a file edited by hand can have, stays within what the clock holds.
-    return Clock::now() + std::min<std::chrono::milliseconds>(timeouts_.request, std::chrono::hours(24 * 365));
+    return now_() + std::min<std::chrono::milliseconds>(timeouts_.request, std::chrono::hours(24 * 365));
 }
 
 }  // namespace dwso

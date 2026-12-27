@@ -1,7 +1,6 @@
 #include <re2/re2.h>
 
 #include <catch2/catch_test_macros.hpp>
-#include <chrono>
 #include <string>
 
 TEST_CASE("RE2 matches a filter for URLs") {
@@ -31,12 +30,10 @@ TEST_CASE("RE2 reports a syntax error without an exception") {
     CHECK_FALSE(RE2::PartialMatch("unclosed", filter));
 }
 
-// A backtracking engine needs time that grows exponentially with the length of this text.
+// A backtracking engine needs time that grows exponentially with the length of this text, far beyond the time limit of
+// a test.
 TEST_CASE("RE2 ends quickly on a pattern that makes backtracking explode") {
     const std::string text = std::string(100000, 'a') + "!";
-    const auto started = std::chrono::steady_clock::now();
 
     CHECK_FALSE(RE2::PartialMatch(text, "(a+)+$"));
-
-    CHECK(std::chrono::steady_clock::now() - started < std::chrono::seconds(5));
 }

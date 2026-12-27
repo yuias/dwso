@@ -58,8 +58,10 @@ struct ListCleanup {
 
 struct Transfer {
     Transfer(uint64_t number_of_exchange, HttpRequest request_to_send, std::weak_ptr<HttpEvents> events_of_caller,
-             asio::any_completion_handler<void(HttpResult)> handler, const asio::any_io_executor& engine_executor)
-        : number(number_of_exchange),
+             asio::any_completion_handler<void(HttpResult)> handler, const asio::any_io_executor& engine_executor,
+             const MonotonicClock& clock)
+        : now(clock),
+          number(number_of_exchange),
           request(std::move(request_to_send)),
           events(std::move(events_of_caller)),
           done(std::move(handler)),
@@ -67,6 +69,7 @@ struct Transfer {
           engine(engine_executor) {}
 
     // Set on the engine thread and not changed afterwards.
+    const MonotonicClock& now;
     const uint64_t number;
     const HttpRequest request;
     const std::weak_ptr<HttpEvents> events;  // locked on the engine thread only
@@ -137,7 +140,7 @@ bool acceptBody(Transfer& transfer, long status) {
 size_t readHeader(char* data, size_t size, size_t count, void* user) noexcept {
     Transfer& transfer = *static_cast<Transfer*>(user);
     const size_t bytes = size * count;
-    transfer.received_at = Clock::now();
+    transfer.received_at = transfer.now();
     const std::string_view line(data, bytes);
     // The empty line ends the headers. Trailers come after it, and informational answers before the answer.
     if (transfer.headers_complete || (line != "\r\n" && line != "\n")) return bytes;
@@ -156,7 +159,7 @@ size_t readHeader(char* data, size_t size, size_t count, void* user) noexcept {
 size_t writeBody(char* data, size_t size, size_t count, void* user) noexcept {
     Transfer& transfer = *static_cast<Transfer*>(user);
     const size_t bytes = size * count;
-    transfer.received_at = Clock::now();
+    transfer.received_at = transfer.now();
     if (!transfer.file) {
         transfer.refused = true;
         return CURL_WRITEFUNC_ERROR;
@@ -296,7 +299,8 @@ long transferTimeoutOption(std::chrono::milliseconds limit) {
 
 class HttpThread::Impl {
 public:
-    explicit Impl(asio::any_io_executor engine) : engine_(std::move(engine)), multi_(curl_multi_init()) {
+    Impl(asio::any_io_executor engine, MonotonicClock now)
+        : engine_(std::move(engine)), now_(std::move(now)), multi_(curl_multi_init()) {
         if (!multi_) throw std::runtime_error("curl_multi_init failed");
         // One connection for each running transfer: files do not share the window of one connection, and one broken
         // connection ends one download.
@@ -330,8 +334,8 @@ public:
                 if (const auto held = mailbox.lock()) held->send({.cancel_number = number});
             });
         }
-        auto transfer =
-                std::make_unique<Transfer>(number, std::move(request), std::move(events), std::move(done), engine_);
+        auto transfer = std::make_unique<Transfer>(number, std::move(request), std::move(events), std::move(done),
+                                                   engine_, now_);
         transfer->cancelled_before_start = cancelled;
         mailbox_->send({.transfer = std::move(transfer)});
     }
@@ -389,7 +393,7 @@ private:
             finish(std::move(transfer), CURLE_OK, Ended::NotStarted);
             return;
         }
-        transfer->received_at = Clock::now();
+        transfer->received_at = now_();
         if (!prepare(*transfer) || curl_multi_add_handle(multi_.get(), transfer->easy.get()) != CURLM_OK) {
             transfer->failure = "libcurl could not start the transfer";
             finish(std::move(transfer), CURLE_OK, Ended::NotStarted);
@@ -407,7 +411,7 @@ private:
 
     void endStalled() {
         worker_.check();
-        const Clock::time_point now = Clock::now();
+        const Clock::time_point now = now_();
         for (size_t i = 0; i < running_.size();) {
             const Transfer& transfer = *running_[i];
             const auto limit = transfer.request.stall_timeout;
@@ -424,7 +428,7 @@ private:
         if (running_.empty()) return kIdleWait;
         // The short wait lets progress that arrived within the interval be reported without more data.
         std::chrono::milliseconds wait = kProgressInterval;
-        const Clock::time_point now = Clock::now();
+        const Clock::time_point now = now_();
         for (const auto& transfer : running_) {
             const auto limit = transfer->request.stall_timeout;
             if (limit.count() == 0) continue;
@@ -475,7 +479,7 @@ private:
 
     void reportProgress() {
         worker_.check();
-        const Clock::time_point now = Clock::now();
+        const Clock::time_point now = now_();
         for (const auto& transfer : running_) {
             if (transfer->size == transfer->reported_size || now - transfer->reported_at < kProgressInterval) continue;
             transfer->reported_size = transfer->size;
@@ -488,6 +492,7 @@ private:
     }
 
     const asio::any_io_executor engine_;
+    const MonotonicClock now_;  // before the transfers, which refer to it
     const CurlLibrary library_;
     const std::unique_ptr<CURLM, MultiCleanup> multi_;
     std::shared_ptr<Mailbox> mailbox_;                // after multi_, which it wakes
@@ -497,7 +502,8 @@ private:
     std::thread thread_;
 };
 
-HttpThread::HttpThread(asio::any_io_executor engine) : impl_(std::make_unique<Impl>(std::move(engine))) {}
+HttpThread::HttpThread(asio::any_io_executor engine, MonotonicClock now)
+    : impl_(std::make_unique<Impl>(std::move(engine), std::move(now))) {}
 
 HttpThread::~HttpThread() { thread_.check(); }
 

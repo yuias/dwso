@@ -21,6 +21,8 @@
 #include "base/thread_check.h"
 #include "base/uuid.h"
 #include "engine/downloads.h"
+#include "engine/requests.h"
+#include "model/config.h"
 #include "model/proxy_sources.h"
 #include "model/task.h"
 
@@ -57,6 +59,10 @@ struct LoadReport {
     std::optional<std::string> queue_error = std::nullopt;  // the engine runs with an empty queue
     std::vector<Uuid> recovered{};                          // the interrupted tasks, Paused now
 };
+
+// The limits of the requests of an engine. A time of years or more, as a file edited by hand can have, stays within
+// what the clocks hold.
+RequestTimeouts requestTimeouts(const Network& network, std::chrono::milliseconds stall);
 
 // An exception that leaves a coroutine on the engine thread ends the program.
 class Engine {

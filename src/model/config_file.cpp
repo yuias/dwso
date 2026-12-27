@@ -549,7 +549,7 @@ std::expected<std::string, Error> encodeConfig(const Config& config) {
     return std::move(writer).finish();
 }
 
-Config ConfigFile::load() {
+Config ConfigFile::load(const std::function<void()>& before_create) {
     error_.reset();
     save_error_.reset();
     // More than one attempt is made only when the file appears after it was found to be missing.
@@ -572,6 +572,7 @@ Config ConfigFile::load() {
         Config config = defaultConfig(default_directory_);
         addDefaultFolder(config);
         const auto text = validText(config);
+        if (before_create) before_create();
         const auto created = text ? createAtomic(path_, *text) : std::unexpected(text.error());
         if (!created) save_error_ = created.error().message;
         // Not created: another program has made the file meanwhile, which is read in the next attempt.

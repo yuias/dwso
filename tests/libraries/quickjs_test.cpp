@@ -2,8 +2,8 @@
 
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/matchers/catch_matchers_string.hpp>
-#include <chrono>
 #include <cstddef>
+#include <limits>
 #include <memory>
 #include <string>
 
@@ -32,8 +32,11 @@ std::string run(JSContext* context, const std::string& source) {
 }
 
 // QuickJS calls this from time to time while a script runs. A result other than 0 stops the script.
-int pastDeadline(JSContext* /*context*/, void* deadline) {
-    return std::chrono::steady_clock::now() > *static_cast<std::chrono::steady_clock::time_point*>(deadline) ? 1 : 0;
+int outOfCalls(JSContext* /*context*/, void* calls_left) {
+    int& left = *static_cast<int*>(calls_left);
+    if (left == 0) return 1;
+    --left;
+    return 0;
 }
 
 }  // namespace
@@ -47,16 +50,16 @@ TEST_CASE("QuickJS returns the result of a script") {
 }
 
 TEST_CASE("QuickJS stops an endless loop and works afterwards") {
-    auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(100);
+    int calls_left = 3;
     const RuntimePtr runtime(JS_NewRuntime(), &JS_FreeRuntime);
-    JS_SetInterruptHandler(runtime.get(), &pastDeadline, &deadline);
+    JS_SetInterruptHandler(runtime.get(), &outOfCalls, &calls_left);
     const ContextPtr context(JS_NewContext(runtime.get()), &JS_FreeContext);
 
     // The script cannot catch the interruption.
     CHECK_THAT(run(context.get(), "try { while (true) {} } catch (e) { while (true) {} }"),
                ContainsSubstring("interrupted"));
 
-    deadline = std::chrono::steady_clock::time_point::max();
+    calls_left = std::numeric_limits<int>::max();
     CHECK(run(context.get(), "1 + 1") == "2");
 }
 

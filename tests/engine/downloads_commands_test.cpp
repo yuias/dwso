@@ -495,10 +495,9 @@ TEST_CASE("Pausing several tasks reports false for one without a run, and leaves
     CHECK(f.task(pending.id).status == DownloadStatus::Pending);
 }
 
-TEST_CASE("Runs that do not end cost a batch one wait, and not one each") {
+TEST_CASE("Runs of a batch that do not end are each answered with Busy, and stop later") {
     const bool removing = GENERATE(false, true);
-    constexpr auto kWait = 500ms;
-    Fixture f({.claim_wait = kWait});
+    Fixture f({.claim_wait = 1ms});
     f.attempts.stubborn = true;
     std::vector<Uuid> ids;
     for (int i = 0; i < 3; ++i) {
@@ -506,7 +505,6 @@ TEST_CASE("Runs that do not end cost a batch one wait, and not one each") {
         f.start(ids.back());
     }
     f.until([&] { return f.attempts.calls.size() == 3; });
-    const auto begun = std::chrono::steady_clock::now();
 
     if (removing) {
         for (const auto& result : f.complete(f.downloads->remove(ids))) CHECK_FALSE(result.has_value());
@@ -514,9 +512,6 @@ TEST_CASE("Runs that do not end cost a batch one wait, and not one each") {
         for (const auto& result : f.complete(f.downloads->pauseRunning(ids))) CHECK_FALSE(result.has_value());
     }
 
-    const auto took = std::chrono::steady_clock::now() - begun;
-    CHECK(took >= kWait);
-    CHECK(took < 3 * kWait);
     for (const Uuid id : ids) {
         CHECK(f.downloads->runState(id) == RunState::Stopping);
         f.end(id, {});

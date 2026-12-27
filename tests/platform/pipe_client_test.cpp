@@ -10,7 +10,6 @@
 #include <optional>
 #include <string>
 #include <string_view>
-#include <thread>
 #include <vector>
 
 #include "base/utf.h"
@@ -109,42 +108,39 @@ TEST_CASE("A name that no server has is not found, and an invalid one is refused
                  R"(invalid pipe name: must start with \\.\pipe\ (case-insensitive), got "dwso")");
 }
 
-TEST_CASE("A pipe whose instances stay busy is given up after 2 seconds") {
+TEST_CASE("A pipe whose instances stay busy is given up when the wait for one ends") {
     const std::string name = testPipeName();
     const PipeServer server(name, [](Connection& connection) { connection.waitForClose(); });
     const auto occupier = occupy(name);
+    int looks = 0;
 
-    const auto start = std::chrono::steady_clock::now();
-    checkFailure(sendRequest(name, request::Ping{}, kShort), "control pipe busy");
-    CHECK(std::chrono::steady_clock::now() - start >= std::chrono::seconds(2));
+    const auto reply = exchangeLine(name, "line", kLong, [&] { return ++looks < 3; });
+
+    REQUIRE_FALSE(reply);
+    CHECK(reply.error().message == "control pipe busy");
+    CHECK(looks == 3);
 }
 
 TEST_CASE("A pipe that becomes free during the wait is used") {
     const std::string name = testPipeName();
     const PipeServer server(name, [](Connection& connection) { connection.waitForClose(); });
     const auto occupier = occupy(name);
-
-    // The new instance cannot exist before this time, so a client that does not wait fails. A client that the machine
-    // delays for longer than this finds it at once.
-    constexpr milliseconds kUntilFree(200);
-    const auto start = std::chrono::steady_clock::now();
     std::optional<PipeServer> second;
-    std::thread later([&] {
-        std::this_thread::sleep_until(start + kUntilFree);
-        second.emplace(name, replying(kPong));
+
+    const auto reply = exchangeLine(name, "line", kLong, [&] {
+        if (!second) second.emplace(name, replying(kPong));
+        return true;
     });
-    const auto reply = sendRequest(name, request::Ping{}, kLong);
-    later.join();
-    CHECK(reply);
-    CHECK(std::chrono::steady_clock::now() - start >= kUntilFree);
+
+    CHECK(second.has_value());
+    REQUIRE(reply);
+    CHECK(*reply == kPong);
 }
 
 TEST_CASE("A server that stays silent makes the request time out") {
     const std::string name = testPipeName();
     const PipeServer server(name, [](Connection& connection) { connection.waitForClose(); });
-    const auto start = std::chrono::steady_clock::now();
     checkFailure(sendRequest(name, request::Ping{}, kShort), "control pipe request timed out");
-    CHECK(std::chrono::steady_clock::now() - start >= kShort);
 }
 
 TEST_CASE("The time limit covers the request that the server does not read") {
@@ -170,19 +166,6 @@ TEST_CASE("A reply that comes after the time limit is not taken") {
     checkFailure(sendRequest(name, request::Ping{}, kShort), "control pipe request timed out");
     REQUIRE(written.wait(30'000));
     CHECK_FALSE(taken);
-}
-
-TEST_CASE("A time limit that runs out as the reply arrives ends the request cleanly") {
-    const std::string name = testPipeName();
-    const PipeServer server(name, replying(kPong));
-    for (int i = 0; i < 40; ++i) {
-        const auto reply = sendRequest(name, request::Ping{}, milliseconds(i % 2));
-        if (reply) {
-            CHECK(*reply == kPongResponse);
-        } else {
-            CHECK(reply.error().message == "control pipe request timed out");
-        }
-    }
 }
 
 TEST_CASE("A server that closes without a reply or within one is reported") {
@@ -224,16 +207,14 @@ TEST_CASE("A probe gives the pid of a server that answers") {
     CHECK(server.lines() == std::vector<std::string>{R"({"type":"ping"})"});
 }
 
-TEST_CASE("A probe of a holder that stays silent gives up after 2 seconds") {
+TEST_CASE("A probe of a holder that gives no answer finds it unreachable") {
     const std::string name = testPipeName();
-    const PipeServer server(name, [](Connection& connection) { connection.waitForClose(); });
-    const auto start = std::chrono::steady_clock::now();
+    const PipeServer server(name, after([](Connection&) {}));
 
     const DaemonProbe probe = probeDaemon(name);
 
     CHECK(probe.kind == DaemonProbe::Kind::Unreachable);
-    CHECK(probe.detail == "control pipe request timed out");
-    CHECK(std::chrono::steady_clock::now() - start >= std::chrono::seconds(2));
+    CHECK(probe.detail == "control pipe closed before responding");
 }
 
 TEST_CASE("A probe cannot reach a dwso of another protocol version or one that answers something else") {

@@ -4,6 +4,7 @@
 #include <asio/awaitable.hpp>
 #include <asio/io_context.hpp>
 #include <asio/ip/tcp.hpp>
+#include <asio/steady_timer.hpp>
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
@@ -37,13 +38,12 @@ struct Resource {
         NoContentRange  // 206 without the header that says which part it is
     } range = Range::Honour;
     uint64_t chunk = 65536;              // bytes that are sent at a time
-    std::chrono::milliseconds delay{0};  // waited after each chunk, which sets the speed
     std::optional<uint64_t> stall_at{};  // send that many bytes of a body, then nothing
+    bool resumable = false;              // with stall_at: each resume() lets that many more bytes of the body go
     std::optional<uint64_t> cut_at{};    // send that many bytes of a body, then close the connection
     std::vector<int> get_statuses{};     // for the first GETs, before the resource itself is sent; 0: the resource
     int head_status = 200;
-    std::string location{};                     // where to redirect to; with a status that is no redirect, 302 is sent
-    std::chrono::milliseconds header_delay{0};  // waited before each answer
+    std::string location{};  // where to redirect to; with a status that is no redirect, 302 is sent
 };
 
 struct SeenRequest {
@@ -78,6 +78,9 @@ public:
     void serve(std::string path, Resource resource);
     // Answers every request for the path with these bytes, and closes the connection, or holds it open and silent.
     void serveRaw(std::string path, std::string bytes, bool hold = false);
+
+    // Lets the resumable answers go on. Each answer takes the calls in turn, those before it included.
+    void resume();
 
     // In the order in which they arrived.
     std::vector<SeenRequest> requests() const;
@@ -116,6 +119,8 @@ private:
     size_t peak_gets_ DWSO_GUARDED_BY(mutex_) = 0;
     asio::io_context context_;  // after what its coroutines use, so that it is destroyed first
     asio::ip::tcp::acceptor acceptor_;
+    asio::steady_timer resumed_{context_, asio::steady_timer::time_point::max()};  // cancelled by each resume()
+    size_t resumes_ = 0;                                                           // of the server thread
     std::thread thread_;
 };
 

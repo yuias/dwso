@@ -12,7 +12,8 @@
 namespace dwso {
 namespace {
 
-TEST_CASE("A use of a ThreadCheck on another thread ends the program when threads are checked") {
+// The tag is the label of the tests that start a program.
+TEST_CASE("A use of a ThreadCheck on another thread ends the program when threads are checked", "[programs]") {
     const testing::TempDir temp;
     testing::Process process({.program = DWSO_THREAD_CHECK_MISUSE,
                               .arguments = {},

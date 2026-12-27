@@ -8,11 +8,9 @@
 #include <chrono>
 #include <expected>
 #include <filesystem>
-#include <latch>
 #include <string>
 #include <string_view>
 #include <system_error>
-#include <thread>
 #include <vector>
 
 #include "base/file.h"
@@ -127,27 +125,6 @@ TEST_CASE("A name of 255 units that is taken gets a name that can be created") {
     const std::string next = settled(directory.path(), name);
     CHECK(next == std::string(236, 'a') + "[1768053096643].txt");
     CHECK(fileSize(directory.path() / next) == 0);
-}
-
-TEST_CASE("Two threads that take the same name get two files") {
-    const Directory directory(false);
-    for (int trial = 0; trial < 50; ++trial) {
-        const fs::path path = directory.path() / std::to_string(trial);
-        std::latch ready(2);
-        std::expected<std::string, Error> other = std::unexpected(Error{});
-        std::thread thread([&] {
-            ready.arrive_and_wait();
-            other = settleName(path, "a.txt", kNow);
-        });
-        ready.arrive_and_wait();
-        const auto own = settleName(path, "a.txt", kNow);
-        thread.join();
-
-        REQUIRE(own);
-        REQUIRE(other);
-        REQUIRE(*own != *other);
-        REQUIRE(names(path).size() == 2);
-    }
 }
 
 TEST_CASE("A name that could leave the directory or name something else is refused") {

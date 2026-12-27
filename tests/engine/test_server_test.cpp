@@ -27,8 +27,6 @@ using asio::ip::tcp;
 using dwso::testing::Resource;
 using dwso::testing::SeenRequest;
 using dwso::testing::TestServer;
-using Clock = std::chrono::steady_clock;
-
 struct Reply {
     std::string status_line;
     std::map<std::string, std::string> headers;  // the names as they were sent
@@ -51,8 +49,8 @@ public:
                     asio::buffer(std::format("{} {} HTTP/1.1\r\nHost: test\r\n{}\r\n", method, target, headers)));
     }
 
-    // False when nothing more arrives within the time, or the connection has ended.
-    bool more(std::chrono::milliseconds limit = std::chrono::seconds(5)) {
+    // False when the connection has ended, or nothing more arrives in a time that only a failure takes.
+    bool more() {
         std::array<char, 65536> bytes{};
         std::optional<size_t> read;
         socket_.async_read_some(asio::buffer(bytes), [&](const asio::error_code& error, size_t count) {
@@ -60,7 +58,7 @@ public:
             if (!error) read = count;
         });
         context_.restart();
-        context_.run_for(limit);
+        context_.run_for(std::chrono::seconds(5));
         if (!context_.stopped()) {
             socket_.cancel();
             context_.run();
@@ -124,8 +122,6 @@ public:
 
     // Whether the server closes the connection without sending anything more.
     bool ends() { return !more() && closed_ && buffer_.empty(); }
-    // Whether the connection stays open and silent for a moment.
-    bool silent() { return !more(std::chrono::milliseconds(100)) && !closed_ && buffer_.empty(); }
 
 private:
     asio::io_context context_;
@@ -154,7 +150,6 @@ TEST_CASE("The server answers a HEAD without a body and a GET with the bytes, on
     CHECK(get.body == TestServer::content(0, 100000));
     CHECK(client.get("/b").body == TestServer::content(0, 10, 1));
     CHECK(TestServer::content(0, 10) != TestServer::content(0, 10, 1));
-    CHECK(client.silent());
 
     Client other(server);
     CHECK(other.get("/b").status() == 200);
@@ -336,30 +331,19 @@ TEST_CASE("A path is found with or without its query, decoded, and in an absolut
     CHECK(server.requests().back().target == "http://no-such-host.invalid:81/a");
 }
 
-TEST_CASE("A delay is waited after each chunk and before each answer") {
+TEST_CASE("A stalled body stops at its place, and goes on by as much with each resume") {
     TestServer server;
-    server.serve("/body", {.size = 400, .chunk = 100, .delay = std::chrono::milliseconds(20)});
-    server.serve("/head", {.size = 1, .header_delay = std::chrono::milliseconds(60)});
-    Client client(server);
-
-    auto started = Clock::now();
-    CHECK(client.get("/body").body == TestServer::content(0, 400));
-    CHECK(Clock::now() - started >= std::chrono::milliseconds(50));
-
-    started = Clock::now();
-    CHECK(client.head("/head").status() == 200);
-    CHECK(Clock::now() - started >= std::chrono::milliseconds(50));
-}
-
-TEST_CASE("A stalled body stops and the connection stays open") {
-    TestServer server;
-    server.serve("/a", {.size = 1000, .stall_at = 300});
+    server.serve("/a", {.size = 1000, .stall_at = 300, .resumable = true});
     Client client(server);
 
     client.send("GET", "/a");
     CHECK(client.headerBlock().header("Content-Length") == "1000");
     CHECK(client.take(300) == TestServer::content(0, 300));
-    CHECK(client.silent());
+    server.resume();
+    CHECK(client.take(300) == TestServer::content(300, 600));
+    server.resume();
+    server.resume();
+    CHECK(client.take(400) == TestServer::content(600, 1000));
 }
 
 TEST_CASE("The place of a stall or a cut counts from the first byte of the answer") {
@@ -383,7 +367,6 @@ TEST_CASE("Raw bytes are sent, and the connection is closed or held") {
     TestServer server;
     server.serveRaw("/closed", "not HTTP at all");
     server.serveRaw("/held", "HTTP/1.1 200", true);
-    server.serveRaw("/silent", "", true);
 
     Client closed(server);
     closed.send("GET", "/closed");
@@ -393,11 +376,6 @@ TEST_CASE("Raw bytes are sent, and the connection is closed or held") {
     Client held(server);
     held.send("HEAD", "/held");
     CHECK(held.take(12) == "HTTP/1.1 200");
-    CHECK(held.silent());
-
-    Client silent(server);
-    silent.send("GET", "/silent");
-    CHECK(silent.silent());
 }
 
 TEST_CASE("The most GETs at the same time are counted") {

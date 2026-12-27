@@ -143,7 +143,8 @@ std::filesystem::path pathFromText(std::string_view text) {
     return std::wstring(wide.begin(), wide.end());
 }
 
-std::expected<std::string, FileError> readFile(const std::filesystem::path& path, uint64_t offset) {
+std::expected<std::string, FileError> readFile(const std::filesystem::path& path, uint64_t offset,
+                                               const std::function<void()>& between_attempts) {
     const auto read_failure = [&path](const std::error_code& code) {
         return std::unexpected(
                 FileError{isNotFound(code), std::format("read {}: {}", pathText(path), errorText(code))});
@@ -158,7 +159,11 @@ std::expected<std::string, FileError> readFile(const std::filesystem::path& path
         if (file) break;
         const auto result = read_failure(lastError());
         if (!result.error().not_found || attempt == kRetries) return result;
-        std::this_thread::sleep_for(kRetryPause);
+        if (between_attempts) {
+            between_attempts();
+        } else {
+            std::this_thread::sleep_for(kRetryPause);
+        }
     }
 
     if (offset > 0) {

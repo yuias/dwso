@@ -276,7 +276,8 @@ asio::awaitable<void> acceptClients(std::shared_ptr<PipeServerState> state) {
 
 }  // namespace
 
-std::expected<ClaimedPipe, ClaimError> claimPipe(std::string_view name) {
+std::expected<ClaimedPipe, ClaimError> claimPipe(std::string_view name,
+                                                 const std::function<DaemonProbe(std::string_view)>& probe) {
     using Kind = ClaimError::Kind;
     if (const auto valid = validatePipeName(name); !valid) {
         return std::unexpected(ClaimError{.kind = Kind::InvalidName, .message = valid.error().message});
@@ -293,9 +294,9 @@ std::expected<ClaimedPipe, ClaimError> claimPipe(std::string_view name) {
             return std::unexpected(ClaimError{.kind = Kind::Other, .message = errorText(systemError(code))});
         }
         if (retried) return std::unexpected(ClaimError{.kind = Kind::AlreadyRunning});
-        const DaemonProbe probe = probeDaemon(name);
-        if (probe.kind == DaemonProbe::Kind::Running) {
-            return std::unexpected(ClaimError{.kind = Kind::AlreadyRunning, .pid = probe.pid});
+        const DaemonProbe holder = probe(name);
+        if (holder.kind == DaemonProbe::Kind::Running) {
+            return std::unexpected(ClaimError{.kind = Kind::AlreadyRunning, .pid = holder.pid});
         }
         // A holder that does not answer may be a process that is just ending.
         std::this_thread::sleep_for(kClaimPause);

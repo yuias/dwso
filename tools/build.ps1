@@ -15,6 +15,9 @@
 .PARAMETER SkipTests
   Build only.
 
+.PARAMETER Programs
+  Also runs the tests that start a program, among them dwso.exe. Without it they are left out.
+
 .EXAMPLE
   pwsh -NoProfile -File tools/build.ps1 -Preset release
 #>
@@ -23,7 +26,8 @@ param(
     [ValidateSet('debug', 'release', 'asan')]
     [string]$Preset = 'debug',
     [string[]]$Target = @(),
-    [switch]$SkipTests
+    [switch]$SkipTests,
+    [switch]$Programs
 )
 
 Set-StrictMode -Version 2.0
@@ -48,7 +52,12 @@ try {
     $buildArguments = @('--build', '--preset', $Preset)
     if ($Target.Count -gt 0) { $buildArguments += @('--target') + $Target }
     Invoke-Native cmake $buildArguments
-    if (-not $SkipTests) { Invoke-Native ctest @('--preset', $Preset) }
+    if (-not $SkipTests) {
+        $testArguments = @('--preset', $Preset)
+        # The label is given in tests/CMakeLists.txt.
+        if (-not $Programs) { $testArguments += @('--label-exclude', '^programs$') }
+        Invoke-Native ctest $testArguments
+    }
 } finally {
     Pop-Location
 }

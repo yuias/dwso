@@ -3,6 +3,7 @@
 
 #include <expected>
 #include <filesystem>
+#include <functional>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -35,7 +36,7 @@ public:
     // A missing file gives the defaults. When no folder is named `default`, one is added and the file is saved, so
     // that the folder keeps its key. A file that cannot be used gives the defaults with such a folder and sets
     // `error`.
-    Config load();
+    Config load(const std::function<void()>& before_create = {});
 
     // Why the last load could not use the file.
     const std::optional<std::string>& error() const { return error_; }

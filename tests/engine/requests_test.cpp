@@ -5,7 +5,6 @@
 #include <asio/co_spawn.hpp>
 #include <asio/detached.hpp>
 #include <asio/io_context.hpp>
-#include <asio/post.hpp>
 #include <asio/this_coro.hpp>
 #include <asio/use_awaitable.hpp>
 #include <catch2/catch_test_macros.hpp>
@@ -17,7 +16,6 @@
 #include <fstream>
 #include <optional>
 #include <string>
-#include <thread>
 #include <utility>
 #include <vector>
 
@@ -48,7 +46,8 @@ struct Engine {
     Engine() = default;
     explicit Engine(const ProxySources& proxy, RequestTimeouts timeouts = {})
         : requests(*http, ProxyRules(proxy), timeouts) {}
-    explicit Engine(RequestTimeouts timeouts) : requests(*http, ProxyRules(ProxySources{}), timeouts) {}
+    Engine(RequestTimeouts timeouts, MonotonicClock now)
+        : requests(*http, ProxyRules(ProxySources{}), timeouts, std::move(now)) {}
 
     RequestResult complete(asio::awaitable<RequestResult> operation) {
         std::optional<RequestResult> result;
@@ -452,17 +451,19 @@ TEST_CASE("A HEAD is answered whatever its status") {
 
 TEST_CASE("The request timeout is for all redirects together") {
     TestServer server;
-    server.serve("/1", {.location = "/2", .header_delay = 150ms});
-    server.serve("/2", {.location = "/3", .header_delay = 150ms});
-    server.serve("/3", {.location = "/4", .header_delay = 150ms});
-    server.serve("/4", {.size = 1, .header_delay = 150ms});
-    Engine engine(RequestTimeouts{.request = 400ms});
+    server.serve("/1", {.location = "/2"});
+    server.serve("/2", {.location = "/3"});
+    server.serve("/3", {.location = "/4"});
+    server.serve("/4", {.size = 1});
+    // Each look at this clock is 4 hours after the one before, so that no real time counts against a limit of 10 hours.
+    Engine engine(RequestTimeouts{.request = 10h},
+                  [now = std::chrono::steady_clock::time_point()]() mutable { return now += 4h; });
 
     const RequestResult result = engine.head(server.url("/1"));
 
     CHECK(result.http.end == HttpEnd::Failed);
-    CHECK(result.http.error.starts_with("Operation timed out after "));
-    CHECK(server.requests().size() == 3);
+    CHECK(result.http.error == "Operation timed out after 36000000 milliseconds");
+    CHECK(server.requests().size() == 2);
     // Each request of its own is within the limit.
     CHECK(engine.head(server.url("/4")).http.status == 200);
 }
@@ -532,20 +533,17 @@ TEST_CASE("A cancellation between two redirects ends the sequence") {
     TestServer server;
     server.serve("/a", {.location = "/b"});
     server.serve("/b", {.size = 1});
-    Engine engine;
     std::optional<RequestResult> result;
     asio::cancellation_signal cancel;
+    // The clock is looked at for the deadline and then before each exchange, so the third look is between the two.
+    int looks = 0;
+    Engine engine(RequestTimeouts{.request = 1h}, [&] {
+        if (++looks == 3) cancel.emit(asio::cancellation_type::terminal);
+        return std::chrono::steady_clock::time_point();
+    });
 
     asio::co_spawn(engine.context, Engine::keep(engine.requests.head(server.url("/a"), kPlain), result),
                    asio::bind_cancellation_slot(cancel.slot(), asio::detached));
-    // Runs on the engine thread before the answer to the first request is taken up, so the cancellation comes after
-    // that exchange and before the next.
-    asio::post(engine.context, [&] {
-        const auto limit = std::chrono::steady_clock::now() + 5s;
-        while (server.requests().empty() && std::chrono::steady_clock::now() < limit) std::this_thread::yield();
-        std::this_thread::sleep_for(50ms);  // for the answer to arrive; earlier, the first exchange is cancelled
-        cancel.emit(asio::cancellation_type::terminal);
-    });
     engine.run();
 
     REQUIRE(result.has_value());

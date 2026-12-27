@@ -107,12 +107,8 @@ TEST_CASE("Destruction finishes the queued jobs, and their coroutines resume aft
     entered.wait();
     CHECK(ran == 0);
 
-    std::thread releaser([&] {
-        std::this_thread::sleep_for(20ms);  // so that the destructor is likely to find the jobs queued
-        release.count_down();
-    });
+    release.count_down();
     worker.reset();
-    releaser.join();
 
     CHECK(ran == 20);
     CHECK(resumed == 0);

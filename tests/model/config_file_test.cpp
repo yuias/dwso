@@ -4,7 +4,6 @@
 #include <share.h>
 #include <stdio.h>
 
-#include <atomic>
 #include <catch2/catch_test_macros.hpp>
 #include <cstdint>
 #include <filesystem>
@@ -15,7 +14,6 @@
 #include <string>
 #include <string_view>
 #include <system_error>
-#include <thread>
 #include <vector>
 
 #include "base/file.h"
@@ -563,50 +561,18 @@ TEST_CASE("A file that exists but cannot be found is not replaced") {
     CHECK(entryCount(temp.path()) == 1);
 }
 
-// The temporary file of the save shows that the load has found no file and is about to create one. The other file is
-// put in place then, while the temporary one is still being written and flushed.
 TEST_CASE("A file that appears between reading and creating is loaded, not replaced") {
     constexpr std::string_view kContent = "[download]\nretry_count = 7\n[folders.other]\nname = \"default\"\n";
-    constexpr int kTrials = 50;
-    int appeared = 0;
-    for (int trial = 0; trial < kTrials && appeared < 3; ++trial) {
-        const testing::TempDir temp;
-        const std::filesystem::path path = temp.file(u8"config.toml");
-        const std::filesystem::path prepared = temp.file(u8"prepared");
-        REQUIRE(writeAtomic(prepared, kContent));
+    const testing::TempDir temp;
+    const std::filesystem::path path = temp.file(u8"config.toml");
+    ConfigFile file(path, std::string(kDownloads));
 
-        std::atomic<bool> watching = false;
-        std::atomic<bool> loaded = false;
-        bool moved = false;  // written by the thread, read after it has ended
-        std::thread other([&] {
-            const std::wstring pattern = (temp.path() / "config.toml.*.tmp").native();
-            watching = true;
-            while (!loaded) {
-                WIN32_FIND_DATAW found;
-                const HANDLE search = FindFirstFileW(pattern.c_str(), &found);
-                if (search == INVALID_HANDLE_VALUE) continue;
-                FindClose(search);
-                moved = MoveFileExW(prepared.c_str(), path.c_str(), 0) != 0;
-                return;
-            }
-        });
-        while (!watching) std::this_thread::yield();
-        ConfigFile file(path, std::string(kDownloads));
-        const Config config = file.load();
-        loaded = true;
-        other.join();
+    const Config config = file.load([&] { REQUIRE(writeAtomic(path, kContent)); });
 
-        CHECK_FALSE(file.error());
-        CHECK_FALSE(file.saveError());
-        if (moved) {
-            ++appeared;
-            CHECK(config.download.retry_count == 7);
-            CHECK(testing::readFile(path) == kContent);
-        } else {
-            CHECK(testing::readFile(path) == encoded(config));
-        }
-    }
-    CHECK(appeared > 0);
+    CHECK_FALSE(file.error());
+    CHECK_FALSE(file.saveError());
+    CHECK(config.download.retry_count == 7);
+    CHECK(testing::readFile(path) == kContent);
 }
 
 TEST_CASE("replace writes after a failed load, and save works after it") {

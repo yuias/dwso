@@ -304,6 +304,9 @@ wil::unique_hfile takeName(const std::string& name) {
     return instance;
 }
 
+// The probe of a holder that does not answer, without the wait for it.
+DaemonProbe noAnswer(std::string_view /*name*/) { return {.kind = DaemonProbe::Kind::Unreachable}; }
+
 TEST_CASE("Each line is a request that is answered with one line, and then answered is called") {
     Served served;
     Client client(served.name);
@@ -517,7 +520,7 @@ TEST_CASE("The reply to a shutdown arrives although the server stops at once") {
     CHECK_FALSE(client.readLine());
 }
 
-TEST_CASE("A stop ends the connections that wait at once, and the others at its limit") {
+TEST_CASE("A stop ends the connections that wait at once, and the others may finish their reply") {
     Served served;
     Client idle(served.name);
     CHECK(idle.ask(kPing) == kPong);
@@ -525,37 +528,37 @@ TEST_CASE("A stop ends the connections that wait at once, and the others at its 
     REQUIRE(watched.send(kWait));
     Client queued(served.name);
     REQUIRE(queued.write(kWait + "\n" + kPing + "\n"));
-    Client unanswered(served.name);
-    REQUIRE(unanswered.send(R"({"type":"status"})"));
+    Client working(served.name);
+    REQUIRE(working.send(R"({"type":"config_set","key":"k","value":"v"})"));
     until([&] { return served.waiting == 2 && served.asked == 4; });
 
-    const auto start = std::chrono::steady_clock::now();
-    std::future<wil::unique_hfile> stopped = served.stop(500ms);
+    // A limit that the test does not reach.
+    std::future<wil::unique_hfile> stopped = served.stop(1h);
+
     CHECK_FALSE(idle.readLine());
     CHECK_FALSE(watched.readLine());
     CHECK_FALSE(queued.readLine());
     until([&] { return served.cancelled == 2; });
-    REQUIRE(stopped.wait_for(kLong) == std::future_status::ready);
-    const auto took = std::chrono::steady_clock::now() - start;
+    CHECK(stopped.wait_for(0s) != std::future_status::ready);
 
-    CHECK(took >= 500ms);
-    CHECK(took < 5s);
-    CHECK_FALSE(unanswered.readLine());
-}
-
-TEST_CASE("A reply that comes before the limit of a stop is written") {
-    Served served;
-    Client client(served.name);
-    REQUIRE(client.send(R"({"type":"config_set","key":"k","value":"v"})"));
-    until([&] { return served.asked == 1; });
-
-    std::future<wil::unique_hfile> stopped = served.stop(30s);
     served.release();
 
-    CHECK(client.readLine() == R"({"type":"ok","message":"set"})");
-    CHECK_FALSE(client.readLine());
+    CHECK(working.readLine() == R"({"type":"ok","message":"set"})");
+    CHECK_FALSE(working.readLine());
     REQUIRE(stopped.wait_for(kLong) == std::future_status::ready);
-    CHECK(served.replied == 1);
+    CHECK(served.replied == 2);
+}
+
+TEST_CASE("A stop closes at its limit a connection whose answer never comes") {
+    Served served;
+    Client unanswered(served.name);
+    REQUIRE(unanswered.send(R"({"type":"status"})"));
+    until([&] { return served.asked == 1; });
+
+    std::future<wil::unique_hfile> stopped = served.stop(50ms);
+
+    REQUIRE(stopped.wait_for(kLong) == std::future_status::ready);
+    CHECK_FALSE(unanswered.readLine());
 }
 
 TEST_CASE("After a stop the name stays taken until the returned handle is closed") {
@@ -566,11 +569,14 @@ TEST_CASE("After a stop the name stays taken until the returned handle is closed
     REQUIRE(name);
     served.close();
 
-    const auto claimed = claimPipe(served.name);
+    const auto claimed = claimPipe(served.name, noAnswer);
     REQUIRE_FALSE(claimed);
     CHECK(claimed.error().kind == ClaimError::Kind::AlreadyRunning);
     CHECK_FALSE(claimed.error().pid);
-    CHECK(probeDaemon(served.name).kind == DaemonProbe::Kind::Unreachable);
+    // The name is there, and nothing answers.
+    const auto reply = sendRequest(served.name, request::Ping{}, 100ms);
+    REQUIRE_FALSE(reply);
+    CHECK(reply.error().kind == PipeErrorKind::Other);
 
     name.reset();
     CHECK(claimPipe(served.name));
@@ -589,12 +595,18 @@ TEST_CASE("A second claim is refused with the pid of the process that serves") {
 TEST_CASE("A claim of a name whose holder does not answer is refused without a pid") {
     const std::string name = testing::testPipeName();
     const auto holder = takeName(name);
+    int probes = 0;
 
-    const auto claimed = claimPipe(name);
+    const auto claimed = claimPipe(name, [&](std::string_view asked) {
+        CHECK(asked == name);
+        ++probes;
+        return noAnswer(asked);
+    });
 
     REQUIRE_FALSE(claimed);
     CHECK(claimed.error().kind == ClaimError::Kind::AlreadyRunning);
     CHECK_FALSE(claimed.error().pid);
+    CHECK(probes == 1);  // the second try asks nobody
 }
 
 TEST_CASE("A claim of an invalid name is refused") {

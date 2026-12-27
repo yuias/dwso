@@ -56,6 +56,12 @@ std::chrono::milliseconds bounded(uint64_t count, std::chrono::milliseconds unit
 
 }  // namespace
 
+RequestTimeouts requestTimeouts(const Network& network, std::chrono::milliseconds stall) {
+    return {.connect = bounded(network.connect_timeout_secs, std::chrono::seconds(1)),
+            .request = bounded(network.request_timeout_secs, std::chrono::seconds(1)),
+            .stall = stall};
+}
+
 std::unique_ptr<Engine> Engine::start(EngineOptions options) {
     std::unique_ptr<Engine> engine(new Engine(std::move(options)));
     engine->thread_ = std::thread([started = engine.get()] { started->serve(); });
@@ -115,10 +121,7 @@ void Engine::serve() {
 
         const Config& config = loaded.config;
         HttpThread http(executor_);
-        Requests requests(http, ProxyRules(options_.proxy),
-                          {.connect = bounded(config.network.connect_timeout_secs, std::chrono::seconds(1)),
-                           .request = bounded(config.network.request_timeout_secs, std::chrono::seconds(1)),
-                           .stall = options_.stall_timeout});
+        Requests requests(http, ProxyRules(options_.proxy), requestTimeouts(config.network, options_.stall_timeout));
         WorkerThread files;
         DownloadAttempts attempts(requests, files);
         const uint32_t retries = config.download.retry_count;

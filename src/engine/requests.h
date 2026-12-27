@@ -43,8 +43,8 @@ struct RequestResult {
 // Used on the engine thread. It must outlive the coroutines that it returns.
 class Requests {
 public:
-    Requests(HttpThread& http, ProxyRules proxy, RequestTimeouts timeouts)
-        : http_(http), proxy_(std::move(proxy)), timeouts_(timeouts) {}
+    Requests(HttpThread& http, ProxyRules proxy, RequestTimeouts timeouts, MonotonicClock now = steadyNow)
+        : http_(http), proxy_(std::move(proxy)), timeouts_(timeouts), now_(std::move(now)) {}
 
     // `headers` are those of requestHeaders. Every answer counts as Answered, whatever its status.
     asio::awaitable<RequestResult> head(std::string url, std::vector<Header> headers);
@@ -65,6 +65,7 @@ private:
     HttpThread& http_;
     const ProxyRules proxy_;
     const RequestTimeouts timeouts_;
+    const MonotonicClock now_;  // of the request timeout
     ThreadCheck thread_;
 };
 
