@@ -89,6 +89,8 @@ catch_discover_tests(dwso_ui_tests)
 add_executable(dwso_engine_tests
     engine/download_file_test.cpp
     engine/http_thread_test.cpp
+    engine/part_plan_test.cpp
+    engine/response_test.cpp
     engine/task_runner_test.cpp
     engine/test_server.cpp
     engine/url_test.cpp
