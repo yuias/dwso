@@ -25,6 +25,7 @@ Environment dwsoEnvironment(const DwsoOptions& options) {
     environment[L"NO_PROXY"] = L"127.0.0.1";
     const std::u16string pipe = toUtf16(options.pipe);
     environment[L"DWSO_PIPE"] = std::wstring(pipe.begin(), pipe.end());
+    environment[L"DWSO_GUI_EXIT_AFTER_FRAMES"] = std::to_wstring(options.gui_frames);
     return environment;
 }
 
@@ -42,6 +43,8 @@ void checkDwsoStart(const DwsoOptions& options) {
         (validatePipeName(options.pipe) && !options.pipe.starts_with(R"(\\.\pipe\dwso-test-)"))) {
         refuse("DWSO_PIPE does not name a pipe of a test");
     }
+
+    if (options.gui_frames != 1 && options.gui_frames != 2) refuse("the frames of a window are 1 or 2");
 
     for (const std::wstring& argument : options.arguments) {
         if (argument == L"bridge") refuse("bridge changes the registry");

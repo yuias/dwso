@@ -34,6 +34,7 @@
 #include "cli/script_commands.h"
 #include "cli/streams.h"
 #include "cli/task_commands.h"
+#include "cli/window_mode.h"
 #include "cli/writer.h"
 #include "engine/engine.h"
 #include "log/app_log.h"
@@ -54,6 +55,8 @@ constexpr std::chrono::milliseconds kProgressPeriod(500);   // of `start --wait`
 constexpr std::chrono::milliseconds kFollowPeriod(100);     // of `logs -f`
 
 AppLog* g_log = nullptr;  // for onAbort, while there is one
+// Where wmain tells an exception. A start of the window sets it, which may have no console.
+ErrorSink g_sink = ErrorSink::Stderr;
 
 // An exception that leaves a thread ends the program through abort(). The terminate handler of the runtime is one for
 // each thread, so the signal of abort(), which is one for the process, is what sees the exception of every thread.
@@ -136,6 +139,18 @@ int runHeadless(const ConfigDir& dir, AppLog& log) {
                       .io = standardStreams()});
 }
 
+int runTheWindow(const ConfigDir& dir, AppLog& log) {
+    WindowsControlPipe pipe;
+    return runWindow({.engine = engineOptions(dir),
+                      .pipe_name = pipeName(dir, pipeOverride()),
+                      .pipe = pipe,
+                      .take_writer_lock = writerLockOf(dir),
+                      .version = std::string(programVersion()),
+                      .pid = GetCurrentProcessId(),
+                      .log = log,
+                      .sink = g_sink});
+}
+
 DaemonLink linkTo(const std::string& pipe) {
     return {.probe = [pipe] { return probeDaemon(pipe); },
             .send =
@@ -204,9 +219,9 @@ int runOne(const Command& command, const ConfigDir& dir, AppLog& log) {
 int run(const Arguments& arguments, const ConfigDir& dir, AppLog& log) {
     if (arguments.command) return runOne(*arguments.command, dir, log);
     if (arguments.global.headless) return runHeadless(dir, log);
-    const std::string_view mode = arguments.global.tui ? "the terminal interface" : "the window";
+    if (!arguments.global.tui) return runTheWindow(dir, log);
     return failed(standardStreams(),
-                  {.message = std::format("{} is not available in this version yet; run dwso --headless", mode)});
+                  {.message = "the terminal interface is not available in this version yet; run dwso --headless"});
 }
 
 int start(std::vector<std::string> command_line) {
@@ -218,11 +233,16 @@ int start(std::vector<std::string> command_line) {
         return arguments.error().code;
     }
 
+    // The window can be started without a console, where standard error is lost. Asked before anything is done that
+    // could fail.
+    const bool window = !arguments->command && !arguments->global.headless && !arguments->global.tui;
+    if (window) g_sink = errorSink(stdioFacts());
+
     const auto& config = arguments->global.config;
     const auto dir =
             resolveConfigDir(processConfigDirLookup(config ? std::optional(pathFromText(*config)) : std::nullopt));
     if (!dir) {
-        writeError(std::format("dwso: find the config directory: {}\n", dir.error().message));
+        showError(g_sink, std::format("dwso: find the config directory: {}", dir.error().message));
         return exit_code::kError;
     }
 
@@ -254,7 +274,7 @@ int wmain(int argc, wchar_t** argv) {
         }
         return dwso::start(std::move(command_line));
     } catch (const std::exception& exception) {
-        dwso::writeError(std::format("dwso: {}\n", exception.what()));
+        dwso::showError(dwso::g_sink, std::format("dwso: {}", exception.what()));
         return dwso::exit_code::kError;
     }
 }

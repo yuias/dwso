@@ -1,39 +1,21 @@
 #ifndef DWSO_CLI_DAEMON_H_
 #define DWSO_CLI_DAEMON_H_
 
-#include <asio/any_io_executor.hpp>
-#include <asio/awaitable.hpp>
-#include <chrono>
 #include <cstdint>
 #include <expected>
 #include <functional>
 #include <string>
-#include <string_view>
 
 #include "base/error.h"
+#include "cli/hosted_engine.h"
 #include "cli/streams.h"
 #include "cli/writer.h"
 #include "engine/engine.h"
 #include "log/app_log.h"
-#include "platform/windows/pipe_server.h"
 
 // `dwso --headless`: runs the downloads of one config directory and serves its control pipe.
 
 namespace dwso {
-
-// The control pipe as the daemon uses it. The functions are called in the order in which they are listed.
-class ControlPipe {
-public:
-    virtual ~ControlPipe() = default;
-    // Takes the name, so that no other dwso serves this config directory.
-    virtual std::expected<void, ClaimError> claim(std::string_view name) = 0;
-    // On the engine thread. Serves at once.
-    virtual void serve(const asio::any_io_executor& engine, PipeHandlers handlers) = 0;
-    // On the engine thread, and also after a serve() that failed. Ends the serving; the name stays taken.
-    virtual asio::awaitable<void> stop(std::chrono::milliseconds limit) = 0;
-    // Gives the name up.
-    virtual void release() = 0;
-};
 
 struct DaemonContext {
     EngineOptions engine;  // runDaemon sets auto_start and what writes to the log

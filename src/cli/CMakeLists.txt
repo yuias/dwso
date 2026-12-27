@@ -4,6 +4,7 @@ add_library(dwso_cli STATIC
     daemon.cpp
     engine_access.cpp
     file_commands.cpp
+    hosted_engine.cpp
     log_commands.cpp
     report.cpp
     report_json.cpp
@@ -27,3 +28,8 @@ add_custom_target(dwso_git_hash
 add_dependencies(dwso_cli dwso_git_hash)
 target_include_directories(dwso_cli PRIVATE "${CMAKE_BINARY_DIR}/generated")
 dwso_configure_target(dwso_cli)
+
+# A library of its own, so that the commands and their tests are not linked with what draws a window.
+add_library(dwso_window_mode STATIC window_mode.cpp)
+target_link_libraries(dwso_window_mode PUBLIC dwso_cli PRIVATE dwso_session dwso_shell WIL::WIL)
+dwso_configure_target(dwso_window_mode)

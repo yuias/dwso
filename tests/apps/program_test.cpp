@@ -2,18 +2,21 @@
 
 #include <algorithm>
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 #include <filesystem>
 #include <fstream>
 #include <stdexcept>
 #include <string>
+#include <string_view>
 #include <vector>
 
+#include "apps/daemon_setup.h"
 #include "support/bridge_process.h"
 #include "support/dwso_process.h"
 #include "support/pipe_server.h"
 #include "support/temp_dir.h"
 
-// dwso.exe: how it starts, and what of its command line reaches the log.
+// dwso.exe: how it starts, its window, which is never shown, and what of its command line reaches the log.
 
 namespace dwso {
 namespace {
@@ -48,6 +51,12 @@ struct Setup {
             for (std::string line; std::getline(file, line);) lines.push_back(line);
         }
         return lines;
+    }
+
+    // Whether a line of the log has exactly this message.
+    bool logged(std::string_view message) const {
+        const std::string field = "\"msg\":\"" + std::string(message) + "\"";
+        return std::ranges::any_of(logLines(), [&field](const std::string& line) { return line.contains(field); });
     }
 };
 
@@ -84,6 +93,7 @@ TEST_CASE("dwso is not started outside the rules of the tests") {
                                                 {L"list", L"--config=x"}}) {
         refused([&](testing::DwsoOptions& options) { options.arguments = arguments; });
     }
+    refused([](testing::DwsoOptions& options) { options.gui_frames = 0; });
     // The same with nothing changed gets as far as the program that is not there.
     CHECK_THROWS_AS(testing::startDwso(allowed), std::system_error);
 }
@@ -100,6 +110,7 @@ TEST_CASE("The variables of dwso and of proxies of the test process do not reach
     CHECK_FALSE(environment.contains(L"HTTP_PROXY"));
     CHECK_FALSE(environment.contains(L"HTTPS_PROXY"));
     CHECK(environment.at(L"NO_PROXY") == L"127.0.0.1");
+    CHECK(environment.at(L"DWSO_GUI_EXIT_AFTER_FRAMES") == L"1");
 }
 
 TEST_CASE("The version names the program and the commit, and creates nothing") {
@@ -112,14 +123,66 @@ TEST_CASE("The version names the program and the commit, and creates nothing") {
     CHECK_FALSE(fs::exists(setup.config / "logs"));
 }
 
-TEST_CASE("The terminal interface and the window are said to be missing") {
+TEST_CASE("The terminal interface is said to be missing") {
     const Setup setup;
     const testing::DwsoRun tui = setup.run({L"--tui"});
     CHECK(tui.code == 1u);
     CHECK(tui.errors == "Error: the terminal interface is not available in this version yet; run dwso --headless\n");
-    const testing::DwsoRun window = setup.run({});
-    CHECK(window.code == 1u);
-    CHECK(window.errors == "Error: the window is not available in this version yet; run dwso --headless\n");
+}
+
+TEST_CASE("dwso without arguments draws the first frame of its window and ends with 0") {
+    const Setup setup;
+
+    const testing::DwsoRun run = setup.run({});
+
+    INFO(run.errors);
+    CHECK(run.code == 0u);
+    CHECK(setup.logged("console detached"));
+    CHECK(setup.logged("first frame drawn"));
+}
+
+TEST_CASE("A second dwso beside a daemon ends with 4 without a window") {
+    const testing::DaemonSetup setup;
+    const auto daemon = setup.startDaemon();
+
+    const testing::DwsoRun second = setup.run({});
+
+    CHECK(second.code == 4u);
+    CHECK(second.errors.contains("dwso is already running (pid "));
+    CHECK_FALSE(setup.logged().contains("first frame drawn"));
+    setup.ask<response::Ok>(request::Shutdown{});
+    CHECK(daemon->wait() == 0u);
+}
+
+TEST_CASE("A broken file ends dwso with 1 and its name, before any window exists") {
+    const std::string file = GENERATE("config.toml", "queue.json");
+    const Setup setup;
+    std::ofstream(setup.config / file) << "{ not valid";
+
+    const testing::DwsoRun run = setup.run({L"-v"});
+
+    CHECK(run.code == 1u);
+    CHECK(run.errors.contains(file));
+    CHECK_FALSE(setup.logged("console detached"));
+    CHECK_FALSE(setup.logged("first frame drawn"));
+}
+
+TEST_CASE("A window that stays answers on its pipe, and closes and saves on a shutdown request") {
+    const testing::DaemonSetup setup;
+    testing::DwsoOptions options = setup.options({});
+    options.gui_frames = 2;
+    const auto window = testing::startDwso(options);
+    window->closeInput();
+    // It prints nothing. The line is written once the window exists and the pipe is served.
+    REQUIRE(testing::waitUntil([&setup] { return setup.logged().contains("first frame drawn"); }));
+    setup.add("http://127.0.0.1:9/file.bin");
+
+    setup.ask<response::Ok>(request::Shutdown{});
+
+    CHECK(window->wait() == 0u);
+    CHECK(window->errorOutput().empty());
+    CHECK(setup.queue().size() == 1);
+    CHECK(setup.logged().contains("window closed"));
 }
 
 TEST_CASE("Arguments with Japanese and quotes arrive as they are typed") {

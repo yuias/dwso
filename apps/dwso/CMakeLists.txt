@@ -1,4 +1,9 @@
 # The manifest keeps Windows from opening a console window for a start from a shortcut.
 add_executable(dwso main.cpp dwso.manifest)
-target_link_libraries(dwso PRIVATE dwso_cli dwso_log dwso_platform WIL::WIL)
+target_link_libraries(dwso PRIVATE dwso_cli dwso_window_mode dwso_log dwso_platform WIL::WIL delayimp)
+# Only the window needs these, so they are loaded when it first calls them: the commands and the daemon start without
+# them.
+foreach(dll IN ITEMS d2d1 d3d11 dwmapi dwrite icu imm32 user32)
+    target_link_options(dwso PRIVATE "LINKER:/DELAYLOAD:${dll}.dll")
+endforeach()
 dwso_configure_target(dwso)

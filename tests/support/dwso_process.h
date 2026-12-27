@@ -22,15 +22,20 @@ struct DwsoOptions {
     std::filesystem::path config;           // given as --config
     std::string pipe;                       // DWSO_PIPE
     std::vector<std::wstring> arguments{};  // after those
+    // DWSO_GUI_EXIT_AFTER_FRAMES, set for every start, so that no test can show a window: 1 ends a window after its
+    // first frame, 2 keeps it until it is told to end.
+    int gui_frames = 1;
     std::chrono::milliseconds limit = std::chrono::seconds(30);
 };
 
-// The environment of this process without its variables of dwso and of proxies, with DWSO_PIPE and NO_PROXY.
+// The environment of this process without its variables of dwso and of proxies, with DWSO_PIPE, NO_PROXY and the frames
+// after which a window ends.
 Environment dwsoEnvironment(const DwsoOptions& options);
 
 // Throws std::invalid_argument unless: the config directory lies in test-work of the build and holds a config.toml, so
 // that no default of the user is used; DWSO_PIPE is a name of testPipeName, or one that no pipe can have; and the
-// arguments name no other config directory and do not contain `bridge`, which changes the registry.
+// arguments name no other config directory and do not contain `bridge`, which changes the registry; and the frames of
+// a window are 1 or 2.
 void checkDwsoStart(const DwsoOptions& options);
 
 // Checks as above, then starts the program in the parent of the config directory.

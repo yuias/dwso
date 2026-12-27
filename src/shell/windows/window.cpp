@@ -197,7 +197,7 @@ void Window::deliverEvents() {
         wake_posted_ = false;
     }
     // One at a time, so that a handler that runs a message loop, which delivers again, keeps their order.
-    while (on_event_) {
+    while (on_event_ && failure_.empty()) {
         std::optional<UiEvent> event;
         {
             const std::scoped_lock lock(mutex_);
@@ -276,11 +276,29 @@ LRESULT CALLBACK Window::procedure(HWND window, UINT message, WPARAM wparam, LPA
     }
     auto* const self = reinterpret_cast<Window*>(::GetWindowLongPtrW(window, GWLP_USERDATA));
     if (self == nullptr) return ::DefWindowProcW(window, message, wparam, lparam);
-    return self->onMessage(message, wparam, lparam);
+    // An exception must not leave a window procedure.
+    try {
+        return self->onMessage(message, wparam, lparam);
+    } catch (const std::exception& error) {
+        self->fail(error.what());
+    } catch (...) {
+        self->fail("an exception of an unknown type");
+    }
+    return 0;
+}
+
+void Window::fail(const char* why) {
+    if (failure_.empty()) failure_ = why;
+    closeWindow();
 }
 
 LRESULT Window::onMessage(UINT message, WPARAM wparam, LPARAM lparam) {
     const HWND window = window_;
+    // After a failure the screen is left alone, because what threw can be half done. Only the end of the window is
+    // still handled.
+    if (!failure_.empty() && message != kCloseMessage && message != WM_DESTROY && message != WM_NCDESTROY) {
+        return ::DefWindowProcW(window, message, wparam, lparam);
+    }
     switch (message) {
         case WM_PAINT: paint(); return 0;
         case WM_ERASEBKGND: return 1;  // paint draws every pixel
@@ -646,8 +664,7 @@ void Window::drawNow() {
                       canvas_.reset();
                   });
     } catch (const std::exception& error) {
-        failure_ = error.what();
-        closeWindow();
+        fail(error.what());
         return;
     }
     syncInput();

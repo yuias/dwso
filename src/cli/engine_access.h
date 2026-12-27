@@ -40,6 +40,9 @@ auto callEngine(Engine& engine, Operation operation) {
     return result.get();
 }
 
+// The level of the log for a line of the engine.
+LogSeverity severityOf(LogLevel level);
+
 // Makes the engine write its messages and each completed download into the log.
 void writeToLog(EngineOptions& options, AppLog& log);
 

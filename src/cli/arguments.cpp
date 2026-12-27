@@ -150,7 +150,7 @@ CommandLine::CommandLine() {
 
     Node& top = node(
             nullptr, "dwso",
-            "Classic-style download manager. Without a subcommand it opens the window, which this version does not have yet; --tui opens the terminal interface, which it does not have yet either, and --headless runs the daemon.");
+            "Classic-style download manager. Without a subcommand it opens the window; --tui opens the terminal interface, which this version does not have yet, and --headless runs the daemon.");
     addHelp(top);
     addDownloadCommands();
     addSettingsCommands();

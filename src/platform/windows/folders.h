@@ -7,7 +7,8 @@
 
 #include "base/paths.h"
 
-// What this process gets from Windows: its environment, its own path and the known folders of its user.
+// What this process gets from Windows: its environment, its own path, the known folders of its user and the file
+// manager.
 
 namespace dwso {
 
@@ -20,6 +21,10 @@ std::optional<std::filesystem::path> homeFolder();
 std::optional<std::filesystem::path> userConfigFolder();  // roaming application data
 std::optional<std::filesystem::path> localDataFolder();   // local application data
 std::optional<std::filesystem::path> downloadsFolder();
+
+// Shows the folder in the file manager; false when Windows refuses. COM is initialised for the call and left again, so
+// the thread must not have joined the multithreaded apartment.
+bool openFolder(const std::filesystem::path& folder);
 
 // Where downloads go when the configuration names no directory.
 std::filesystem::path defaultDownloadDirectory();

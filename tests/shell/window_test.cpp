@@ -80,6 +80,7 @@ public:
     std::vector<KeyEvent> keys;
     int close_requests = 0;
     std::function<void()> on_draw;
+    std::function<void()> on_key;
     TitleZones zones;
     ShellState shell;
     int font_changes = 0;
@@ -105,6 +106,7 @@ public:
     }
     void wheel(const WheelEvent& event) override { wheels.push_back(event); }
     bool keyDown(const KeyEvent& event) override {
+        if (on_key) on_key();
         keys.push_back(event);
         return FieldsScreen::keyDown(event);
     }
@@ -602,6 +604,15 @@ TEST_CASE("The screen is asked to close, and the window goes once it agrees") {
     Fixture f;
     f.send(WM_CLOSE);
     CHECK(f.screen.close_requests == 1);
+    Fixture::pump();
+    CHECK(f.window.hwnd() == nullptr);
+}
+
+TEST_CASE("An exception while a message is handled closes the window and is kept") {
+    Fixture f;
+    f.screen.on_key = [] { throw std::runtime_error("broken"); };
+    f.send(WM_KEYDOWN, VK_LEFT);
+    CHECK(f.window.failure() == "broken");
     Fixture::pump();
     CHECK(f.window.hwnd() == nullptr);
 }

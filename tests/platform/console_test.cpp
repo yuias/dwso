@@ -43,6 +43,36 @@ TEST_CASE("A missing standard handle is no error") {
     CHECK(writeText(INVALID_HANDLE_VALUE, "line\n"));
 }
 
+TEST_CASE("The error of a start goes to standard error where that is a pipe") {
+    CHECK(errorSink({.stderr_valid = true, .console_processes = 1, .console_window = true}) == ErrorSink::Stderr);
+}
+
+TEST_CASE("The error of a start goes to standard error in the console of a shell") {
+    CHECK(errorSink(
+                  {.stderr_valid = true, .stderr_is_console = true, .console_processes = 2, .console_window = true}) ==
+          ErrorSink::Stderr);
+}
+
+TEST_CASE("The error of a start goes to a message box in a console of the process's own") {
+    CHECK(errorSink(
+                  {.stderr_valid = true, .stderr_is_console = true, .console_processes = 1, .console_window = true}) ==
+          ErrorSink::MessageBox);
+}
+
+TEST_CASE("The error of a start goes to standard error in a console without a window") {
+    CHECK(errorSink({.stderr_valid = true, .stderr_is_console = true, .console_processes = 1}) == ErrorSink::Stderr);
+}
+
+TEST_CASE("The error of a start goes to a message box without a console and standard error") {
+    CHECK(errorSink({}) == ErrorSink::MessageBox);
+}
+
+TEST_CASE("Without its console a process keeps a standard error that leads elsewhere") {
+    CHECK(sinkWithoutConsole({.stderr_valid = true, .console_processes = 2}) == ErrorSink::Stderr);
+    CHECK(sinkWithoutConsole({.stderr_valid = true, .stderr_is_console = true, .console_processes = 2}) ==
+          ErrorSink::MessageBox);
+}
+
 TEST_CASE("The stop event is set by another thread") {
     StopEvent stop;
     CHECK_FALSE(stop.waitFor(std::chrono::milliseconds(0)));

@@ -53,8 +53,8 @@ void drawFrame(const std::function<FrameResult()>& draw, const std::function<voi
 enum class Caption { Windows, Own };
 
 // A window that shows a Screen: it passes it the pointer, the keys and the input method, and draws it. Use it from the
-// thread that made it, except post(). An exception while a message is handled ends the program; one while a frame is
-// drawn closes the window and is kept in failure().
+// thread that made it, except post(). An exception while a message is handled or a frame is drawn closes the window and
+// is kept in failure(), so that the program can end as it does after a close.
 class Window final : public WindowHost {
 public:
     // The size of the client area is in units of 1/96 inch. The window is not shown, and has nothing to show until a
@@ -78,7 +78,7 @@ public:
     void place(std::optional<SIZE> saved);
     // Draws a frame now, also into a window that is not shown. A window that is shown draws when Windows asks for it.
     void drawNow();
-    // Why a frame could not be drawn; empty while all is well. The window closes itself then.
+    // Why the window failed; empty while all is well. The window closes itself then.
     const std::string& failure() const { return failure_; }
 
     TextSystem& textSystem() override { return text_; }
@@ -96,6 +96,7 @@ public:
 private:
     static LRESULT CALLBACK procedure(HWND window, UINT message, WPARAM wparam, LPARAM lparam) noexcept;
     LRESULT onMessage(UINT message, WPARAM wparam, LPARAM lparam);
+    void fail(const char* why);
     bool onKey(WPARAM key, LPARAM lparam);
     void onCharacter(char16_t unit);
     void onComposition(TextField& field, LPARAM flags);

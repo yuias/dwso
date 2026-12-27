@@ -2,6 +2,8 @@
 
 #include <windows.h>
 
+#include <objbase.h>
+#include <shellapi.h>
 #include <shlobj.h>
 #include <wil/resource.h>
 
@@ -57,6 +59,24 @@ std::optional<std::filesystem::path> userConfigFolder() { return knownFolder(FOL
 std::optional<std::filesystem::path> localDataFolder() { return knownFolder(FOLDERID_LocalAppData); }
 
 std::optional<std::filesystem::path> downloadsFolder() { return knownFolder(FOLDERID_Downloads); }
+
+bool openFolder(const std::filesystem::path& folder) {
+    // The shell can hand the request to an extension that is a COM object.
+    if (FAILED(CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE))) return false;
+    const auto leave = wil::scope_exit([] { CoUninitialize(); });
+    // With a separator at the end it can only be the directory, and not a program beside it that has its name and an
+    // extension.
+    std::filesystem::path directory = folder / "";
+    directory.make_preferred();
+    SHELLEXECUTEINFOW info{};
+    info.cbSize = sizeof(info);
+    // The thread has no message loop, so the call must not return before it is done. The caller tells of a failure.
+    info.fMask = SEE_MASK_NOASYNC | SEE_MASK_FLAG_NO_UI;
+    info.lpVerb = L"explore";
+    info.lpFile = directory.c_str();
+    info.nShow = SW_SHOWNORMAL;
+    return ShellExecuteExW(&info) != FALSE;
+}
 
 std::filesystem::path defaultDownloadDirectory() {
     if (auto downloads = downloadsFolder()) return std::move(*downloads);

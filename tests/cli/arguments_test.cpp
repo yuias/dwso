@@ -298,7 +298,7 @@ TEST_CASE("The help names the window, the terminal interface and the daemon") {
     const ParseExit help = exitOf("--help");
     CHECK(help.code == 0);
     CHECK(help.error.empty());
-    CHECK(help.output.substr(0, help.output.find('\n')).contains("opens the window, which this version does not have"));
+    CHECK(help.output.substr(0, help.output.find('\n')).contains("opens the window;"));
     CHECK(help.output.contains("--tui"));
     CHECK(help.output.contains("--headless"));
     CHECK_FALSE(help.output.contains("--gui"));

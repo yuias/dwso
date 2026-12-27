@@ -1,0 +1,226 @@
+#include "cli/window_mode.h"
+
+#include <windows.h>
+
+#include <objbase.h>
+#include <wil/resource.h>
+#include <wil/result.h>
+
+#include <algorithm>
+#include <exception>
+#include <format>
+#include <mutex>
+#include <optional>
+#include <string>
+#include <string_view>
+#include <utility>
+#include <variant>
+
+#include "cli/engine_access.h"
+#include "cli/error.h"
+#include "contract/event.h"
+#include "contract/intent.h"
+#include "platform/windows/folders.h"
+#include "session/controller.h"
+#include "shell/windows/clipboard.h"
+#include "shell/windows/d2d_canvas.h"
+#include "shell/windows/system_look.h"
+#include "shell/windows/window.h"
+#include "ui/look_tokens.h"
+#include "ui/main_window.h"
+
+namespace dwso {
+namespace {
+
+// How many frames a window that is not shown draws; nothing without the variable, when the window is shown.
+std::expected<std::optional<uint32_t>, Error> frameLimit() {
+    const std::optional<std::wstring> value = environmentVariable(L"DWSO_GUI_EXIT_AFTER_FRAMES");
+    if (!value) return std::optional<uint32_t>();
+    uint32_t frames = 0;
+    for (const wchar_t digit : *value) {
+        if (digit < L'0' || digit > L'9') return std::unexpected(Error{"DWSO_GUI_EXIT_AFTER_FRAMES is not a number"});
+        // All that are above one mean the same.
+        frames = std::min<uint32_t>(frames * 10 + static_cast<uint32_t>(digit - L'0'), 1000);
+    }
+    if (value->empty()) return std::unexpected(Error{"DWSO_GUI_EXIT_AFTER_FRAMES is not a number"});
+    return frames;
+}
+
+// Passes the request of a client of the pipe to end on to the window. The pipe is served from before the window is made
+// until after it is gone, and a request that comes before it must not be lost.
+class QuitRelay {
+public:
+    // From the engine thread.
+    void request() {
+        const std::scoped_lock lock(mutex_);
+        requested_ = true;
+        if (window_ != nullptr) window_->post(ui_event::Quit{});
+    }
+
+    // The window that is told, also of a request that has come already; null before the window is destroyed.
+    void attach(Window* window) {
+        const std::scoped_lock lock(mutex_);
+        window_ = window;
+        if (window_ != nullptr && requested_) window_->post(ui_event::Quit{});
+    }
+
+private:
+    std::mutex mutex_;
+    Window* window_ = nullptr;
+    bool requested_ = false;
+};
+
+// Handles messages until `done` holds or the window is destroyed.
+template <class Done>
+void handleMessages(const Window& window, Done done) {
+    MSG message{};
+    while (window.hwnd() != nullptr && !done()) {
+        const BOOL got = ::GetMessageW(&message, nullptr, 0, 0);
+        THROW_LAST_ERROR_IF(got == -1);
+        if (got == 0) return;  // WM_QUIT
+        ::TranslateMessage(&message);
+        ::DispatchMessageW(&message);
+    }
+}
+
+struct WindowRun {
+    Engine& engine;
+    const ConfigDir& config_dir;
+    AppLog& log;
+    std::optional<uint32_t> frames;
+    QuitRelay& quit;
+    std::string& selected_folder;  // of the engine thread
+    ErrorSink& sink;
+};
+
+// The window from its making to its closing; the controller has stopped when this returns. Gives why the window failed,
+// if it did.
+std::optional<std::string> showWindow(const WindowRun& run) {
+    // Declared first, so that it outlives every COM object.
+    const auto com = wil::CoInitializeEx(COINIT_APARTMENTTHREADED);
+
+    Controller* controller = nullptr;  // what the window sends to, once there is one
+    WindowServices services;
+    services.send = [&controller](Intent intent) {
+        if (controller != nullptr) controller->send(std::move(intent));
+    };
+    services.read_urls = readClipboardUrls;
+    services.system_dark = systemUsesDark;
+    const tokens::Sizes& sizes = tokens::kComfortable;
+    Window window(L"dwso", {.cx = static_cast<LONG>(sizes.page_width), .cy = static_cast<LONG>(sizes.page_height)},
+                  Renderer::Software, std::move(services), Caption::Own);
+    run.sink = detachConsole();
+    run.log.write(LogSeverity::Info, "console detached");
+
+    MainWindow screen(window, systemUsesDark());
+    window.attach(screen);
+    bool has_snapshot = false;
+    window.setOnEvent([&screen, &has_snapshot](const UiEvent& event) {
+        screen.onEvent(event);
+        has_snapshot = has_snapshot || std::holds_alternative<ui_event::SnapshotChanged>(event);
+    });
+    window.place(std::nullopt);
+    run.quit.attach(&window);
+    const auto leave = wil::scope_exit([&run] { run.quit.attach(nullptr); });
+
+    // After the window, so that it stops while the window can still be given its events.
+    Controller running(
+            run.engine,
+            {.config_dir = run.config_dir,
+             .sink = [&window](UiEvent event) { window.post(std::move(event)); },
+             .select_folder = [&selected = run.selected_folder](const std::string& folder) { selected = folder; },
+             .open_folder = openFolder,
+             .log = [&log = run.log](LogLevel level,
+                                     const std::string& message) { log.write(severityOf(level), message); }});
+    controller = &running;
+
+    // The first frame has the downloads, so that the window neither opens empty nor changes its theme at once.
+    handleMessages(window, [&has_snapshot] { return has_snapshot; });
+    window.drawNow();
+    if (window.hwnd() != nullptr && window.failure().empty()) {
+        run.log.write(LogSeverity::Info, "first frame drawn");
+        if (!run.frames) {
+            ::ShowWindow(window.hwnd(), SW_SHOWDEFAULT);
+        } else if (*run.frames <= 1) {
+            window.closeWindow();
+        }
+    }
+    handleMessages(window, [] { return false; });
+
+    if (!window.failure().empty()) return window.failure();
+    return std::nullopt;
+}
+
+}  // namespace
+
+int runWindow(WindowModeContext context) {
+    ErrorSink sink = context.sink;
+    try {
+        const std::expected<std::optional<uint32_t>, Error> frames = frameLimit();
+        if (!frames) {
+            showError(sink, "Error: " + frames.error().message);
+            return exit_code::kError;
+        }
+
+        // Both are used by the handlers of the pipe, so they live until the engine has ended.
+        QuitRelay quit;
+        std::string selected_folder;
+        std::optional<std::string> failure;
+        std::optional<std::string> unsaved;
+
+        context.engine.auto_start = false;  // the window does not start interrupted downloads
+        context.engine.run_scripts = true;
+        const ConfigDir dir = context.engine.config_dir;
+        const std::expected<int, CliError> code =
+                runHosted({.engine = std::move(context.engine),
+                           .pipe_name = std::move(context.pipe_name),
+                           .pipe = context.pipe,
+                           .take_writer_lock = std::move(context.take_writer_lock),
+                           .request_stop = [&quit] { quit.request(); },
+                           .version = std::move(context.version),
+                           .pid = context.pid,
+                           .log = context.log,
+                           // Nothing is written to them: a file that did not load ends the start.
+                           .io = {.out = [](std::string_view /*text*/) {},
+                                  .err = [](std::string_view text) { writeError(text); }},
+                           .refuse_broken_files = true,
+                           .default_folder = [&selected_folder] { return selected_folder; },
+                           .ended =
+                                   [&context, &unsaved](const std::optional<std::string>& save_error) {
+                                       unsaved = save_error;
+                                       if (save_error) return exit_code::kError;
+                                       context.log.write(LogSeverity::Info, "window closed");
+                                       return exit_code::kSuccess;
+                                   }},
+                          [&](Engine& engine) {
+                              try {
+                                  failure = showWindow({.engine = engine,
+                                                        .config_dir = dir,
+                                                        .log = context.log,
+                                                        .frames = *frames,
+                                                        .quit = quit,
+                                                        .selected_folder = selected_folder,
+                                                        .sink = sink});
+                              } catch (const std::exception& error) {
+                                  // Kept, so that the engine ends as it does after a window that was closed.
+                                  failure = error.what();
+                              }
+                          });
+        if (!code) {
+            showError(sink, "Error: " + code.error().message);
+            return code.error().code;
+        }
+        // Told only now: a message box would otherwise hold back the last save until it is closed.
+        if (failure) {
+            context.log.write(LogSeverity::Error, "the window failed: " + *failure);
+            showError(sink, "dwso: the window failed: " + *failure);
+        }
+        if (unsaved) showError(sink, "Error: failed to save the queue: " + *unsaved);
+        return failure ? exit_code::kError : *code;
+    } catch (const std::exception& error) {
+        showError(sink, std::format("dwso: {}", error.what()));
+        return exit_code::kError;
+    }
+}
+
+}  // namespace dwso

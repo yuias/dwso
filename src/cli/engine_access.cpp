@@ -9,13 +9,13 @@
 
 namespace dwso {
 
+LogSeverity severityOf(LogLevel level) {
+    if (level == LogLevel::Error) return LogSeverity::Error;
+    return level == LogLevel::Warn ? LogSeverity::Warn : LogSeverity::Info;
+}
+
 void writeToLog(EngineOptions& options, AppLog& log) {
-    options.log = [&log](LogLevel level, const std::string& message) {
-        const LogSeverity severity = level == LogLevel::Error  ? LogSeverity::Error
-                                     : level == LogLevel::Warn ? LogSeverity::Warn
-                                                               : LogSeverity::Info;
-        log.write(severity, message);
-    };
+    options.log = [&log](LogLevel level, const std::string& message) { log.write(severityOf(level), message); };
     options.on_event = [&log](const Downloads& downloads, const DownloadEvent& event) {
         if (event.kind != DownloadEvent::Kind::Completed) return;
         if (const DownloadTask* task = downloads.historyTask(event.id)) {
