@@ -17,6 +17,7 @@
 #include <utility>
 
 #include "base/utf.h"
+#include "shell/windows/drop_target.h"
 #include "shell/windows/system_look.h"
 #include "shell/windows/title_bar.h"
 #include "ui/look_tokens.h"
@@ -265,6 +266,37 @@ std::expected<void, std::string> Window::setDrawing(Drawing drawing) {
         requestRedraw();
     }
     renderer_ = wanted;
+    return {};
+}
+
+std::expected<void, std::string> Window::acceptDrops() {
+    if (window_ == nullptr || takes_drops_) return {};
+    // The screen is left alone after a failure, as in onMessage().
+    const auto usable = [this] { return screen_ != nullptr && failure_.empty(); };
+    DropHooks hooks;
+    hooks.accepts = [this, usable] { return usable() && screen_->acceptsDrop(); };
+    hooks.over = [this, usable](POINT at) {
+        if (!usable()) return;
+        screen_->dragOver(fromScreen(at));
+        afterScreen();
+    };
+    hooks.leave = [this, usable] {
+        if (!usable()) return;
+        screen_->dragLeave();
+        afterScreen();
+    };
+    hooks.drop = [this, usable](POINT at, DroppedData data) {
+        if (!usable()) return;
+        screen_->drop(fromScreen(at), std::move(data));
+        afterScreen();
+    };
+    hooks.failed = [this](const char* why) { fail(why); };
+    // Windows keeps its own reference to the target until it is revoked.
+    const wil::com_ptr<IDropTarget> target = makeDropTarget(std::move(hooks));
+    if (const HRESULT result = services_.register_drop(window_, target.get()); FAILED(result)) {
+        return std::unexpected(reasonOf(result));
+    }
+    takes_drops_ = true;
     return {};
 }
 
@@ -567,6 +599,8 @@ LRESULT Window::onMessage(UINT message, WPARAM wparam, LPARAM lparam) {
         case kCloseMessage: ::DestroyWindow(window); return 0;
         case kEventsMessage: deliverEvents(); return 0;
         case WM_DESTROY: {
+            // While the window still exists.
+            if (std::exchange(takes_drops_, false)) services_.revoke_drop(window);
             {
                 const std::scoped_lock lock(mutex_);
                 post_to_ = nullptr;
@@ -852,6 +886,11 @@ void Window::placeCandidateWindow() {
     if (window_ == nullptr || field == nullptr || !field->composing()) return;
     candidate_ = toPixels(field->compositionRect());
     input_->setPosition(candidate_);
+}
+
+Point Window::fromScreen(POINT pixel) const {
+    ::ScreenToClient(window_, &pixel);
+    return toUnits(pixel);
 }
 
 Point Window::toUnits(POINT pixel) const {

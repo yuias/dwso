@@ -3,6 +3,7 @@
 
 #include <chrono>
 #include <expected>
+#include <optional>
 #include <string_view>
 
 #include "contract/intent.h"
@@ -20,13 +21,19 @@ public:
     virtual bool open() = 0;
     // The text up to its terminator; empty when the clipboard has none. Valid until close().
     virtual std::u16string_view text() = 0;
+    // What the clipboard holds as `CF_HTML`, with its header; empty when it has none. Valid until close().
+    virtual std::string_view html() = 0;
     virtual void close() = 0;
     virtual std::chrono::steady_clock::time_point now() = 0;
     virtual void wait(std::chrono::milliseconds time) = 0;
 };
 
-// The text of the clipboard. A clipboard that another program holds is tried again for 100 ms; a text above 1 MiB is
-// not a few links and is refused.
+// The fragment that the header of `CF_HTML` data names by the offsets of `StartFragment` and `EndFragment`; nothing
+// when the header does not fit the data.
+std::optional<std::string_view> htmlFragment(std::string_view data);
+
+// The text of the clipboard and the fragment of its HTML. A clipboard that another program holds is tried again for
+// 100 ms; a text above 1 MiB is not a few links and is refused, and HTML above that is left out.
 std::expected<UrlInput, ClipboardError> readPaste(ClipboardReader& clipboard);
 
 // From the clipboard of Windows.

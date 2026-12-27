@@ -17,19 +17,19 @@
 
 namespace dwso {
 
-// What one drop offered, as raw bytes of the formats of the wire, and the files that it listed. A format that was not
-// offered, or was larger than what is taken, is empty.
+// What one drop offered, as the text of its formats in UTF-8, and the files that it listed. A format that was not
+// offered, held no text, or was larger than what is taken, is nothing.
 struct DroppedData {
-    std::optional<std::string> url_w{};          // `UniformResourceLocatorW`: UTF-16LE
-    std::optional<std::string> moz_url{};        // `text/x-moz-url`: UTF-16LE, the URL on the first line
-    std::optional<std::string> text_w{};         // `CF_UNICODETEXT`: UTF-16LE
-    std::optional<std::string> url_a{};          // `UniformResourceLocator`: bytes of the code page of Windows
+    std::optional<std::string> url{};            // `UniformResourceLocatorW`
+    std::optional<std::string> moz_url{};        // `text/x-moz-url`: the URL on the first line
+    std::optional<std::string> text{};           // `CF_UNICODETEXT`, or `CF_TEXT` without it
+    std::optional<std::string> url_narrow{};     // `UniformResourceLocator`
     std::vector<std::filesystem::path> paths{};  // of `CF_HDROP`
     size_t skipped_paths = 0;                    // beyond the most that are taken
     size_t too_large = 0;                        // formats that were left out because they were too large
 };
 
-// The clipboard: its text, and its HTML when it has any.
+// The clipboard: its text, and the fragment of its HTML when it has one.
 struct PastedData {
     std::string text{};
     std::optional<std::string> html{};

@@ -3,6 +3,8 @@
 
 #include <windows.h>
 
+#include <ole2.h>
+
 #include <chrono>
 #include <deque>
 #include <expected>
@@ -46,6 +48,9 @@ struct WindowServices {
     std::function<std::unique_ptr<D2DCanvas>(Renderer)> make_canvas = [](Renderer renderer) {
         return std::make_unique<D2DCanvas>(renderer);
     };
+    // Makes the window a target of drags from other programs, and ends that.
+    std::function<HRESULT(HWND, IDropTarget*)> register_drop = ::RegisterDragDrop;
+    std::function<HRESULT(HWND)> revoke_drop = ::RevokeDragDrop;
 };
 
 // Draws a frame. When that finds the graphics device lost, `rebuild` makes what belongs to the device again and the
@@ -82,6 +87,9 @@ public:
     void place(std::optional<SIZE> saved);
     // Draws a frame now, also into a window that is not shown. A window that is shown draws when Windows asks for it.
     void drawNow();
+    // Lets other programs drop on the window until it is destroyed, which needs OLE on this thread. The error is why it
+    // cannot be done.
+    std::expected<void, std::string> acceptDrops();
     // Why the window failed; empty while all is well. The window closes itself then.
     const std::string& failure() const { return failure_; }
 
@@ -133,6 +141,8 @@ private:
     void placeCandidateWindow();
 
     Point toUnits(POINT pixel) const;
+    // Of a point in the coordinates of the screen.
+    Point fromScreen(POINT pixel) const;
     RECT toPixels(const Rect& area) const;
 
     WindowServices services_;
@@ -146,6 +156,7 @@ private:
     std::unique_ptr<D2DCanvas> canvas_;  // made for the first frame, as chain_
     std::unique_ptr<SwapChain> chain_;
     Screen* screen_ = nullptr;
+    bool takes_drops_ = false;  // registered as a drop target
     ShellState shell_{.active = false};
     std::string failure_;
 

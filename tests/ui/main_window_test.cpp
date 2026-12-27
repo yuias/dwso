@@ -160,5 +160,24 @@ TEST_CASE("A quit from the core closes the window") {
     CHECK(f.host.closes == 1);
 }
 
+TEST_CASE("A drop on a folder row registers there without selecting the folder") {
+    WindowFixture f(mockSnapshot());
+    f.host.intents.clear();
+    f.window.drop(WindowFixture::centreOf(f.rectOf("folder", "k2")), DroppedData{.url = "https://example.com/a"});
+    f.draw();
+    REQUIRE(f.host.intents.size() == 1);
+    CHECK(f.host.sent<intent::Register>().front().folder == "k2");
+    CHECK(f.find("folder", "k3")->selected);
+}
+
+TEST_CASE("Nothing is dropped while a dialog is open") {
+    WindowFixture f(mockSnapshot());
+    f.key(Key::N, false, true);
+    f.host.intents.clear();
+    CHECK_FALSE(f.window.acceptsDrop());
+    f.window.drop({.x = 400, .y = 300}, DroppedData{.url = "https://example.com/a"});
+    CHECK(f.host.intents.empty());
+}
+
 }  // namespace
 }  // namespace dwso

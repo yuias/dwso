@@ -306,6 +306,8 @@ if(WIN32)
     add_executable(dwso_shell_tests
         shell/clipboard_test.cpp
         shell/d2d_canvas_test.cpp
+        shell/drop_data_test.cpp
+        shell/drop_target_test.cpp
         shell/dwrite_text_test.cpp
         shell/input_method_test.cpp
         shell/title_bar_test.cpp

@@ -41,13 +41,17 @@ struct Place {
 
 QueueOperations::Result QueueOperations::add(FoundUrls found, std::string folder, std::string referrer) {
     thread_.check();
-    if (found.urls.empty() && found.summary.invalid_ranges == 0) co_return notice::NoUrl{};
+    if (found.urls.empty() && found.summary.invalid_ranges == 0) {
+        co_return notice::NoUrl{.skipped_files = found.skipped_files, .too_large = found.too_large};
+    }
     const auto configured = downloads_.config().folders.find(folder);
     if (configured == downloads_.config().folders.end()) {
         co_return notice::Failed{.refusal = {.kind = Refusal::Kind::FolderNotFound, .detail = folder}};
     }
     notice::Added added{.folder = configured->second.name.empty() ? folder : configured->second.name,
-                        .summary = std::move(found.summary)};
+                        .summary = std::move(found.summary),
+                        .skipped_files = found.skipped_files,
+                        .too_large = found.too_large};
     // The folder was found just now, which is the only reason for which an add fails.
     AddRequest request{.urls = std::move(found.urls), .folder_id = std::move(folder), .expand = false};
     if (!referrer.empty()) request.referrer = std::move(referrer);

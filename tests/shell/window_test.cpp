@@ -21,6 +21,7 @@
 #include <variant>
 #include <vector>
 
+#include "fake_data.h"
 #include "support/fields_screen.h"
 
 namespace dwso {
@@ -88,6 +89,12 @@ public:
     bool menu = false;
     int menu_keys = 0;
     std::string typed_text;  // what no field took
+    std::vector<Point> drags;
+    std::vector<std::pair<Point, DroppedData>> drops;
+
+    bool acceptsDrop() const override { return true; }
+    void dragOver(Point at) override { drags.push_back(at); }
+    void drop(Point at, DroppedData data) override { drops.emplace_back(at, std::move(data)); }
 
     const TitleZones& titleZones() const override { return zones; }
     bool menuOpen() const override { return menu; }
@@ -131,7 +138,9 @@ struct Fixture {
     bool system_dark = true;
     std::vector<Renderer> devices;  // what a device was asked for
     bool card_usable = true;
-    HRESULT card_error = S_OK;  // what Direct3D answers for the card, when it fails
+    HRESULT card_error = S_OK;              // what Direct3D answers for the card, when it fails
+    wil::com_ptr<IDropTarget> drop_target;  // what would have been registered
+    int revokes = 0;
     Window window;
     RecordingScreen screen{window};
     TextField& first = screen.add(kFirstArea);
@@ -157,6 +166,15 @@ struct Fixture {
         };
         given.system_dark = [this] { return system_dark; };
         given.wheel_lines = [](bool /*horizontal*/) { return 5U; };
+        // No test makes a window a drop target of the desktop.
+        given.register_drop = [this](HWND /*window*/, IDropTarget* target) {
+            drop_target = target;
+            return S_OK;
+        };
+        given.revoke_drop = [this](HWND /*window*/) {
+            ++revokes;
+            return S_OK;
+        };
         // No test uses the graphics card of the machine: software stands in for it.
         given.make_canvas = [this](Renderer renderer) {
             devices.push_back(renderer);
@@ -851,6 +869,29 @@ TEST_CASE("A device that is lost twice in a row ends the drawing with an error")
     int rebuilds = 0;
     CHECK_THROWS_AS(drawFrame([] { return FrameResult::DeviceLost; }, [&] { ++rebuilds; }), std::runtime_error);
     CHECK(rebuilds == 1);
+}
+
+TEST_CASE("A window that takes drops gives the screen the drag in its units, and ends that when it is destroyed") {
+    Fixture f;
+    REQUIRE(f.window.acceptDrops());
+    REQUIRE(f.drop_target);
+    POINT at{.x = 60, .y = 90};
+    ::ClientToScreen(f.window.hwnd(), &at);
+    testing::FakeData data({{.format = CF_UNICODETEXT, .bytes = testing::utf16Bytes(u"https://example.com/a")}});
+    const float scale = static_cast<float>(::GetDpiForWindow(f.window.hwnd())) / USER_DEFAULT_SCREEN_DPI;
+
+    DWORD effect = DROPEFFECT_COPY;
+    REQUIRE(f.drop_target->DragEnter(&data, 0, {at.x, at.y}, &effect) == S_OK);
+    REQUIRE(f.drop_target->Drop(&data, 0, {at.x, at.y}, &effect) == S_OK);
+    f.window.closeWindow();
+    Fixture::pump();
+
+    REQUIRE(f.screen.drags.size() == 1);
+    CHECK(f.screen.drags.front().x == 60 / scale);
+    CHECK(f.screen.drags.front().y == 90 / scale);
+    REQUIRE(f.screen.drops.size() == 1);
+    CHECK(f.screen.drops.front().second.text == "https://example.com/a");
+    CHECK(f.revokes == 1);
 }
 
 }  // namespace

@@ -39,9 +39,6 @@ public:
     std::span<const Element> elements() const { return elements_; }
     // Opens a dialog above what is open. Only after the first snapshot, which has the texts.
     void pushDialog(std::unique_ptr<Dialog> dialog);
-    // A drag from another program is over the window, and then is not.
-    void dragOver(Point at);
-    void dragLeave();
 
     void draw(Canvas& canvas, Rect window) override;
     void pointerMove(Point at) override;
@@ -63,6 +60,10 @@ public:
     const TitleZones& titleZones() const override { return title_zones_; }
     bool menuOpen() const override { return menu_.has_value(); }
     void menuKey() override;
+    bool acceptsDrop() const override;
+    void dragOver(Point at) override;
+    void dragLeave() override;
+    void drop(Point at, DroppedData data) override;
 
 private:
     // What has the keys, in the order of Tab.

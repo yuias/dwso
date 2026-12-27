@@ -1141,10 +1141,12 @@ std::optional<std::chrono::milliseconds> MainWindow::untilNextFrame() const {
     return next;
 }
 
+// Nothing is dropped while a dialog is open, nor before there is a folder to add to.
+bool MainWindow::acceptsDrop() const { return dialogs_.empty() && !state_.folder.empty(); }
+
 void MainWindow::dragOver(Point at) {
     closeMenu();
-    // Nothing is dropped while a dialog is open.
-    if (!dialogs_.empty()) return;
+    if (!acceptsDrop()) return;
     const Element* const element = elementAt(topElements(), at);
     const bool on_row = element != nullptr && element->id.kind == "folder";
     const DropTarget target{.folder = on_row ? element->id.key : state_.folder, .on_row = on_row};
@@ -1156,6 +1158,17 @@ void MainWindow::dragOver(Point at) {
 void MainWindow::dragLeave() {
     if (!state_.drop) return;
     state_.drop.reset();
+    host_.requestRedraw();
+}
+
+void MainWindow::drop(Point at, DroppedData data) {
+    if (!acceptsDrop()) return;
+    dragOver(at);
+    // The folder of the row that it was dropped on, which is not selected by that, else the one that is shown.
+    std::string folder = state_.drop->folder;
+    state_.drop.reset();
+    state_.notice.reset();
+    host_.send(intent::Register{.input = std::move(data), .folder = std::move(folder)});
     host_.requestRedraw();
 }
 

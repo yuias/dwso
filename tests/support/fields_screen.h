@@ -41,6 +41,10 @@ public:
     const TitleZones& titleZones() const override { return zones_; }
     bool menuOpen() const override { return false; }
     void menuKey() override {}
+    bool acceptsDrop() const override { return false; }
+    void dragOver(Point /*at*/) override {}
+    void dragLeave() override {}
+    void drop(Point /*at*/, DroppedData /*data*/) override {}
 
 private:
     TextField* fieldAt(Point at);

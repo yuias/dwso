@@ -93,6 +93,13 @@ public:
     virtual bool menuOpen() const = 0;
     // Alt was tapped.
     virtual void menuKey() = 0;
+    // Whether what another program drags can be dropped on the window now.
+    virtual bool acceptsDrop() const = 0;
+    // Such a drag is over the window, and then is not.
+    virtual void dragOver(Point at) = 0;
+    virtual void dragLeave() = 0;
+    // What was dropped there.
+    virtual void drop(Point at, DroppedData data) = 0;
 };
 
 }  // namespace dwso

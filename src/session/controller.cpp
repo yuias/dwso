@@ -87,8 +87,18 @@ public:
     asio::awaitable<void> close();
 
 private:
+    // An intent in the queue, with what was read for it.
+    struct Request {
+        Intent intent;
+        DroppedFiles files{};
+    };
+
+    // Runs what is in the queue, unless a coroutine does that already.
+    asio::awaitable<void> drain();
+    // Reads the dropped files beside the queue, and then puts the drop into it. The parameter as for publish().
+    asio::awaitable<void> readThenQueue(Intent intent, std::shared_ptr<Core> self);
     // The one notice of the intent, if it has one.
-    QueueOperations::Result carryOut(const Intent& intent);
+    QueueOperations::Result carryOut(const Request& request);
     void openFolderOf(Uuid id);
     // The names of the files of the scripts directory, read on the thread for files.
     asio::awaitable<std::vector<std::string>> scriptNames();
@@ -117,9 +127,11 @@ private:
     std::optional<QueueOperations> operations_{};  // from start() on
     bool closing_ = false;
 
-    std::deque<Intent> queue_{};
-    bool draining_ = false;                  // a coroutine is running the intents of the queue
-    asio::steady_timer* drained_ = nullptr;  // of close(), cancelled when the queue is empty
+    std::deque<Request> queue_{};
+    bool draining_ = false;  // a coroutine is running the intents of the queue
+    size_t reads_ = 0;       // of dropped files that have not come to the queue yet
+    // Of close(), cancelled when the queue is empty and no read is left.
+    asio::steady_timer* drained_ = nullptr;
     // Of the preview that runs, which is the one that was asked for last. The completion handler of its coroutine
     // shares it, because the cancellation state of the coroutine is kept in the signal.
     std::shared_ptr<asio::cancellation_signal> preview_{};
@@ -148,13 +160,39 @@ void Controller::Core::start(Downloads& downloads) {
 
 asio::awaitable<void> Controller::Core::accept(Intent intent) {
     thread_.check();
-    queue_.push_back(std::move(intent));
+    const auto* const registered = std::get_if<intent::Register>(&intent);
+    const auto* const dropped = registered ? std::get_if<DroppedData>(&registered->input) : nullptr;
+    if (dropped && !dropped->paths.empty()) {
+        ++reads_;
+        asio::co_spawn(engine_.executor(), readThenQueue(std::move(intent), shared_from_this()), rethrow);
+        co_return;
+    }
+    queue_.push_back({.intent = std::move(intent)});
+    co_await drain();
+}
+
+asio::awaitable<void> Controller::Core::readThenQueue(Intent intent, std::shared_ptr<Core> /*self*/) {
+    // The coroutine can begin after close() has ended.
+    if (stopped_.isSet()) co_return;
+    try {
+        auto paths = std::get<DroppedData>(std::get<intent::Register>(intent).input).paths;
+        DroppedFiles files = co_await stopped_.after(
+                engine_.files().run([paths = std::move(paths)] { return readDroppedFiles(paths); }));
+        queue_.push_back({.intent = std::move(intent), .files = std::move(files)});
+        --reads_;
+        co_await drain();
+    } catch (const Stopped&) {
+        co_return;
+    }
+}
+
+asio::awaitable<void> Controller::Core::drain() {
     if (std::exchange(draining_, true)) co_return;
     try {
         while (!queue_.empty()) {
-            const Intent next = std::move(queue_.front());
+            const Request next = std::move(queue_.front());
             queue_.pop_front();
-            if (options_.before_intent) co_await stopped_.after(options_.before_intent(next));
+            if (options_.before_intent) co_await stopped_.after(options_.before_intent(next.intent));
             std::optional<Notice> notice = co_await stopped_.after(carryOut(next));
             if (notice) options_.sink(ui_event::Noticed{.notice = std::move(*notice)});
             changed(false);
@@ -163,10 +201,11 @@ asio::awaitable<void> Controller::Core::accept(Intent intent) {
         co_return;
     }
     draining_ = false;
-    if (drained_) drained_->cancel();
+    if (drained_ && reads_ == 0) drained_->cancel();
 }
 
-QueueOperations::Result Controller::Core::carryOut(const Intent& intent) {
+QueueOperations::Result Controller::Core::carryOut(const Request& request) {
+    const Intent& intent = request.intent;
     QueueOperations& operations = *operations_;
     if (const auto* focus = std::get_if<intent::Focus>(&intent)) {
         if (focus_ != focus->id) {
@@ -175,9 +214,8 @@ QueueOperations::Result Controller::Core::carryOut(const Intent& intent) {
         }
     } else if (const auto* selected = std::get_if<intent::SelectFolder>(&intent)) {
         options_.select_folder(selected->folder);
-    } else if (const auto* pasted = std::get_if<intent::Register>(&intent);
-               pasted && std::holds_alternative<PastedData>(pasted->input)) {
-        co_return co_await operations.add(urlsOfText(std::get<PastedData>(pasted->input).text), pasted->folder);
+    } else if (const auto* registered = std::get_if<intent::Register>(&intent)) {
+        co_return co_await operations.add(urlsOfInput(registered->input, request.files), registered->folder);
     } else if (const auto* added = std::get_if<intent::Add>(&intent)) {
         FoundUrls found;
         found.urls = added->expand ? expandUrl(added->url) : std::vector{added->url};
@@ -254,9 +292,6 @@ QueueOperations::Result Controller::Core::carryOut(const Intent& intent) {
                     .refusal = {.kind = Refusal::Kind::ReloadScripts, .detail = reloaded.error().message}};
         }
         co_return notice::ScriptsReloaded{};
-    } else {
-        // What the window cannot send yet.
-        options_.log(LogLevel::Warn, std::format("the request `{}` is not handled", intentName(intent)));
     }
     co_return std::nullopt;
 }
@@ -351,7 +386,7 @@ asio::awaitable<void> Controller::Core::close() {
     closing_ = true;
     subscription_.reset();
     if (publisher_) publisher_->cancel();
-    if (draining_) {
+    if (draining_ || reads_ > 0) {
         asio::steady_timer drained(engine_.executor(), options_.stop_limit);
         drained_ = &drained;
         co_await drained.async_wait(asio::as_tuple(asio::use_awaitable));
@@ -361,8 +396,8 @@ asio::awaitable<void> Controller::Core::close() {
     // that does not answer does not delay the end.
     stopped_.set();
     cancelPreview();
-    if (!draining_) co_return;
-    const size_t left = queue_.size() + 1;
+    if (!draining_ && reads_ == 0) co_return;
+    const size_t left = queue_.size() + (draining_ ? 1 : 0) + reads_;
     queue_.clear();
     options_.log(LogLevel::Warn, std::format("{} request(s) of the window were not run to the end", left));
 }

@@ -171,6 +171,32 @@ DownloadTask datedDownload(ControllerFixture& fixture) {
     return task;
 }
 
+TEST_CASE("an intent that is sent while a dropped file is read runs before what the file gives") {
+    ControllerFixture fixture;
+    const std::filesystem::path file = fixture.temp.path() / "links.txt";
+    std::ofstream(file) << "http://host.test/dropped.bin\n";
+    // After the fixture, so that the thread for files goes on also when a check fails.
+    std::promise<void> release;
+    fixture.start();
+    // The first snapshot reads the texts on that thread.
+    fixture.awaitSnapshot();
+    fixture.onEngine([&fixture, held = release.get_future().share()](Downloads&) {
+        fixture.engine->files().post([held] { held.wait(); });
+        return 0;
+    });
+
+    fixture.controller->send(intent::Register{.input = DroppedData{.paths = {file}}, .folder = "b"});
+    fixture.controller->send(
+            intent::Register{.input = PastedData{.text = "http://host.test/pasted.bin"}, .folder = "b"});
+
+    fixture.awaitSnapshot([](const Snapshot& snapshot) { return snapshot.folders.at(1).rows.size() == 1; });
+    release.set_value();
+    const auto both =
+            fixture.awaitSnapshot([](const Snapshot& snapshot) { return snapshot.folders.at(1).rows.size() == 2; });
+    CHECK(both->folders.at(1).rows.at(0).url == "http://host.test/pasted.bin");
+    CHECK(both->folders.at(1).rows.at(1).url == "http://host.test/dropped.bin");
+}
+
 TEST_CASE("the folder that is opened is the one of the file") {
     ControllerFixture fixture;
     const DownloadTask task = datedDownload(fixture);

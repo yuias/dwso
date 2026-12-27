@@ -2,7 +2,7 @@
 
 #include <windows.h>
 
-#include <objbase.h>
+#include <ole2.h>
 #include <wil/resource.h>
 #include <wil/result.h>
 
@@ -97,8 +97,9 @@ struct WindowRun {
 // The window from its making to its closing; the controller has stopped when this returns. Gives why the window failed,
 // if it did.
 std::optional<std::string> showWindow(const WindowRun& run) {
-    // Declared first, so that it outlives every COM object.
-    const auto com = wil::CoInitializeEx(COINIT_APARTMENTTHREADED);
+    // Declared first, so that it outlives every COM object. Drops need OLE, which also initialises COM.
+    THROW_IF_FAILED(::OleInitialize(nullptr));
+    const auto ole = wil::scope_exit([] { ::OleUninitialize(); });
 
     Controller* controller = nullptr;  // what the window sends to, once there is one
     WindowServices services;
@@ -141,6 +142,10 @@ std::optional<std::string> showWindow(const WindowRun& run) {
     if (window.hwnd() != nullptr && window.failure().empty()) {
         run.log.write(LogSeverity::Info, "first frame drawn");
         if (!run.frames) {
+            // Only a window that is shown can be dropped on.
+            if (const std::expected<void, std::string> accepted = window.acceptDrops(); !accepted) {
+                run.log.write(LogSeverity::Warn, "drops from other programs are off: " + accepted.error());
+            }
             ::ShowWindow(window.hwnd(), SW_SHOWDEFAULT);
         } else if (*run.frames <= 1) {
             window.closeWindow();

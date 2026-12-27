@@ -3,10 +3,13 @@
 #include <windows.h>
 #include <wil/resource.h>
 
+#include <charconv>
 #include <cstddef>
 #include <string>
+#include <system_error>
 #include <thread>
 #include <utility>
+#include <vector>
 
 #include "base/utf.h"
 
@@ -23,18 +26,20 @@ public:
     bool open() override { return ::OpenClipboard(nullptr) != FALSE; }
 
     std::u16string_view text() override {
-        const HANDLE data = ::GetClipboardData(CF_UNICODETEXT);
-        if (data == nullptr) return {};
-        const void* const memory = ::GlobalLock(data);
-        if (memory == nullptr) return {};
-        locked_ = data;
+        const std::string_view bytes = lock(CF_UNICODETEXT);
         // Another program may have left out the terminator, so the size of the memory limits the text.
-        const std::u16string_view all(static_cast<const char16_t*>(memory), ::GlobalSize(data) / sizeof(char16_t));
+        const std::u16string_view all(reinterpret_cast<const char16_t*>(bytes.data()), bytes.size() / sizeof(char16_t));
         return all.substr(0, all.find(u'\0'));
     }
 
+    std::string_view html() override {
+        static const UINT format = ::RegisterClipboardFormatW(L"HTML Format");
+        return format == 0 ? std::string_view() : lock(format);
+    }
+
     void close() override {
-        if (locked_ != nullptr) ::GlobalUnlock(std::exchange(locked_, nullptr));
+        for (const HANDLE data : locked_) ::GlobalUnlock(data);
+        locked_.clear();
         ::CloseClipboard();
     }
 
@@ -42,10 +47,45 @@ public:
     void wait(std::chrono::milliseconds time) override { std::this_thread::sleep_for(time); }
 
 private:
-    HANDLE locked_ = nullptr;
+    // The memory of a format, which stays locked until close(); empty when there is none.
+    std::string_view lock(UINT format) {
+        const HANDLE data = ::GetClipboardData(format);
+        if (data == nullptr) return {};
+        const void* const memory = ::GlobalLock(data);
+        if (memory == nullptr) return {};
+        locked_.push_back(data);
+        return {static_cast<const char*>(memory), ::GlobalSize(data)};
+    }
+
+    std::vector<HANDLE> locked_;
 };
 
 }  // namespace
+
+std::optional<std::string_view> htmlFragment(std::string_view data) {
+    constexpr std::string_view kBreaks = "\r\n";
+    std::optional<size_t> start;
+    std::optional<size_t> end;
+    // The header is lines of a keyword, a colon and a value, before the HTML.
+    for (size_t at = 0; at < data.size() && data[at] != '<';) {
+        const size_t stop = data.find_first_of(kBreaks, at);
+        const std::string_view line = data.substr(at, stop == std::string_view::npos ? stop : stop - at);
+        const size_t colon = line.find(':');
+        if (colon == std::string_view::npos) break;
+        const std::string_view key = line.substr(0, colon);
+        if (key == "StartFragment" || key == "EndFragment") {
+            const std::string_view value = line.substr(colon + 1);
+            const char* const last = value.data() + value.size();
+            size_t offset = 0;
+            const auto [stopped, error] = std::from_chars(value.data(), last, offset);
+            if (error != std::errc() || stopped != last) return std::nullopt;
+            (key == "StartFragment" ? start : end) = offset;
+        }
+        at = data.find_first_not_of(kBreaks, stop);
+    }
+    if (!start || !end || *start > *end || *end > data.size()) return std::nullopt;
+    return data.substr(*start, *end - *start);
+}
 
 std::expected<UrlInput, ClipboardError> readPaste(ClipboardReader& clipboard) {
     const auto deadline = clipboard.now() + kBudget;
@@ -60,7 +100,13 @@ std::expected<UrlInput, ClipboardError> readPaste(ClipboardReader& clipboard) {
     if (text.size() > kMaxBytes) return std::unexpected(ClipboardError::TooLarge);
     std::string converted = toUtf8(text);
     if (converted.size() > kMaxBytes) return std::unexpected(ClipboardError::TooLarge);
-    return UrlInput(PastedData{.text = std::move(converted)});
+    PastedData pasted{.text = std::move(converted)};
+    if (const std::optional<std::string_view> fragment = htmlFragment(clipboard.html());
+        fragment && fragment->size() <= kMaxBytes) {
+        // Through UTF-16, which replaces what is not UTF-8.
+        pasted.html = toUtf8(toUtf16(*fragment));
+    }
+    return UrlInput(std::move(pasted));
 }
 
 std::expected<UrlInput, ClipboardError> readClipboardUrls() {
