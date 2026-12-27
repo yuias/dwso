@@ -3,7 +3,7 @@
 #include <string>
 
 #include "contract/translator.h"
-#include "model/task.h"
+#include "front/task_facts.h"
 
 namespace dwso {
 
@@ -29,11 +29,7 @@ std::optional<TrayContent> trayWanted(const Snapshot& snapshot, bool dark) {
     // The icon is there also while the window is shown, so that the user sees where closing it leads.
     if (snapshot.gui.onCloseChoice() != OnClose::Tray) return std::nullopt;
     const Translator& t = *snapshot.translator;
-    // What downloads now; a download that waits for a slot does not.
-    size_t downloading = 0;
-    for (const FolderEntry& folder : snapshot.folders) {
-        for (const Row& row : folder.rows) downloading += row.shownStatus() == DownloadStatus::Downloading ? 1 : 0;
-    }
+    const size_t downloading = running(snapshot).count;
     return TrayContent{
             .tip = downloading == 0 ? "dwso" : t.text("gui-tray-tip", {{"count", std::to_string(downloading)}}),
             .labels = {t.text("gui-tray-open"), t.text("gui-cmd-resume-all"), t.text("gui-cmd-pause-all"),

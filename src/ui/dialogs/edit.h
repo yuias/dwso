@@ -10,6 +10,7 @@
 #include "base/uuid.h"
 #include "contract/snapshot.h"
 #include "contract/translator.h"
+#include "front/edit_form.h"
 #include "model/task.h"
 #include "ui/dialog.h"
 #include "ui/text_field.h"
@@ -31,19 +32,11 @@ public:
     void setStyle(const Look& look) override;
 
 private:
-    enum class Problem { Name, SavePath };
-
     // A field with what it showed when the dialog opened, which tells whether it was changed.
     struct Value {
         TextField field;
         std::string before{};
-
-        // The text without the white space around it, when that differs from what was there.
-        std::optional<std::string> changed() const;
     };
-
-    // The targets that are still in a folder.
-    std::vector<Uuid> present(const Snapshot& snapshot) const;
 
     std::vector<Uuid> targets_;
     Value name_;
@@ -51,7 +44,7 @@ private:
     Value referrer_;
     bool nameable_ = false;                                       // one target, which has not started
     std::vector<std::pair<std::string, std::string>> headers_{};  // the others, with what may be shown of their values
-    std::optional<Problem> problem_{};
+    std::optional<EditProblem> problem_{};
     std::optional<ElementId> wanted_{ElementId{.kind = "edit-referrer"}};
 };
 

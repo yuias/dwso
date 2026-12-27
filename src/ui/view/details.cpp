@@ -5,13 +5,8 @@
 #include <cstdint>
 #include <optional>
 #include <string>
-#include <string_view>
-#include <utility>
-#include <vector>
 
-#include "base/lowercase.h"
-#include "model/header_rules.h"
-#include "model/http_advice.h"
+#include "front/task_facts.h"
 #include "model/task.h"
 #include "model/text.h"
 #include "ui/look_icons.h"
@@ -24,59 +19,6 @@ namespace {
 constexpr float kBarWidth = 160;
 constexpr float kBarMinWidth = 32;
 
-struct Error {
-    std::string text{};  // the title, if there is one, and what follows it
-    size_t title = 0;    // bytes of the title at the start of the text
-};
-
-// The advice belongs to the last status, and only a status of an error has one: a download that lost its connection
-// after a 200 is explained by its message alone.
-std::optional<Error> errorOf(const DownloadTask& task) {
-    if (!task.error_message) return std::nullopt;
-    const long status = task.last_status_code.value_or(0);
-    if (status < 400 || status >= 600) return Error{.text = *task.error_message};
-    const HttpAdvice advice = httpAdvice(status);
-    const std::string title = "HTTP " + std::to_string(status) + " - " + advice.title;
-    return Error{.text = title + "  " + advice.advice, .title = title.size()};
-}
-
-struct Headers {
-    std::string referrer{};            // empty: that of the policy
-    std::vector<std::string> lines{};  // the other headers, by name without regard to case
-};
-
-// Every text of a header comes from here, so that a secret value is in none.
-Headers headersOf(const DownloadTask& task) {
-    Headers out;
-    std::vector<std::pair<std::string, std::string>> sorted;
-    for (const auto& [name, value] : task.headers) {
-        std::string lower = toLowercase(name);
-        const std::string_view shown = shownHeaderValue(name, value);
-        if (lower == "referer") {
-            out.referrer = shown;
-        } else {
-            sorted.emplace_back(std::move(lower), name + ": " + std::string(shown));
-        }
-    }
-    std::ranges::stable_sort(sorted, {}, &std::pair<std::string, std::string>::first);
-    for (auto& [name, line] : sorted) out.lines.push_back(std::move(line));
-    return out;
-}
-
-std::string_view statusTextId(const DownloadTask& task) {
-    // It has no slot yet.
-    if (task.status == DownloadStatus::Downloading && !task.started_at) return "gui-status-waiting";
-    switch (task.status) {
-        case DownloadStatus::Pending: return "gui-status-pending";
-        case DownloadStatus::Downloading: return "gui-status-downloading";
-        case DownloadStatus::Paused: return "gui-status-paused";
-        case DownloadStatus::Completed: return "gui-status-completed";
-        case DownloadStatus::Error: return "gui-status-error";
-        case DownloadStatus::Deleted: return "gui-status-deleted";
-    }
-    return "gui-status-pending";
-}
-
 // The facts in the grid of the mock: two label columns as wide as their labels, and two value columns that share the
 // rest. The error and the rows below the first span the value columns and the second label.
 void drawFacts(Frame& frame, const Rect& body, const FocusedTask& shown, ScrollState& scroll) {
@@ -88,8 +30,8 @@ void drawFacts(Frame& frame, const Rect& body, const FocusedTask& shown, ScrollS
     const float row = sizes.row_height;
     const float gap = sizes.detail_column_gap;
 
-    const std::optional<Error> error = errorOf(task);
-    const Headers headers = headersOf(task);
+    const std::optional<TaskError> error = errorOf(task);
+    const ShownHeaders headers = headersOf(task);
     const float error_start = sizes.pane_padding + sizes.icon_size + sizes.space_3;
     // The space above and below the text of the error box, so that one line of it fills a row.
     const float error_padding = std::max(0.0F, (row - frame.text.get("0", style).height()) / 2);
@@ -101,7 +43,7 @@ void drawFacts(Frame& frame, const Rect& body, const FocusedTask& shown, ScrollS
                               {.kind = TextLimit::Kind::Wrap, .width = std::max(0.0F, column)});
     };
     const auto heightFor = [&](float width) {
-        float height = 2 * sizes.detail_padding_y + row * static_cast<float>(5 + headers.lines.size());
+        float height = 2 * sizes.detail_padding_y + row * static_cast<float>(5 + headers.others.size());
         if (error) height += errorLayout(width).height() + 2 * error_padding + 2 * sizes.space_1;
         return height;
     };
@@ -200,9 +142,9 @@ void drawFacts(Frame& frame, const Rect& body, const FocusedTask& shown, ScrollS
         put(headers.referrer, p.text, value, wide);
     }
     y += row;
-    if (!headers.lines.empty()) put(labels[5], p.muted, left, first);
-    for (const std::string& line : headers.lines) {
-        put(line, p.muted, value, wide);
+    if (!headers.others.empty()) put(labels[5], p.muted, left, first);
+    for (const auto& [name, shown_value] : headers.others) {
+        put(name + ": " + shown_value, p.muted, value, wide);
         y += row;
     }
 

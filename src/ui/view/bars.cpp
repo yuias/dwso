@@ -10,6 +10,7 @@
 
 #include "contract/notice_text.h"
 #include "front/command.h"
+#include "front/task_facts.h"
 #include "model/text.h"
 #include "ui/look_icons.h"
 #include "ui/parts.h"
@@ -130,19 +131,10 @@ void drawStatus(Frame& frame, const Rect& area, ViewState& state) {
     frame.canvas.fillRect(area, p.chrome);
     topLine(frame, area);
 
-    // What runs; a download that waits for a slot does not.
-    size_t running = 0;
-    double speed = 0;
-    for (const FolderEntry& folder : frame.snapshot.folders) {
-        for (const Row& row : folder.rows) {
-            if (row.shownStatus() != DownloadStatus::Downloading) continue;
-            ++running;
-            speed += row.speed.value_or(0);
-        }
-    }
-    std::vector<Figure> figures{{t.text("gui-status-downloading"), std::to_string(running)},
+    const Running now = running(frame.snapshot);
+    std::vector<Figure> figures{{t.text("gui-status-downloading"), std::to_string(now.count)},
                                 {t.text("gui-limit"), std::to_string(frame.snapshot.limit)},
-                                {t.text("gui-column-speed"), formatSpeed(speed)}};
+                                {t.text("gui-column-speed"), formatSpeed(now.speed)}};
     const bool undo = frame.snapshot.undo_batches > 0;
     if (undo) figures.insert(figures.begin(), {t.text("gui-cmd-undo"), std::to_string(frame.snapshot.undo_batches)});
 

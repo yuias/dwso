@@ -190,8 +190,12 @@ dwso_configure_target(dwso_contract_tests)
 catch_discover_tests(dwso_contract_tests)
 
 add_executable(dwso_front_tests
+    front/add_form_test.cpp
+    front/delete_form_test.cpp
+    front/edit_form_test.cpp
     front/queue_view_test.cpp
     front/selection_test.cpp
+    front/task_facts_test.cpp
 )
 target_link_libraries(dwso_front_tests PRIVATE dwso_front Catch2::Catch2WithMain)
 dwso_configure_target(dwso_front_tests)

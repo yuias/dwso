@@ -6,20 +6,12 @@
 #include <utility>
 #include <vector>
 
-#include "base/uuid.h"
-#include "model/task.h"
+#include "front/delete_form.h"
 #include "ui/dialog.h"
 
 // The two questions before a delete. A delete moves downloads to History, where Undo can get them back.
 
 namespace dwso {
-
-// A download as the list of the dialog shows it.
-struct DeleteEntry {
-    Uuid id{};
-    std::string name{};
-    DownloadStatus status = DownloadStatus::Pending;
-};
 
 // Delete of the selected downloads. They are fixed when the dialog opens; those that are gone meanwhile are left out,
 // and the dialog closes with the last one.

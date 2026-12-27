@@ -10,6 +10,7 @@
 #include <vector>
 
 #include "contract/event.h"
+#include "front/add_form.h"
 #include "ui/dialog.h"
 #include "ui/text_field.h"
 
@@ -30,15 +31,6 @@ public:
     void setStyle(const Look& look) override;
 
 private:
-    enum class Problem { Url, Range };
-
-    // What a range such as `[1-10]` in the URL writes out.
-    struct Range {
-        size_t count = 0;  // 0: it cannot be written out
-        std::string first{};
-        std::string last{};
-    };
-
     // The preview that was asked for. From then on the dialog shows this URL, and Add adds it.
     struct Asked {
         uint64_t request = 0;
@@ -47,8 +39,6 @@ private:
         std::optional<std::expected<PreviewInfo, std::string>> answer{};
     };
 
-    // Of the text of the URL field, after each change: a range can have a thousand URLs.
-    void readRange();
     std::vector<Block> fields(Frame& frame, float width);
     std::vector<Block> preview(Frame& frame, float width) const;
 
@@ -56,8 +46,9 @@ private:
     std::string folder_name_;
     TextField url_;
     TextField referrer_;
-    std::optional<Range> range_{};
-    std::optional<Problem> problem_{};
+    // Read after each change of the URL and not for each frame: a range can have a thousand URLs.
+    std::optional<RangeFacts> range_{};
+    std::optional<AddProblem> problem_{};
     std::optional<Asked> asked_{};
     std::optional<ElementId> wanted_{ElementId{.kind = "add-url"}};
 };

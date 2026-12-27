@@ -6,9 +6,7 @@
 #include "contract/intent.h"
 #include "contract/snapshot.h"
 #include "contract/translator.h"
-#include "model/naming.h"
 #include "model/text.h"
-#include "model/url.h"
 
 namespace dwso {
 namespace {
@@ -17,9 +15,6 @@ constexpr size_t kCancelButton = 0;
 constexpr size_t kAddButton = 1;
 constexpr size_t kRangeButton = 2;
 
-// The name that the list shows for a new download of this URL.
-std::string nameOf(const std::string& url) { return sanitizeFilename(filenameFromUrl(url)); }
-
 }  // namespace
 
 AddDialog::AddDialog(FieldHost& host, std::string folder, std::string folder_name)
@@ -27,7 +22,7 @@ AddDialog::AddDialog(FieldHost& host, std::string folder, std::string folder_nam
     // A message goes with the next edit.
     url_.setOnChange([this] {
         problem_.reset();
-        readRange();
+        range_ = rangeOf(url_.text());
     });
     referrer_.setOnChange([this] { problem_.reset(); });
 }
@@ -37,23 +32,11 @@ void AddDialog::setStyle(const Look& look) {
     referrer_.setStyle(look.body);
 }
 
-void AddDialog::readRange() {
-    const std::string url(trimWhiteSpace(url_.text()));
-    const std::vector<std::string> urls = expandUrl(url);
-    if (urls.size() == 1 && urls.front() == url) {
-        range_.reset();
-    } else if (urls.empty()) {
-        range_ = Range{};
-    } else {
-        range_ = Range{.count = urls.size(), .first = nameOf(urls.front()), .last = nameOf(urls.back())};
-    }
-}
-
 std::vector<Block> AddDialog::fields(Frame& frame, float width) {
     const Translator& t = *frame.snapshot.translator;
     std::string message;
-    if (problem_ == Problem::Url) message = t.text("dialog-add-download-invalid-url");
-    if (problem_ == Problem::Range) message = t.text("dialog-add-download-invalid-range");
+    if (problem_ == AddProblem::Url) message = t.text("dialog-add-download-invalid-url");
+    if (problem_ == AddProblem::Range) message = t.text("dialog-add-download-invalid-range");
     std::string hint;
     if (range_ && range_->count > 0) {
         hint = t.text("gui-add-range-hint",
@@ -82,8 +65,7 @@ std::vector<Block> AddDialog::preview(Frame& frame, float width) const {
     } else if (const PreviewInfo& info = **asked_->answer; info.status >= 400) {
         blocks.push_back(note(frame, width, t.text("gui-preview-http", {{"status", std::to_string(info.status)}})));
     } else {
-        // A name of the server is shown as the download would take it.
-        const std::string name = info.filename ? sanitizeFilename(*info.filename) : nameOf(asked_->url);
+        const std::string name = previewName(info, asked_->url);
         const std::string size = info.size ? formatSize(*info.size) : t.text("preview-size-unknown");
         blocks.push_back(fact(frame, "name", t.text("gui-column-name"), name));
         blocks.push_back(fact(frame, "size", t.text("gui-column-size"), size));
@@ -124,12 +106,7 @@ After AddDialog::press(size_t button, DialogContext& context) {
     const std::string url(trimWhiteSpace(url_.text()));
     const std::string referrer(trimWhiteSpace(referrer_.text()));
     // The referrer needs no check: a field takes no control character.
-    problem_.reset();
-    if (!isDownloadUrl(url)) {
-        problem_ = Problem::Url;
-    } else if (expand && expandUrl(url).empty()) {
-        problem_ = Problem::Range;
-    }
+    problem_ = addProblem(url, expand);
     if (problem_) {
         wanted_ = ElementId{.kind = "add-url"};
         return After::Stay;

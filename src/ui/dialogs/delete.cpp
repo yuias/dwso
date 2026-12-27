@@ -1,7 +1,6 @@
 #include "ui/dialogs/delete.h"
 
 #include <algorithm>
-#include <unordered_set>
 
 #include "contract/intent.h"
 #include "contract/snapshot.h"
@@ -11,8 +10,6 @@
 namespace dwso {
 namespace {
 
-// At most this many names are listed; the rest is counted.
-constexpr size_t kNamesShown = 8;
 constexpr size_t kDeleteButton = 1;
 
 // The names in a box with one row for each, and a last row that counts those that are not listed.
@@ -44,17 +41,18 @@ Block nameList(const tokens::Sizes& sizes, std::vector<DeleteEntry> shown, std::
 }  // namespace
 
 std::vector<DeleteEntry> DeleteDialog::present(const Snapshot& snapshot) const {
-    std::unordered_set<std::string> ids;
-    for (const DeleteEntry& entry : entries_) ids.insert(entry.id.text());
-    std::unordered_set<std::string> found;
-    for (const FolderEntry& folder : snapshot.folders) {
-        for (const Row& row : folder.rows) {
-            if (const std::string id = row.id.text(); ids.contains(id)) found.insert(id);
-        }
-    }
+    std::vector<Uuid> ids;
+    ids.reserve(entries_.size());
+    for (const DeleteEntry& entry : entries_) ids.push_back(entry.id);
+    const std::vector<Uuid> queued = stillQueued(ids, snapshot);
     std::vector<DeleteEntry> left;
-    std::ranges::copy_if(entries_, std::back_inserter(left),
-                         [&found](const DeleteEntry& entry) { return found.contains(entry.id.text()); });
+    // The ids keep their order, so one pass finds their entries.
+    auto next = queued.begin();
+    for (const DeleteEntry& entry : entries_) {
+        if (next == queued.end() || entry.id != *next) continue;
+        left.push_back(entry);
+        ++next;
+    }
     return left;
 }
 
