@@ -5,11 +5,14 @@
 #include <filesystem>
 #include <limits>
 #include <map>
+#include <set>
+#include <sstream>
 #include <string>
 #include <string_view>
 #include <vector>
 
 #include "model/config_file.h"
+#include "model/config_keys.h"
 #include "support/temp_dir.h"
 
 namespace dwso {
@@ -22,6 +25,29 @@ std::string dataFile(std::string_view name) {
     std::string text = testing::readFile(std::filesystem::path(DWSO_TEST_DATA_DIR) / name);
     REQUIRE_FALSE(text.empty());
     return text;
+}
+
+std::string exampleConfig() {
+    std::string text = testing::readFile(std::filesystem::path(DWSO_EXAMPLES_DIR) / "config.example.toml");
+    REQUIRE_FALSE(text.empty());
+    return text;
+}
+
+// The keys that the lines of a file set, as `table.key`, those of commented lines included.
+std::set<std::string> namedKeys(const std::string& text) {
+    std::set<std::string> keys;
+    std::string table;
+    std::istringstream lines(text);
+    for (std::string line; std::getline(lines, line);) {
+        std::string_view rest = line;
+        if (rest.starts_with("# ")) rest.remove_prefix(2);
+        if (rest.starts_with('[')) {
+            table = rest.substr(1, rest.find(']') - 1);
+        } else if (const size_t equals = rest.find(" = "); equals != std::string_view::npos) {
+            keys.insert(table + '.' + std::string(rest.substr(0, equals)));
+        }
+    }
+    return keys;
 }
 
 Config decoded(std::string_view text) {
@@ -91,10 +117,18 @@ TEST_CASE("Every value of a file with all keys is read") {
 }
 
 TEST_CASE("The example configuration has the values of the defaults") {
-    const std::string example = dataFile("config.example.toml");
+    const std::string example = exampleConfig();
     // It leaves this key out, so that the default of the system applies.
     CHECK(example.contains("# default_directory = "));
     CHECK(decoded(example) == defaultConfig(std::string(kDownloads)));
+}
+
+TEST_CASE("The example configuration names every key of `config set`, commented or not") {
+    const std::set<std::string> named = namedKeys(exampleConfig());
+    for (const std::string_view key : kConfigKeys) {
+        INFO(key);
+        CHECK(named.contains(std::string(key)));
+    }
 }
 
 TEST_CASE("Every key has its default") {

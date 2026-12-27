@@ -44,7 +44,11 @@ add_executable(dwso_model_tests
     model/text_test.cpp
     model/url_test.cpp
 )
-target_compile_definitions(dwso_model_tests PRIVATE "DWSO_TEST_DATA_DIR=\"${CMAKE_CURRENT_SOURCE_DIR}/data\"")
+target_compile_definitions(dwso_model_tests
+    PRIVATE
+        "DWSO_TEST_DATA_DIR=\"${CMAKE_CURRENT_SOURCE_DIR}/data\""
+        "DWSO_EXAMPLES_DIR=\"${PROJECT_SOURCE_DIR}/examples\""
+)
 target_include_directories(dwso_model_tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
 target_link_libraries(dwso_model_tests PRIVATE dwso_model Catch2::Catch2WithMain)
 dwso_configure_target(dwso_model_tests)
@@ -58,7 +62,7 @@ add_executable(dwso_script_tests
     script/filter_test.cpp
     script/vm_test.cpp
 )
-target_compile_definitions(dwso_script_tests PRIVATE "DWSO_TEST_DATA_DIR=\"${CMAKE_CURRENT_SOURCE_DIR}/data\"")
+target_compile_definitions(dwso_script_tests PRIVATE "DWSO_EXAMPLES_DIR=\"${PROJECT_SOURCE_DIR}/examples\"")
 target_include_directories(dwso_script_tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
 target_link_libraries(dwso_script_tests PRIVATE dwso_script Catch2::Catch2WithMain)
 dwso_configure_target(dwso_script_tests)
@@ -148,11 +152,11 @@ if(WIN32)
     target_compile_definitions(dwso_app_tests
         PRIVATE
             "DWSO_BRIDGE=\"$<TARGET_FILE:dwso_bridge>\""
+            "DWSO_EXAMPLES_DIR=\"${PROJECT_SOURCE_DIR}/examples\""
             "DWSO_LAUNCHER=\"$<TARGET_FILE:dwsow>\""
             "DWSO_PROGRAM=\"$<TARGET_FILE:dwso>\""
             "DWSO_RECORD_ARGUMENTS=\"$<TARGET_FILE:dwso_record_arguments>\""
             "DWSO_SEND_CTRL=\"$<TARGET_FILE:dwso_send_ctrl>\""
-            "DWSO_TEST_DATA_DIR=\"${CMAKE_CURRENT_SOURCE_DIR}/data\""
             "DWSO_VERSION=\"${PROJECT_VERSION}\""
     )
     target_link_libraries(dwso_app_tests

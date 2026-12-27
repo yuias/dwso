@@ -137,7 +137,7 @@ TEST_CASE("A filter with *, ^ or $ is a regular expression that is searched for"
     CHECK_FALSE(expression.matches("http://pbs.twimg.com/image.jpg"));
 }
 
-TEST_CASE("The filters of the documentation and of the examples select what is said there") {
+TEST_CASE("The filters of the documentation select what is said there") {
     CHECK(filter("twimg.com").matches("https://pbs.twimg.com/media/a.jpg"));
     CHECK(filter("old-domain.com").matches("https://old-domain.com/a"));
     CHECK(filter("files.example.com").matches("https://files.example.com/a.zip"));
@@ -146,9 +146,6 @@ TEST_CASE("The filters of the documentation and of the examples select what is s
     CHECK_FALSE(filter(R"(\.jpg$)").matches("https://example.com/a.jpg?x=1"));
     CHECK(filter(R"(/(?-u:\d)*\.jpg$)").matches("https://example.com/123.jpg"));
     CHECK_FALSE(filter(R"(/(?-u:\d)*\.jpg$)").matches("https://example.com/１２３.jpg"));
-    // The filter of pixiv.js, which its comment gives for both domains, is in only one of them.
-    CHECK(filter("pxi").matches("https://i.pximg.net/img/1.jpg"));
-    CHECK_FALSE(filter("pxi").matches("https://www.pixiv.net/artworks/1"));
 }
 
 TEST_CASE("A class of ASCII names and the special first characters of a class are kept") {

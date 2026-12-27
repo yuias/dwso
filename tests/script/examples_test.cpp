@@ -1,4 +1,4 @@
-// The example scripts, in tests/data/scripts, and those in the documentation of scripts.
+// The example scripts in examples/scripts, and those in the documentation of scripts.
 
 #include <catch2/catch_test_macros.hpp>
 #include <filesystem>
@@ -18,13 +18,13 @@ using Lines = std::vector<std::string>;
 
 // Loads this one example.
 void loadExample(ScriptFixture& f, const std::string& name) {
-    f.options.directory = std::filesystem::path(DWSO_TEST_DATA_DIR) / "scripts";
+    f.options.directory = std::filesystem::path(DWSO_EXAMPLES_DIR) / "scripts";
     REQUIRE(f.scripts().loadOnly(name));
 }
 
 TEST_CASE("The four examples load together") {
     ScriptFixture f;
-    f.options.directory = std::filesystem::path(DWSO_TEST_DATA_DIR) / "scripts";
+    f.options.directory = std::filesystem::path(DWSO_EXAMPLES_DIR) / "scripts";
 
     REQUIRE(f.load());
 
@@ -33,7 +33,18 @@ TEST_CASE("The four examples load together") {
     }
 }
 
-TEST_CASE("pixiv.js sets the Referer and the User-Agent for an image of pximg.net") {
+TEST_CASE("pixiv.js sets the Referer and no User-Agent for a page of www.pixiv.net") {
+    ScriptFixture f;
+    loadExample(f, "pixiv.js");
+    BeforeRequestEvent event{.url = "https://www.pixiv.net/artworks/123456"};
+
+    f.scripts().run(event, {});
+
+    CHECK(event.headers == std::map<std::string, std::string>{{"Referer", "https://www.pixiv.net/"}});
+    CHECK_FALSE(event.user_agent);
+}
+
+TEST_CASE("pixiv.js sets the Referer and no User-Agent for an image of i.pximg.net") {
     ScriptFixture f;
     loadExample(f, "pixiv.js");
     BeforeRequestEvent event{.url = "https://i.pximg.net/img-original/img/2026/01/01/00/00/00/123456_p0.jpg"};
@@ -41,8 +52,20 @@ TEST_CASE("pixiv.js sets the Referer and the User-Agent for an image of pximg.ne
     f.scripts().run(event, {});
 
     CHECK(event.headers == std::map<std::string, std::string>{{"Referer", "https://www.pixiv.net/"}});
-    REQUIRE(event.user_agent);
-    CHECK(event.user_agent->starts_with("Mozilla/5.0 (Windows NT 10.0; Win64; x64)"));
+    CHECK_FALSE(event.user_agent);
+}
+
+TEST_CASE("pixiv.js leaves a URL alone that has the name elsewhere than as the domain of its host") {
+    ScriptFixture f;
+    loadExample(f, "pixiv.js");
+
+    for (const char* url : {"https://notpixiv.net/a.jpg", "https://example.com/?from=https://i.pximg.net/a.jpg",
+                            "https://www.pixiv.net@example.com/a.jpg"}) {
+        INFO(url);
+        BeforeRequestEvent event{.url = url};
+        f.scripts().run(event, {});
+        CHECK(event.headers.empty());
+    }
 }
 
 TEST_CASE("filename_cleanup.js decodes a name, joins its spaces and removes the parentheses at its end") {

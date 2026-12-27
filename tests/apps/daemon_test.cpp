@@ -132,7 +132,7 @@ TEST_CASE("script reload and script disable change what the running daemon does 
     const DaemonSetup setup;
     fs::create_directory(setup.config / "scripts");
     // The examples of the documentation run beside the script of the test.
-    for (const auto& example : fs::directory_iterator(fs::path(u8"" DWSO_TEST_DATA_DIR) / "scripts")) {
+    for (const auto& example : fs::directory_iterator(fs::path(u8"" DWSO_EXAMPLES_DIR) / "scripts")) {
         fs::copy_file(example.path(), setup.config / "scripts" / example.path().filename());
     }
     // With a const at its top level, which cannot be declared twice in one JavaScript realm.

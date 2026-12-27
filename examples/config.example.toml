@@ -1,0 +1,112 @@
+# The settings of dwso. Every value here is the default or is commented out, and a key that is left out keeps its
+# default. Before the first start, this file can be copied to config.toml in the config directory (by default
+# %USERPROFILE%\.config\dwso). Later, copy single lines into the config.toml there: the whole file would drop your
+# folders. When dwso saves config.toml, it writes it anew, without comments. docs/Configuration.md says when a
+# change applies.
+
+[general]
+language = "en"               # "en" or "ja"
+theme = "classic"             # not used; the window has its theme under [gui]
+skip_download_preview = true  # false: the window and the TUI show a preview of the file before they add it
+
+[download]
+# Where a folder without a save_path saves; the "default" folder and new folders start with it. An absolute path.
+# Unset: the Downloads folder of Windows.
+# default_directory = "<home>/Downloads"
+max_concurrent = 3            # downloads at the same time, in all folders together
+# Downloads at the same time in one folder, unless the folder sets its own max_concurrent. Unset: max_concurrent.
+# max_concurrent_per_folder = 3
+# Folders that download at the same time. Unset: no limit. When this and max_concurrent_per_folder are both set,
+# their product must not be above max_concurrent.
+# parallel_folder_count = 1
+retry_count = 3               # retries after the first attempt
+retry_delay_secs = 5          # wait before the first retry; each further wait is twice as long
+user_agent = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
+claim_wait_ms = 2000          # how long pause, delete and move wait for a download to stop; 0: 2000
+
+# The Referer header. A Referer that a download has of its own wins.
+[download.referrer]
+policy = "none"               # "none", "same_as_url", "url_path" (up to the last "/"), "url_origin" or "custom"
+# custom = "https://example.com/"
+
+[network]
+connect_timeout_secs = 30     # to connect to the server; 0: no limit
+# One request, from connecting to the last byte; 0: no limit. A longer one fails the attempt, so set it above the
+# time that your largest file needs.
+request_timeout_secs = 300
+
+[scripts]
+enabled = true                # false: no script is loaded
+directory = "scripts"         # of the .js files; a relative path is below the config directory
+timeout_secs = 30             # for loading a script and for each call of a handler; 0: no limit
+
+# Scripts that are switched off, by file name. A script that is not listed is on.
+[scripts.files]
+# "pixiv.js" = false
+
+[gui]
+theme = "system"              # "system" (as Windows), "light" or "dark"
+density = "comfortable"       # "comfortable" or "compact"
+drawing = "software"          # "software" or "gpu" (the graphics card)
+on_close = "exit"             # closing the window: "exit", "ask" (while downloads run) or "tray" (notification area)
+font_family = ""              # empty: the message font of Windows
+font_size = 13                # 8 to 32
+log_font_family = ""          # empty: Consolas
+log_font_size = 12            # 8 to 32
+
+# Keys of the TUI; those of the window are fixed. An action that is listed gets these keys in place of its own.
+# The lines below are the defaults. For the syntax, see docs/Keybindings.md.
+[keybindings]
+# move_up = ["k", "Up"]
+# move_down = ["j", "Down"]
+# move_to_top = ["g", "Home"]
+# move_to_bottom = ["G", "End"]
+# page_up = ["Ctrl+u"]
+# page_down = ["Ctrl+d"]
+# focus_next_pane = ["Tab"]
+# focus_prev_pane = ["BackTab"]
+# focus_left = ["h", "Left"]
+# focus_right = ["l", "Right"]
+# select_item = ["Enter"]
+# toggle_selection = ["Space"]
+# select_all = ["V"]
+# deselect_all = ["Escape"]
+# add_download = ["a"]
+# delete_download = ["d"]
+# toggle_download = ["s"]
+# retry_download = ["r"]
+# resume_all = ["S"]
+# pause_all = ["P"]
+# open_context_menu = ["m"]
+# edit_item = ["e"]
+# toggle_details = ["i"]
+# cycle_details_position = ["D"]
+# open_search = ["/"]
+# open_help = ["?"]
+# switch_folder = ["F"]
+# quit = ["q", "Ctrl+c"]
+# undo = ["Ctrl+z"]
+# back = ["Escape", "q"]
+# confirm_yes = ["y"]
+# confirm_no = ["n"]
+# reload_config = ["R"]
+
+# Folders, each a table with a unique key. dwso uses UUIDs, and adds a folder named "default" when none has that
+# name. A folder takes what it leaves out from the settings above.
+# [folders.3f2b8a52-8f6c-4d41-9b7e-5c1d2a6e9f10]
+# name = "Images"
+# save_path = '<home>/Downloads/Images'  # absolute; single quotes keep a backslash as it is
+# auto_date_directory = false            # true: save into a YYYYMMDD directory below save_path
+# auto_start_downloads = false           # true: start downloads when they are added
+# prevent_duplicate_url = false          # true: refuse a URL that is already in the queue of this folder
+# scripts_enabled = false                # false: no scripts for this folder
+# max_concurrent = 2                     # at most max_concurrent of [download]
+# user_agent = "ExampleAgent/1.0"
+# Like [scripts.files] and [download.referrer], for this folder:
+# [folders.3f2b8a52-8f6c-4d41-9b7e-5c1d2a6e9f10.script_files]
+# "filename_cleanup.js" = false
+# [folders.3f2b8a52-8f6c-4d41-9b7e-5c1d2a6e9f10.referrer]
+# policy = "url_origin"
+# Headers that a download gets when it is put into this folder:
+# [folders.3f2b8a52-8f6c-4d41-9b7e-5c1d2a6e9f10.default_headers]
+# Accept-Language = "en"
