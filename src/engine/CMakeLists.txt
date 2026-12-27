@@ -1,9 +1,11 @@
 add_library(dwso_engine STATIC
     download_file.cpp
+    host_breaker.cpp
     http_thread.cpp
     part_plan.cpp
     proxy.cpp
     response.cpp
+    slots.cpp
     task_runner.cpp
     url.cpp
 )
