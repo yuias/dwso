@@ -96,6 +96,17 @@ TEST_CASE("Removing a header ignores case and tells whether there was one") {
     CHECK_FALSE(removeHeader(task, "x-test"));
 }
 
+TEST_CASE("Every spelling of a header is replaced or removed") {
+    DownloadTask task;
+    task.headers = {{"Referer", "a"}, {"referer", "b"}, {"X-Test", "c"}};
+    setHeader(task, "REFERER", "d");
+    CHECK(task.headers == std::map<std::string, std::string>{{"REFERER", "d"}, {"X-Test", "c"}});
+
+    task.headers = {{"Referer", "a"}, {"referer", "b"}};
+    CHECK(removeHeader(task, "Referer"));
+    CHECK(task.headers.empty());
+}
+
 TEST_CASE("In an edit of headers the referrer wins over a header, and a removal over both") {
     DownloadTask task = newTask();
     task.headers = {{"Referer", "https://old/"}, {"Kept", "k"}, {"Gone", "g"}};

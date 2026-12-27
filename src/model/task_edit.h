@@ -20,7 +20,8 @@ DownloadTask newTask(std::string url, std::string folder_id, const Config& confi
 
 // Replaces a header of the same name, compared without ASCII case, and takes the name as it is given here.
 void setHeader(DownloadTask& task, std::string_view name, std::string_view value);
-// Removes one header of this name, compared without ASCII case. False when there is none.
+// Removes every header of this name, compared without ASCII case. A record can have several spellings of one name after
+// a change of folder, and one that stayed would still be sent. False when there is none.
 bool removeHeader(DownloadTask& task, std::string_view name);
 // The headers to set, then the referrer, then the headers to remove, so that the referrer wins over a `Referer` among
 // the headers, and a removal over everything.

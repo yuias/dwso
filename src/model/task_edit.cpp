@@ -41,11 +41,9 @@ void setHeader(DownloadTask& task, std::string_view name, std::string_view value
 
 bool removeHeader(DownloadTask& task, std::string_view name) {
     const auto lower = [](char c) { return c >= 'A' && c <= 'Z' ? static_cast<char>(c - 'A' + 'a') : c; };
-    const auto found = std::ranges::find_if(
-            task.headers, [&](const auto& header) { return std::ranges::equal(header.first, name, {}, lower, lower); });
-    if (found == task.headers.end()) return false;
-    task.headers.erase(found);
-    return true;
+    return std::erase_if(task.headers, [&](const auto& header) {
+               return std::ranges::equal(header.first, name, {}, lower, lower);
+           }) > 0;
 }
 
 void applyHeaderEdit(DownloadTask& task, const HeaderEdit& edit) {
