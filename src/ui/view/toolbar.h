@@ -4,7 +4,7 @@
 #include <optional>
 
 #include "contract/snapshot.h"
-#include "ui/command.h"
+#include "front/command.h"
 #include "ui/frame.h"
 #include "ui/geometry.h"
 #include "ui/screen.h"

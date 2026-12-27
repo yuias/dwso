@@ -1,6 +1,7 @@
 add_subdirectory(base)
 add_subdirectory(model)
 add_subdirectory(contract)
+add_subdirectory(front)
 add_subdirectory(log)
 add_subdirectory(ui)
 add_subdirectory(script)

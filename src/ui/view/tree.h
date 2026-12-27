@@ -2,11 +2,11 @@
 #define DWSO_UI_VIEW_TREE_H_
 
 #include "contract/snapshot.h"
+#include "front/selection.h"
 #include "ui/frame.h"
 #include "ui/geometry.h"
 #include "ui/scroll.h"
 #include "ui/screen.h"
-#include "ui/selection.h"
 #include "ui/view_state.h"
 
 namespace dwso {

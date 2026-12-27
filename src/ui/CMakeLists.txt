@@ -12,7 +12,6 @@ add_custom_command(
 
 add_library(dwso_ui STATIC
     closing.cpp
-    command.cpp
     dialog.cpp
     dialogs/add.cpp
     dialogs/delete.cpp
@@ -27,14 +26,12 @@ add_library(dwso_ui STATIC
     panel.cpp
     parts.cpp
     scroll.cpp
-    selection.cpp
     settings/draft.cpp
     settings/folders.cpp
     settings/form.cpp
     settings/settings_dialog.cpp
     text_cache.cpp
     text_field.cpp
-    view_state.cpp
     view/bars.cpp
     view/details.cpp
     view/list.cpp
@@ -47,5 +44,5 @@ add_library(dwso_ui STATIC
     "${look_icons}"
 )
 target_include_directories(dwso_ui PUBLIC "${CMAKE_BINARY_DIR}/generated")
-target_link_libraries(dwso_ui PUBLIC dwso_base dwso_contract)
+target_link_libraries(dwso_ui PUBLIC dwso_base dwso_contract dwso_front)
 dwso_configure_target(dwso_ui)

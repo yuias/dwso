@@ -6,9 +6,9 @@
 #include <optional>
 #include <string>
 
-#include "ui/command.h"
+#include "front/command.h"
+#include "front/selection.h"
 #include "ui/event.h"
-#include "ui/selection.h"
 
 // Which keys run which command, and which move the focus.
 

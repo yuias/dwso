@@ -12,7 +12,7 @@
 #include "base/uuid.h"
 #include "contract/snapshot.h"
 #include "contract/translator.h"
-#include "ui/command.h"
+#include "front/command.h"
 #include "ui/event.h"
 #include "ui/frame.h"
 #include "ui/geometry.h"

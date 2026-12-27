@@ -189,6 +189,14 @@ target_link_libraries(dwso_contract_tests PRIVATE dwso_contract Catch2::Catch2Wi
 dwso_configure_target(dwso_contract_tests)
 catch_discover_tests(dwso_contract_tests)
 
+add_executable(dwso_front_tests
+    front/queue_view_test.cpp
+    front/selection_test.cpp
+)
+target_link_libraries(dwso_front_tests PRIVATE dwso_front Catch2::Catch2WithMain)
+dwso_configure_target(dwso_front_tests)
+catch_discover_tests(dwso_front_tests)
+
 # The made-up data of the mock of the window.
 add_library(dwso_mock_data STATIC support/mock_data.cpp)
 target_include_directories(dwso_mock_data PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
@@ -224,7 +232,6 @@ add_executable(dwso_ui_tests
     ui/parts_test.cpp
     ui/scroll_test.cpp
     ui/select_test.cpp
-    ui/selection_test.cpp
     ui/settings_dialog_test.cpp
     ui/settings_folders_test.cpp
     ui/settings_scripts_test.cpp
@@ -328,15 +335,25 @@ if(WIN32)
     catch_discover_tests(dwso_window_mode_tests)
 endif()
 
-# src/ui and src/contract must stay free of system headers and of the engine. ninja knows which headers each of their
-# objects was compiled from.
+# src/ui, src/front and src/contract must stay free of system headers and of the engine, and src/front of ui too. ninja
+# knows which headers each of their objects was compiled from.
 if(WIN32)
+    set(check_includes ${CMAKE_COMMAND}
+        -DNINJA=${CMAKE_MAKE_PROGRAM}
+        -DBUILD_DIR=${CMAKE_BINARY_DIR}
+        -DSOURCE_DIR=${PROJECT_SOURCE_DIR}
+    )
+    set(check_includes_script ${CMAKE_CURRENT_SOURCE_DIR}/ui/check_includes.cmake)
     add_test(NAME ui_includes_only_what_it_may
-        COMMAND ${CMAKE_COMMAND}
-            -DNINJA=${CMAKE_MAKE_PROGRAM}
-            -DBUILD_DIR=${CMAKE_BINARY_DIR}
-            -DSOURCE_DIR=${PROJECT_SOURCE_DIR}
+        COMMAND ${check_includes}
+            "-DALLOWED=ui|front|contract|model|base"
             "-DOBJECTS=$<TARGET_OBJECTS:dwso_ui>;$<TARGET_OBJECTS:dwso_contract>"
-            -P ${CMAKE_CURRENT_SOURCE_DIR}/ui/check_includes.cmake
+            -P ${check_includes_script}
+    )
+    add_test(NAME front_includes_only_what_it_may
+        COMMAND ${check_includes}
+            "-DALLOWED=front|contract|model|base"
+            "-DOBJECTS=$<TARGET_OBJECTS:dwso_front>"
+            -P ${check_includes_script}
     )
 endif()

@@ -36,7 +36,8 @@ constexpr float kCursorHeight = 20;
 MainWindow::MainWindow(WindowHost& host, bool system_dark, ProgramInfo program)
     : host_(host), system_dark_(system_dark), program_(std::move(program)), text_(host.textSystem()), state_(host) {
     // Rows that the search hides leave the selection.
-    state_.search.setOnChange([this] {
+    state_.search_box.setOnChange([this] {
+        state_.search = state_.search_box.text();
         reconcileSelection();
         reportFocus();
     });
@@ -122,7 +123,7 @@ void MainWindow::takeSnapshot(std::shared_ptr<const Snapshot> snapshot) {
         }
     }
     if (!before || before->translator != snapshot_->translator) {
-        state_.search.setPlaceholder(snapshot_->translator->text("gui-search-history"));
+        state_.search_box.setPlaceholder(snapshot_->translator->text("gui-search-history"));
     }
     // The limit that was sent is shown until a snapshot has it, or another one: a limit that changed meanwhile wins.
     if (state_.sent_limit &&
@@ -132,18 +133,8 @@ void MainWindow::takeSnapshot(std::shared_ptr<const Snapshot> snapshot) {
     // What the user is typing is not touched.
     if (!state_.limit_box.focused()) restoreLimit(state_, *snapshot_);
 
-    // The folder that was shown was deleted, or none was chosen yet.
-    const std::vector<FolderEntry>& folders = snapshot_->folders;
-    if (!folders.empty() && std::ranges::find(folders, state_.folder, &FolderEntry::id) == folders.end()) {
-        const auto preferred = std::ranges::find_if(folders, &FolderEntry::is_default);
-        const std::string& next = preferred == folders.end() ? folders.front().id : preferred->id;
-        // History stays; only what is added from outside goes elsewhere.
-        if (state_.history) {
-            state_.folder = next;
-        } else {
-            state_.showFolder(next);
-        }
-        host_.send(intent::SelectFolder{.folder = next});
+    if (const std::optional<std::string> next = followFolders(state_, *snapshot_)) {
+        host_.send(intent::SelectFolder{.folder = *next});
     }
     reconcileSelection();
     reportFocus();
@@ -258,7 +249,7 @@ void MainWindow::makeCurrentLook(bool fonts_changed) {
         }
     }
     fitLines();
-    state_.search.setStyle(look_.body);
+    state_.search_box.setStyle(look_.body);
     state_.limit_box.setStyle(look_.body);
     for (const OpenDialog& open : dialogs_) open.dialog->setStyle(look_);
     host_.requestRedraw();
@@ -896,7 +887,7 @@ void MainWindow::pointerDown(Button button, const PointerEvent& event) {
     bool selected_all = false;
     if (element != nullptr && element->field != nullptr) {
         selected_all = enterField(element->field);
-        if (element->field == &state_.search) pane_ = Pane::Search;
+        if (element->field == &state_.search_box) pane_ = Pane::Search;
         ring_ = false;
     } else {
         focusField(nullptr);
@@ -1036,6 +1027,10 @@ void MainWindow::runCommand(Command command) {
     if (!run(command, state_, snapshot_ ? *snapshot_ : nothing, host_)) {
         if (command == Command::Quit) {
             close(CloseSource::QuitCommand);
+        } else if (command == Command::ToggleDetails) {
+            state_.panes.details = !state_.panes.details;
+        } else if (command == Command::ToggleLog) {
+            state_.panes.log = !state_.panes.log;
         } else {
             openDialog(command);
         }
@@ -1046,8 +1041,8 @@ void MainWindow::runCommand(Command command) {
 
 void MainWindow::settle() {
     // The search field is only shown in History, and a pane can have been closed.
-    if (!state_.history && field_ == &state_.search) focusField(nullptr);
-    if ((pane_ == Pane::Search && field_ != &state_.search) || (pane_ == Pane::Details && !state_.panes.details) ||
+    if (!state_.history && field_ == &state_.search_box) focusField(nullptr);
+    if ((pane_ == Pane::Search && field_ != &state_.search_box) || (pane_ == Pane::Details && !state_.panes.details) ||
         (pane_ == Pane::Log && !state_.panes.log)) {
         pane_ = Pane::List;
     }
@@ -1161,7 +1156,7 @@ void MainWindow::moveFocus(bool back) {
     const size_t at = found == panes.end() ? 0 : static_cast<size_t>(found - panes.begin());
     pane_ = panes[(at + (back ? panes.size() - 1 : 1)) % panes.size()];
     ring_ = true;
-    focusField(pane_ == Pane::Search ? &state_.search : nullptr);
+    focusField(pane_ == Pane::Search ? &state_.search_box : nullptr);
     host_.requestRedraw();
 }
 

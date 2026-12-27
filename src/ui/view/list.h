@@ -3,9 +3,7 @@
 
 #include <array>
 #include <cstddef>
-#include <vector>
 
-#include "base/uuid.h"
 #include "contract/snapshot.h"
 #include "ui/frame.h"
 #include "ui/geometry.h"
@@ -25,9 +23,6 @@ inline constexpr float kColumnMinWidth = 56;
 std::array<float, kColumnCount> columnWidths(const Columns& columns, float available, const tokens::Sizes& sizes);
 // Gives a column the width that its edge was dragged to.
 void dragColumn(ViewState& state, size_t column, float width);
-
-// The ids of the rows that are shown, in their order.
-std::vector<Uuid> shownIds(const Snapshot& snapshot, const ViewState& state);
 
 // The header and the rows of the shown folder or of History. Only the visible rows are laid out.
 void drawList(Frame& frame, const Rect& area, ViewState& state);

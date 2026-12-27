@@ -1,4 +1,4 @@
-#include "ui/command.h"
+#include "front/command.h"
 
 #include <algorithm>
 #include <expected>
@@ -78,13 +78,13 @@ bool opensDialog(Command command) {
            command == Command::Delete || command == Command::DeleteFolderTasks;
 }
 
-bool canRun(Command command, const ViewState& state, const Snapshot& snapshot) {
+bool canRun(Command command, const QueueView& view, const Snapshot& snapshot) {
     // Only a folder holds downloads of the queue. A row of History is a copy that can be neither started, moved nor
     // deleted.
-    const bool in_folder = !state.history;
-    const Selection& selection = state.selection;
+    const bool in_folder = !view.history;
+    const Selection& selection = view.selection;
     // Made only for the rules that look at rows: a searched History is costly to filter.
-    const auto rows = [&] { return shownRows(snapshot, state); };
+    const auto rows = [&] { return shownRows(snapshot, view); };
 
     switch (command) {
         case Command::NewFolder:
@@ -95,7 +95,7 @@ bool canRun(Command command, const ViewState& state, const Snapshot& snapshot) {
         case Command::DeleteFolderTasks: return in_folder && !rows().empty();
         // Links need a folder to go to, and there is none before the first snapshot.
         case Command::AddDialog:
-        case Command::Paste: return !state.folder.empty();
+        case Command::Paste: return !view.folder.empty();
         // The fields show the focused row, which must be one of those that the dialog changes.
         case Command::Edit: {
             const std::optional<Uuid> focus = selection.focus();
@@ -145,17 +145,17 @@ bool canRun(Command command, const ViewState& state, const Snapshot& snapshot) {
     return false;
 }
 
-bool run(Command command, ViewState& state, const Snapshot& snapshot, WindowHost& host) {
-    if (!canRun(command, state, snapshot)) return true;
-    state.notice.reset();
+bool run(Command command, QueueView& view, const Snapshot& snapshot, CommandHost& host) {
+    if (!canRun(command, view, snapshot)) return true;
+    view.notice.reset();
 
     // The selection is read against the rows that are there now, in their order; a row that is gone is left out.
-    const std::vector<const Row*> rows = shownRows(snapshot, state);
+    const std::vector<const Row*> rows = shownRows(snapshot, view);
     std::vector<Uuid> ids;
     ids.reserve(rows.size());
     for (const Row* row : rows) ids.push_back(row->id);
-    std::vector<Uuid> targets = state.selection.targets(ids);
-    std::optional<Uuid> focus = state.selection.focus();
+    std::vector<Uuid> targets = view.selection.targets(ids);
+    std::optional<Uuid> focus = view.selection.focus();
     if (findRow(rows, focus) == nullptr) focus.reset();
     const auto reorder = [&](ReorderTo to) { host.send(intent::Reorder{.targets = std::move(targets), .to = to}); };
 
@@ -168,15 +168,17 @@ bool run(Command command, ViewState& state, const Snapshot& snapshot, WindowHost
         case Command::Shortcuts:
         case Command::About:
         case Command::DeleteFolderTasks:
-        case Command::Quit: return false;
+        case Command::Quit:
+        case Command::ToggleDetails:
+        case Command::ToggleLog: return false;
         case Command::Paste: {
             std::expected<UrlInput, ClipboardError> input = host.readUrls();
             if (input) {
-                host.send(intent::Register{.input = std::move(*input), .folder = state.folder});
+                host.send(intent::Register{.input = std::move(*input), .folder = view.folder});
             } else if (input.error() == ClipboardError::InUse) {
-                state.notice = notice::ClipboardBusy{};
+                view.notice = notice::ClipboardBusy{};
             } else {
-                state.notice = notice::ClipboardTooLarge{};
+                view.notice = notice::ClipboardTooLarge{};
             }
             break;
         }
@@ -184,16 +186,16 @@ bool run(Command command, ViewState& state, const Snapshot& snapshot, WindowHost
         case Command::CopyUrl: {
             std::string urls;
             for (const Row* row : rows) {
-                if (!state.selection.contains(row->id)) continue;
+                if (!view.selection.contains(row->id)) continue;
                 if (!urls.empty()) urls += '\n';
                 urls += row->url;
             }
-            if (!host.writeClipboard(urls)) state.notice = notice::ClipboardBusy{};
+            if (!host.writeClipboard(urls)) view.notice = notice::ClipboardBusy{};
             break;
         }
         case Command::OpenFolder: {
             // Of the row that was clicked last, if it is selected; else of the first.
-            const bool focused = focus && state.selection.contains(*focus);
+            const bool focused = focus && view.selection.contains(*focus);
             host.send(intent::OpenFolder{.id = focused ? *focus : targets.front()});
             break;
         }
@@ -201,16 +203,14 @@ bool run(Command command, ViewState& state, const Snapshot& snapshot, WindowHost
         case Command::MoveDown: reorder(ReorderTo::Down); break;
         case Command::MoveTop: reorder(ReorderTo::Top); break;
         case Command::MoveBottom: reorder(ReorderTo::Bottom); break;
-        case Command::SelectAll: state.selection.selectAll(ids); break;
-        case Command::ClearSelection: state.selection.clear(); break;
-        case Command::ToggleDetails: state.panes.details = !state.panes.details; break;
-        case Command::ToggleLog: state.panes.log = !state.panes.log; break;
+        case Command::SelectAll: view.selection.selectAll(ids); break;
+        case Command::ClearSelection: view.selection.clear(); break;
         case Command::Toggle: host.send(intent::Toggle{.reference = focus, .targets = std::move(targets)}); break;
         case Command::Retry: host.send(intent::Retry{.targets = std::move(targets)}); break;
         case Command::ResumeAll: host.send(intent::ResumeAll{}); break;
         case Command::PauseAll: host.send(intent::PauseAll{}); break;
-        case Command::StartFolder: host.send(intent::StartFolder{.folder = state.folder}); break;
-        case Command::StopFolder: host.send(intent::StopFolder{.folder = state.folder}); break;
+        case Command::StartFolder: host.send(intent::StartFolder{.folder = view.folder}); break;
+        case Command::StopFolder: host.send(intent::StopFolder{.folder = view.folder}); break;
         case Command::ClearHistory: host.send(intent::ClearHistory{}); break;
     }
     return true;
@@ -230,9 +230,9 @@ bool canRunIn(const std::string& folder, Command command, const Snapshot& snapsh
     }
 }
 
-bool runIn(const std::string& folder, Command command, ViewState& state, const Snapshot& snapshot, WindowHost& host) {
+bool runIn(const std::string& folder, Command command, QueueView& view, const Snapshot& snapshot, CommandHost& host) {
     if (!canRunIn(folder, command, snapshot)) return true;
-    state.notice.reset();
+    view.notice.reset();
     if (command == Command::StartFolder) {
         host.send(intent::StartFolder{.folder = folder});
     } else if (command == Command::StopFolder) {
@@ -243,19 +243,17 @@ bool runIn(const std::string& folder, Command command, ViewState& state, const S
     return true;
 }
 
-bool canChangeFolder(const ViewState& state, const Snapshot& snapshot) {
-    return !state.history && snapshot.folders.size() > 1 && anySelected(shownRows(snapshot, state), state.selection);
+bool canChangeFolder(const QueueView& view, const Snapshot& snapshot) {
+    return !view.history && snapshot.folders.size() > 1 && anySelected(shownRows(snapshot, view), view.selection);
 }
 
-void changeFolder(const std::string& folder, ViewState& state, const Snapshot& snapshot, WindowHost& host) {
-    if (state.folder == folder || !canChangeFolder(state, snapshot) ||
+void changeFolder(const std::string& folder, QueueView& view, const Snapshot& snapshot, CommandHost& host) {
+    if (view.folder == folder || !canChangeFolder(view, snapshot) ||
         std::ranges::find(snapshot.folders, folder, &FolderEntry::id) == snapshot.folders.end()) {
         return;
     }
-    state.notice.reset();
-    std::vector<Uuid> ids;
-    for (const Row* row : shownRows(snapshot, state)) ids.push_back(row->id);
-    host.send(intent::ChangeFolder{.targets = state.selection.targets(ids), .folder = folder});
+    view.notice.reset();
+    host.send(intent::ChangeFolder{.targets = view.selection.targets(shownIds(snapshot, view)), .folder = folder});
 }
 
 }  // namespace dwso

@@ -1,6 +1,7 @@
 # Fails when an object was compiled from a header that it may not include: one of the Windows SDK other than the C
-# runtime, one of src/ outside ui, contract, model and base, or one of those that read or write files.
-# Takes NINJA, BUILD_DIR, SOURCE_DIR and OBJECTS, the absolute paths of the objects.
+# runtime, one of src/ outside the directories of ALLOWED, or one of those that read or write files.
+# Takes NINJA, BUILD_DIR, SOURCE_DIR, OBJECTS, the absolute paths of the objects, and ALLOWED, the names of the
+# directories with `|` between them.
 
 # Windows does not tell paths apart by case.
 string(TOLOWER "${SOURCE_DIR}/src/" sources)
@@ -29,7 +30,7 @@ foreach(object IN LISTS OBJECTS)
             continue()
         endif()
         string(SUBSTRING "${line}" ${sources_length} -1 header)
-        if(NOT header MATCHES "^(ui|contract|model|base)/"
+        if(NOT header MATCHES "^(${ALLOWED})/"
            OR header MATCHES "^(model/(config_file|queue_file|completion_log)|base/file)\\.h$")
             message(FATAL_ERROR "${target} includes src/${header}, which it may not")
         endif()

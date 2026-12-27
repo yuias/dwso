@@ -26,6 +26,7 @@
 #include "contract/event.h"
 #include "contract/intent.h"
 #include "engine/downloads.h"
+#include "front/program_info.h"
 #include "platform/windows/folders.h"
 #include "session/controller.h"
 #include "shell/windows/clipboard.h"

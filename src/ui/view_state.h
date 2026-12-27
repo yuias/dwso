@@ -10,12 +10,10 @@
 #include <vector>
 
 #include "base/uuid.h"
-#include "contract/notice.h"
-#include "contract/snapshot.h"
+#include "front/queue_view.h"
 #include "ui/field_host.h"
 #include "ui/layout.h"
 #include "ui/scroll.h"
-#include "ui/selection.h"
 #include "ui/text_field.h"
 
 namespace dwso {
@@ -58,19 +56,14 @@ struct SentLimit {
 };
 
 // What the window remembers between frames.
-struct ViewState {
-    explicit ViewState(FieldHost& host) : search(host), limit_box(host) {}
+struct ViewState : QueueView {
+    explicit ViewState(FieldHost& host) : search_box(host), limit_box(host) {}
 
-    bool history = false;
-    // The folder that is shown, and in History the one that was shown before, which is where links that come from
-    // outside the list go.
-    std::string folder{};
     Panes panes{};
     ScrollState tree_scroll{};
-    TextField search;     // of History
-    TextField limit_box;  // of the toolbar, with the number of simultaneous downloads
+    TextField search_box;  // of History; its text is copied into `search`
+    TextField limit_box;   // of the toolbar, with the number of simultaneous downloads
     std::optional<SentLimit> sent_limit{};
-    Selection selection{};
     Columns columns{};
     std::array<float, kColumnCount> column_widths{};     // of the last frame
     std::map<std::string, ScrollState> folder_scroll{};  // of the list, by folder
@@ -80,24 +73,8 @@ struct ViewState {
     size_t page_rows = 1;       // how many rows the list showed, for the page keys
     bool reveal_focus = false;  // the list is to scroll to the focused row, after a key moved it
     bool reveal_node = false;   // the tree is to scroll to what is shown, after a key moved it
-    std::optional<Notice> notice{};
     std::optional<DropTarget> drop{};
-    // Edit was asked for this row before the snapshot had its values. The dialog opens with the one that has them,
-    // unless a key, a press or another focus comes first.
-    std::optional<Uuid> edit_when_ready{};
-
-    // Shows a folder or History. The selection belongs to one list, so another one starts without.
-    void showFolder(const std::string& id);
-    void showHistory();
 };
-
-// The rows of the list that is shown: those of the folder, or those of History whose name has the searched text in it,
-// without regard to case. Valid as long as the snapshot.
-std::vector<const Row*> shownRows(const Snapshot& snapshot, const ViewState& state);
-
-// The download whose details and log are shown: the focused one of the snapshot, as long as it is also the focus of the
-// list. The snapshot follows a change of the focus a little later, and meanwhile the old one must not be shown.
-const FocusedTask* shownTask(const Snapshot& snapshot, const ViewState& state);
 
 }  // namespace dwso
 

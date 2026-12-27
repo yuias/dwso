@@ -1,4 +1,4 @@
-#include "ui/selection.h"
+#include "front/selection.h"
 
 #include <catch2/catch_test_macros.hpp>
 
@@ -90,6 +90,34 @@ TEST_CASE("A change of the focus is given once") {
     CHECK_FALSE(s.takeFocusChange().has_value());
     s.reset();
     CHECK(s.takeFocusChange() == Change(std::in_place));
+}
+
+TEST_CASE("Moving the focus keeps the marks") {
+    Selection s;
+    s.toggle(kRows, id(2));
+    s.toggle(kRows, id(3));
+    s.moveFocus(kRows, {.rows = 1});
+    CHECK(s.focus() == id(4));
+    CHECK(s.targets(kRows) == std::vector{id(2), id(3)});
+}
+
+TEST_CASE("Where cursor and marks are apart, a command acts on the marked rows that the focus is one of") {
+    Selection s;
+    s.toggle(kRows, id(2));
+    s.toggle(kRows, id(3));
+    CHECK(s.orFocus().targets(kRows) == std::vector{id(2), id(3)});
+}
+
+TEST_CASE("Where the focus is not marked, a command acts on its row alone") {
+    Selection s;
+    s.toggle(kRows, id(2));
+    s.focusRow(kRows, id(5));
+    CHECK(s.orFocus().targets(kRows) == std::vector{id(5)});
+    CHECK(s.orFocus().focus() == id(5));
+}
+
+TEST_CASE("Without a focus a command of the cursor has nothing to act on") {
+    CHECK(Selection().orFocus().targets(kRows).empty());
 }
 
 }  // namespace

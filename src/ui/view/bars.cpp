@@ -9,8 +9,8 @@
 #include <vector>
 
 #include "contract/notice_text.h"
+#include "front/command.h"
 #include "model/text.h"
-#include "ui/command.h"
 #include "ui/look_icons.h"
 #include "ui/parts.h"
 
@@ -115,8 +115,8 @@ void drawSummary(Frame& frame, const Rect& area, ViewState& state) {
     const Rect field{.x = right - width, .y = area.y + (area.height - height) / 2, .width = width, .height = height};
     // The icon sits in the padding of the field, a little nearer to its edge than a text does.
     const float nearer = sizes.space_1;
-    state.search.setInset(sizes.icon_size + sizes.space_3 - nearer);
-    parts::field(frame, {.kind = "search"}, field, state.search, t.text("gui-search-history"));
+    state.search_box.setInset(sizes.icon_size + sizes.space_3 - nearer);
+    parts::field(frame, {.kind = "search"}, field, state.search_box, t.text("gui-search-history"));
     parts::icon(frame, IconName::Search,
                 {.x = field.x + sizes.hairline + sizes.space_3 - nearer + sizes.icon_size / 2,
                  .y = field.y + field.height / 2},

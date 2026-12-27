@@ -1,15 +1,16 @@
-#include "ui/command.h"
+#include "front/command.h"
 
 #include <cstddef>
 #include <expected>
 #include <initializer_list>
 #include <string>
+#include <string_view>
 #include <variant>
 #include <vector>
 
 #include <catch2/catch_test_macros.hpp>
 
-#include "ui/view/list.h"
+#include "front/queue_view.h"
 #include "window_fixture.h"
 
 namespace dwso {
@@ -179,14 +180,19 @@ TEST_CASE("Select all needs rows, and clear selection needs a selected one") {
     CHECK_FALSE(c.can(SelectAll));
 }
 
+// The window carries these out, so they are chosen in its View menu.
 TEST_CASE("The commands of the panes hide them and show them again") {
-    Commands c;
-    c.perform(ToggleDetails);
-    CHECK_FALSE(c.state.panes.details);
-    c.perform(ToggleLog);
-    CHECK_FALSE(c.state.panes.log);
-    c.perform(ToggleDetails);
-    CHECK(c.state.panes.details);
+    WindowFixture f(mockSnapshot());
+    const auto choose = [&f](std::string_view line) {
+        f.click("menu-bar", "2");
+        f.click("menu", line);
+    };
+    choose("0");
+    CHECK_FALSE(f.window.layout().panes.details);
+    choose("1");
+    CHECK_FALSE(f.window.layout().panes.log);
+    choose("0");
+    CHECK(f.window.layout().panes.details);
 }
 
 TEST_CASE("A toggle names the focused row and the selected ones") {

@@ -152,14 +152,6 @@ void dragColumn(ViewState& state, size_t column, float width) {
     }
 }
 
-std::vector<Uuid> shownIds(const Snapshot& snapshot, const ViewState& state) {
-    const std::vector<const Row*> rows = shownRows(snapshot, state);
-    std::vector<Uuid> ids;
-    ids.reserve(rows.size());
-    for (const Row* row : rows) ids.push_back(row->id);
-    return ids;
-}
-
 void drawList(Frame& frame, const Rect& area, ViewState& state) {
     const tokens::Palette& p = frame.look.palette;
     const tokens::Sizes& sizes = frame.look.sizes;

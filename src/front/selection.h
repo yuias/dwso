@@ -1,5 +1,5 @@
-#ifndef DWSO_UI_SELECTION_H_
-#define DWSO_UI_SELECTION_H_
+#ifndef DWSO_FRONT_SELECTION_H_
+#define DWSO_FRONT_SELECTION_H_
 
 #include <cstddef>
 #include <optional>
@@ -45,6 +45,12 @@ public:
     void clear() { selected_.clear(); }
     // Moves the focus. The row is selected alone, or with `extend` the range from the anchor to it.
     void step(std::span<const Uuid> rows, Step to, bool extend);
+    // Moves the focus and leaves the selected rows as they are.
+    void moveFocus(std::span<const Uuid> rows, Step to);
+    void focusRow(std::span<const Uuid> rows, const Uuid& id);
+    // What a command acts on where the cursor and the marks are apart: this selection when the focus is in it, else
+    // the focused row alone. Without a focus it is empty.
+    Selection orFocus() const;
     // Takes in a new list: rows that are gone leave the selection, and a focus whose row is gone moves to the row that
     // took its place, or to the last one.
     void reconcile(std::span<const Uuid> rows);
@@ -53,6 +59,8 @@ public:
 
 private:
     void focusOn(std::span<const Uuid> rows, size_t index);
+    // The index that a step leads to, in a list that is not empty.
+    size_t targetOf(std::span<const Uuid> rows, Step to) const;
 
     std::set<Uuid> selected_;
     std::optional<Uuid> focus_;
@@ -63,4 +71,4 @@ private:
 
 }  // namespace dwso
 
-#endif  // DWSO_UI_SELECTION_H_
+#endif  // DWSO_FRONT_SELECTION_H_

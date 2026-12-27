@@ -7,7 +7,7 @@
 #include <string_view>
 
 #include "contract/intent.h"
-#include "ui/screen.h"
+#include "front/command.h"
 
 // What a paste of links reads from the clipboard. A text field reads its own paste through its host.
 

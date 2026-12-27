@@ -6,7 +6,7 @@
 #include <vector>
 
 #include "contract/translator.h"
-#include "ui/command.h"
+#include "front/command.h"
 #include "ui/keys.h"
 #include "ui/parts.h"
 

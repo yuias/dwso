@@ -2,20 +2,14 @@
 #define DWSO_UI_DIALOGS_INFO_H_
 
 #include <cstddef>
-#include <string>
 #include <utility>
 
+#include "front/program_info.h"
 #include "ui/dialog.h"
 
 // The two dialogs that only tell: the keyboard shortcuts and the version.
 
 namespace dwso {
-
-// What About shows.
-struct ProgramInfo {
-    std::string version{};  // with the commit
-    std::string pipe{};     // of the control pipe
-};
 
 class ShortcutsDialog final : public Dialog {
 public:

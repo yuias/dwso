@@ -1,4 +1,4 @@
-#include "ui/selection.h"
+#include "front/selection.h"
 
 #include <algorithm>
 
@@ -74,8 +74,7 @@ void Selection::selectAll(std::span<const Uuid> rows) {
     if (!anchor_) anchor_ = rows.front();
 }
 
-void Selection::step(std::span<const Uuid> rows, Step to, bool extend) {
-    if (rows.empty()) return;
+size_t Selection::targetOf(std::span<const Uuid> rows, Step to) const {
     const auto last = static_cast<ptrdiff_t>(rows.size()) - 1;
     const auto current = indexOf(rows, focus_);
     ptrdiff_t target = 0;
@@ -89,12 +88,36 @@ void Selection::step(std::span<const Uuid> rows, Step to, bool extend) {
             target = std::clamp<ptrdiff_t>(static_cast<ptrdiff_t>(*current) + to.rows, 0, last);
         }
     }
-    const Uuid id = rows[static_cast<size_t>(target)];
+    return static_cast<size_t>(target);
+}
+
+void Selection::step(std::span<const Uuid> rows, Step to, bool extend) {
+    if (rows.empty()) return;
+    const Uuid id = rows[targetOf(rows, to)];
     if (extend) {
         extendTo(rows, id);
     } else {
         click(rows, id);
     }
+}
+
+void Selection::moveFocus(std::span<const Uuid> rows, Step to) {
+    if (!rows.empty()) focusOn(rows, targetOf(rows, to));
+}
+
+void Selection::focusRow(std::span<const Uuid> rows, const Uuid& id) {
+    if (const auto index = indexOf(rows, id)) focusOn(rows, *index);
+}
+
+Selection Selection::orFocus() const {
+    if (focus_ && selected_.contains(*focus_)) return *this;
+    Selection out;
+    if (!focus_) return out;
+    out.selected_ = {*focus_};
+    out.focus_ = focus_;
+    out.focus_index_ = focus_index_;
+    out.anchor_ = focus_;
+    return out;
 }
 
 void Selection::reconcile(std::span<const Uuid> rows) {

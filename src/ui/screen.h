@@ -10,6 +10,7 @@
 #include <vector>
 
 #include "contract/intent.h"
+#include "front/command.h"
 #include "model/config.h"
 #include "ui/canvas.h"
 #include "ui/event.h"
@@ -57,14 +58,9 @@ struct TrayContent {
 // What is asked of the icon. IconGone says that it was lost and could not be added again.
 enum class TrayCommand { Open, ResumeAll, PauseAll, Quit, IconGone };
 
-// Why the clipboard gave nothing.
-enum class ClipboardError { InUse, TooLarge };
-
-class WindowHost : public FieldHost {
+// `writeClipboard` is in both bases, and one override serves them: it is called through one of the two.
+class WindowHost : public FieldHost, public CommandHost {
 public:
-    virtual void send(Intent intent) = 0;
-    // What a paste gets.
-    virtual std::expected<UrlInput, ClipboardError> readUrls() = 0;
     // Whether the window could be drawn this way; changes nothing.
     virtual std::expected<void, std::string> checkDrawing(Drawing drawing) = 0;
     // Draws this way from now on. What is in use stays when that fails.
