@@ -141,6 +141,8 @@ DWriteTextSystem::DWriteTextSystem() {
     THROW_IF_FAILED(factory_->GetSystemFontCollection(collection_.put()));
     THROW_IF_FAILED(factory_->CreateTypography(typography_.put()));
     THROW_IF_FAILED(typography_->AddFontFeature({DWRITE_FONT_FEATURE_TAG_TABULAR_FIGURES, 1}));
+    // A typography takes the place of the default features of a layout, so kerning has to be asked for.
+    THROW_IF_FAILED(typography_->AddFontFeature({DWRITE_FONT_FEATURE_TAG_KERNING, 1}));
     interface_ = makeFace(kInterfaceFamily, kInterfaceJapanese);
     log_ = makeFace(kLogFamily, kLogJapanese);
     UErrorCode status = U_ZERO_ERROR;

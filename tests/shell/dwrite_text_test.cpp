@@ -294,6 +294,13 @@ TEST_CASE("Digits have one width, also in a font whose own digits differ") {
     CHECK(system.createLayout("1111", {})->width() == Catch::Approx(system.createLayout("0000", {})->width()));
 }
 
+TEST_CASE("A pair of letters that the font kerns is closer than the two letters by themselves") {
+    DWriteTextSystem system;
+    const auto width = [&system](std::string_view text) { return system.createLayout(text, {})->width(); };
+    // Segoe UI draws the "o" under the bar of the "T".
+    CHECK(width("To") < width("T") + width("o") - 0.5F);
+}
+
 TEST_CASE("The installed families are listed by name, without regard to case") {
     DWriteTextSystem system;
     const std::vector<std::string> families = system.families();
