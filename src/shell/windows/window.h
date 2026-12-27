@@ -5,40 +5,74 @@
 
 #include <chrono>
 #include <deque>
+#include <expected>
 #include <functional>
 #include <memory>
+#include <mutex>
 #include <optional>
 #include <string>
 #include <string_view>
 
+#include "contract/event.h"
+#include "contract/intent.h"
 #include "shell/windows/d2d_canvas.h"
 #include "shell/windows/dwrite_text.h"
 #include "shell/windows/input_method.h"
-#include "ui/field_host.h"
 #include "ui/geometry.h"
+#include "ui/screen.h"
 #include "ui/text_field.h"
 
 namespace dwso {
 
-// A window that holds text fields: it passes them keys, the pointer and the input method, and draws them. Use it from
-// the thread that made it. An exception while a message is handled ends the program.
-class Window final : public FieldHost {
-public:
-    using InputContextFactory = std::function<std::unique_ptr<InputContext>(HWND)>;
-    using KeyState = std::function<bool(int key)>;  // whether the key with this VK_ code is held down
+using InputContextFactory = std::function<std::unique_ptr<InputContext>(HWND)>;
+using KeyState = std::function<bool(int key)>;  // whether the key with this VK_ code is held down
 
-    // The size of the client area is in units of 1/96 inch. The window is not shown. input makes the input method of
-    // the new window. Tests replace key_down, because the state of the real keyboard reaches every window.
-    Window(
-            const wchar_t* title, float width, float height, Renderer renderer, const InputContextFactory& input,
-            KeyState key_down = [](int key) { return ::GetKeyState(key) < 0; });
+// The SPI_GETWHEELSCROLL setting of Windows: the rows, or for the horizontal wheel the characters, of a notch.
+UINT wheelSetting(bool horizontal);
+
+// What a window takes from the program around it and from Windows. Tests replace whatever would read the keyboard, the
+// clipboard or a setting of the machine.
+struct WindowServices {
+    std::function<void(Intent)> send = [](const Intent& /*intent*/) {};
+    // What a paste gets.
+    std::function<std::expected<UrlInput, ClipboardError>()> read_urls = [] {
+        return std::expected<UrlInput, ClipboardError>(PastedData{});
+    };
+    InputContextFactory input = [](HWND window) { return std::make_unique<ImmInputContext>(window); };
+    KeyState key_down = [](int key) { return ::GetKeyState(key) < 0; };
+    std::function<bool()> system_dark = [] { return true; };
+    std::function<UINT(bool horizontal)> wheel_lines = wheelSetting;
+};
+
+// Draws a frame. When that finds the graphics device lost, `rebuild` makes what belongs to the device again and the
+// frame is drawn once more. Throws when the device is lost the second time too.
+void drawFrame(const std::function<FrameResult()>& draw, const std::function<void()>& rebuild);
+
+// A window that shows a Screen: it passes it the pointer, the keys and the input method, and draws it. Use it from the
+// thread that made it, except post(). An exception while a message is handled ends the program; one while a frame is
+// drawn closes the window and is kept in failure().
+class Window final : public WindowHost {
+public:
+    // The size of the client area is in units of 1/96 inch. The window is not shown, and has nothing to show until a
+    // screen is attached.
+    Window(const wchar_t* title, SIZE client_size, Renderer renderer, WindowServices services = {});
     ~Window() override;
     Window(const Window&) = delete;
     Window& operator=(const Window&) = delete;
 
     HWND hwnd() const { return window_; }  // null after the window was destroyed
-    // Tab moves through the fields in the order in which they were added.
-    TextField& addField();
+    // The screen has to live as long as the messages of the window are handled. It may be destroyed before the window
+    // object, which does not use it then.
+    void attach(Screen& screen);
+    // Gives an event to the handler of setOnEvent, on the thread of the window. May be called from any thread while
+    // the object lives; after the window was destroyed the event is dropped.
+    void post(UiEvent event);
+    void setOnEvent(std::function<void(UiEvent)> handler);
+    void setRenderer(Renderer renderer);
+    // Draws a frame now, also into a window that is not shown. A window that is shown draws when Windows asks for it.
+    void drawNow();
+    // Why a frame could not be drawn; empty while all is well. The window closes itself then.
+    const std::string& failure() const { return failure_; }
 
     TextSystem& textSystem() override { return text_; }
     std::chrono::steady_clock::time_point now() override { return std::chrono::steady_clock::now(); }
@@ -46,43 +80,65 @@ public:
     std::optional<std::string> readClipboard() override;
     bool writeClipboard(std::string_view text) override;
     void requestRedraw() override;
-    void finishComposition(CompositionEnd how) override { input_->finish(how); }
+    void finishComposition(CompositionEnd how) override;
+    void send(Intent intent) override { services_.send(std::move(intent)); }
+    std::expected<UrlInput, ClipboardError> readUrls() override { return services_.read_urls(); }
+    // The window is destroyed when the message that is handled now is done with.
+    void closeWindow() override;
 
 private:
     static LRESULT CALLBACK procedure(HWND window, UINT message, WPARAM wparam, LPARAM lparam) noexcept;
     LRESULT onMessage(UINT message, WPARAM wparam, LPARAM lparam);
+    bool onKey(WPARAM key, LPARAM lparam);
     void onCharacter(char16_t unit);
-    void onComposition(LPARAM flags);
-    void onPointerDown(LPARAM lparam);
+    void onComposition(TextField& field, LPARAM flags);
+    void onPointerDown(Button button, LPARAM lparam);
+    void onPointerUp(Button button, LPARAM lparam);
+    void onWheel(bool horizontal, WPARAM wparam, LPARAM lparam);
     void paint();
+    FrameResult renderTo(UINT width, UINT height);
+    void deliverEvents();
 
-    // The enabled field at the point, or null.
-    TextField* fieldAt(POINT pixel);
-    Point toUnits(POINT pixel) const;
-    RECT toPixels(const Rect& area) const;
-    // Null takes the focus away from the fields.
-    void moveFocus(TextField* field);
-    void moveFocusByTab(bool backward);
-    // Takes the focus from the field that has it, without forgetting which one that is.
-    void blurField();
-    void updateInputEnabled();
+    // The field of the screen that has the keyboard; null without one. Asked for each time, because every call into
+    // the screen can move the focus.
+    TextField* focusedField() const { return screen_ != nullptr ? screen_->focusedField() : nullptr; }
+    // After every call into the screen: the input method and the timer follow what it did.
+    void afterScreen();
+    void pushShellState();
+    void syncInput();
+    void scheduleFrame(std::optional<std::chrono::milliseconds> wait);
     void placeCandidateWindow();
 
+    Point toUnits(POINT pixel) const;
+    RECT toPixels(const Rect& area) const;
+
+    WindowServices services_;
     DWriteTextSystem text_;
     Renderer renderer_;
-    KeyState key_down_;
     HWND window_ = nullptr;
     UINT dpi_ = USER_DEFAULT_SCREEN_DPI;
     std::unique_ptr<InputContext> input_;
     std::unique_ptr<D2DCanvas> canvas_;  // made for the first frame, as chain_
     std::unique_ptr<SwapChain> chain_;
-    std::deque<TextField> fields_;  // a deque, because the fields stay where they are when one is added
-    TextField* focus_ = nullptr;    // kept while the window does not have the focus
+    Screen* screen_ = nullptr;
+    ShellState shell_{.active = false};
+    std::string failure_;
+
     bool has_focus_ = false;
+    std::optional<bool> input_enabled_;  // nothing before the input method was told the first time
+    const TextField* input_field_ = nullptr;
+    RECT candidate_{};             // where the candidate window was put last
     char16_t high_surrogate_ = 0;  // the first half of a character that arrives in two messages
+    unsigned buttons_ = 0;         // of the pointer that are down
     int click_count_ = 0;
     DWORD click_time_ = 0;
     POINT click_position_{};
+
+    std::function<void(UiEvent)> on_event_;
+    std::mutex mutex_;  // of what follows, which post() reaches from other threads
+    std::deque<UiEvent> events_;
+    HWND post_to_ = nullptr;    // the window, as long as it can take events
+    bool wake_posted_ = false;  // a message that delivers the events is on its way
 };
 
 }  // namespace dwso

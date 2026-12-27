@@ -193,6 +193,12 @@ target_include_directories(dwso_mock_data PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
 target_link_libraries(dwso_mock_data PUBLIC dwso_contract)
 dwso_configure_target(dwso_mock_data)
 
+# A screen of text fields only.
+add_library(dwso_fields_screen STATIC support/fields_screen.cpp)
+target_include_directories(dwso_fields_screen PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
+target_link_libraries(dwso_fields_screen PUBLIC dwso_ui)
+dwso_configure_target(dwso_fields_screen)
+
 add_executable(dwso_ui_tests
     ui/bars_test.cpp
     ui/command_test.cpp
@@ -276,7 +282,7 @@ if(WIN32)
         shell/input_method_test.cpp
         shell/window_test.cpp
     )
-    target_link_libraries(dwso_shell_tests PRIVATE dwso_shell Catch2::Catch2WithMain)
+    target_link_libraries(dwso_shell_tests PRIVATE dwso_shell dwso_fields_screen Catch2::Catch2WithMain)
     dwso_configure_target(dwso_shell_tests)
     catch_discover_tests(dwso_shell_tests)
 endif()

@@ -45,6 +45,13 @@ Picture drawPicture(D2DCanvas& canvas, float dpi, Content content) {
     return {canvas.readPixels(bitmap.get())};
 }
 
+TEST_CASE("Only the errors of a lost device say that it is lost") {
+    CHECK(isDeviceLost(D2DERR_RECREATE_TARGET));
+    CHECK(isDeviceLost(DXGI_ERROR_DEVICE_REMOVED));
+    CHECK(isDeviceLost(DXGI_ERROR_DEVICE_RESET));
+    CHECK_FALSE(isDeviceLost(E_OUTOFMEMORY));
+}
+
 TEST_CASE("A fill is drawn inside the clip and nowhere else") {
     D2DCanvas canvas(Renderer::Software);
     const Picture picture = drawPicture(canvas, 96, [&] {

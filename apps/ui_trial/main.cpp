@@ -31,8 +31,8 @@
 #include "contract/notice.h"
 #include "shell/windows/d2d_canvas.h"
 #include "shell/windows/dwrite_text.h"
-#include "shell/windows/input_method.h"
 #include "shell/windows/window.h"
+#include "support/fields_screen.h"
 #include "support/mock_data.h"
 #include "ui/look.h"
 #include "ui/main_window.h"
@@ -294,18 +294,27 @@ void writeShots(const Options& options) {
 }
 
 // Returns when the window has been closed.
-void runWindow(Renderer renderer) {
+void runUntilClosed(const Window& window) {
+    MSG message{};
+    while (window.hwnd() != nullptr && ::GetMessageW(&message, nullptr, 0, 0) > 0) {
+        ::TranslateMessage(&message);
+        ::DispatchMessageW(&message);
+    }
+    if (!window.failure().empty()) throw std::runtime_error(window.failure());
+}
+
+void runFields(Renderer renderer) {
     constexpr int kRows = 4;
-    Window window(L"dwso UI trial", 2 * kMargin + kFieldWidth,
-                  2 * kMargin + kRowHeight * kRows - (kRowHeight - kFieldHeight), renderer,
-                  [](HWND handle) { return std::make_unique<ImmInputContext>(handle); });
+    Window window(L"dwso UI trial",
+                  {.cx = static_cast<LONG>(2 * kMargin + kFieldWidth),
+                   .cy = static_cast<LONG>(2 * kMargin + kRowHeight * kRows - (kRowHeight - kFieldHeight))},
+                  renderer);
+    FieldsScreen screen(window);
 
     int rows = 0;
     const auto add = [&](float width = kFieldWidth) -> TextField& {
-        TextField& field = window.addField();
         const float y = kMargin + kRowHeight * static_cast<float>(rows++);
-        field.setBounds({.x = kMargin, .y = y, .width = width, .height = kFieldHeight});
-        return field;
+        return screen.add({.x = kMargin, .y = y, .width = width, .height = kFieldHeight});
     };
     add().setPlaceholder("URL を入力");
     add(kWindowNarrowFieldWidth);
@@ -314,12 +323,10 @@ void runWindow(Renderer renderer) {
     disabled.setText("archive.tar.gz の保存先");
     disabled.setEnabled(false);
 
+    window.attach(screen);
+    window.drawNow();
     ::ShowWindow(window.hwnd(), SW_SHOWDEFAULT);
-    MSG message{};
-    while (window.hwnd() != nullptr && ::GetMessageW(&message, nullptr, 0, 0) > 0) {
-        ::TranslateMessage(&message);
-        ::DispatchMessageW(&message);
-    }
+    runUntilClosed(window);
 }
 
 }  // namespace
@@ -342,7 +349,7 @@ int wmain(int argc, wchar_t* argv[]) {
         } else if (!options->png.empty()) {
             dwso::writeSheet(*options);
         } else {
-            dwso::runWindow(options->renderer);
+            dwso::runFields(options->renderer);
         }
     } catch (const std::exception& error) {
         std::println(stderr, "{}", error.what());

@@ -12,9 +12,15 @@
 #include <cstdint>
 #include <functional>
 #include <memory>
+#include <stdexcept>
 #include <string>
 #include <string_view>
+#include <thread>
+#include <utility>
+#include <variant>
 #include <vector>
+
+#include "support/fields_screen.h"
 
 namespace dwso {
 namespace {
@@ -63,29 +69,83 @@ private:
     HWND window_;
 };
 
+// The screen of the fields, which also remembers what reached it.
+class RecordingScreen final : public FieldsScreen {
+public:
+    using FieldsScreen::FieldsScreen;
+
+    std::vector<std::pair<Button, PointerEvent>> presses;
+    std::vector<Button> releases;
+    std::vector<WheelEvent> wheels;
+    std::vector<KeyEvent> keys;
+    int close_requests = 0;
+    std::function<void()> on_draw;
+
+    void draw(Canvas& canvas, Rect window) override {
+        if (on_draw) on_draw();
+        FieldsScreen::draw(canvas, window);
+    }
+    void pointerDown(Button button, const PointerEvent& event) override {
+        presses.emplace_back(button, event);
+        FieldsScreen::pointerDown(button, event);
+    }
+    void pointerUp(Button button, Point at) override {
+        releases.push_back(button);
+        FieldsScreen::pointerUp(button, at);
+    }
+    void wheel(const WheelEvent& event) override { wheels.push_back(event); }
+    bool keyDown(const KeyEvent& event) override {
+        keys.push_back(event);
+        return FieldsScreen::keyDown(event);
+    }
+    void requestClose() override {
+        ++close_requests;
+        FieldsScreen::requestClose();
+    }
+};
+
 struct Fixture {
     FakeInputContext* input = nullptr;
     bool shift = false;
-    Window window{L"dwso test",
-                  324,
-                  124,
-                  Renderer::Software,
-                  [this](HWND handle) {
-                      auto context = std::make_unique<FakeInputContext>(handle);
-                      input = context.get();
-                      return context;
-                  },
-                  [this](int key) { return key == VK_SHIFT && shift; }};
-    TextField& first = add(kFirstArea);
-    TextField& narrow = add(kNarrowArea);
-    TextField& disabled = add(kDisabledArea);
+    bool ctrl = false;
+    bool alt = false;
+    Window window{L"dwso test", {.cx = 324, .cy = 124}, Renderer::Software, services()};
+    RecordingScreen screen{window};
+    TextField& first = screen.add(kFirstArea);
+    TextField& narrow = screen.add(kNarrowArea);
+    TextField& disabled = screen.add(kDisabledArea);
 
-    Fixture() { disabled.setEnabled(false); }
+    Fixture() {
+        disabled.setEnabled(false);
+        window.attach(screen);
+    }
 
-    TextField& add(const Rect& area) {
-        TextField& field = window.addField();
-        field.setBounds(area);
-        return field;
+    // Nothing of it reads the keyboard or a setting of the machine.
+    WindowServices services() {
+        WindowServices given;
+        given.input = [this](HWND handle) {
+            auto context = std::make_unique<FakeInputContext>(handle);
+            input = context.get();
+            return context;
+        };
+        given.key_down = [this](int key) {
+            return (key == VK_SHIFT && shift) || (key == VK_CONTROL && ctrl) || (key == VK_MENU && alt);
+        };
+        given.system_dark = [] { return true; };
+        given.wheel_lines = [](bool /*horizontal*/) { return 5U; };
+        return given;
+    }
+
+    // Delivers what was posted to this thread.
+    static void pump() {
+        MSG message{};
+        while (::PeekMessageW(&message, nullptr, 0, 0, PM_REMOVE)) ::DispatchMessageW(&message);
+    }
+
+    // The wheel tells where the pointer is in the coordinates of the screen.
+    void turn(UINT message, int delta, POINT at) const {
+        ::ClientToScreen(window.hwnd(), &at);
+        send(message, MAKEWPARAM(0, static_cast<WORD>(delta)), MAKELPARAM(at.x, at.y));
     }
 
     void send(UINT message, WPARAM wparam = 0, LPARAM lparam = 0) const {
@@ -410,12 +470,13 @@ TEST_CASE("Frames can be drawn before and after a change of size") {
     Fixture f;
     f.send(WM_SETFOCUS);
     f.press(100, 26);
-    // A failure inside the window procedure would end the test program.
     f.send(WM_PAINT);
     REQUIRE(::SetWindowPos(f.window.hwnd(), nullptr, 0, 0, 500, 300, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE));
     f.send(WM_PAINT);
     REQUIRE(::SetWindowPos(f.window.hwnd(), nullptr, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE));
     f.send(WM_PAINT);
+    Fixture::pump();
+    CHECK(f.window.failure().empty());
     CHECK(f.window.hwnd() != nullptr);
 }
 
@@ -445,6 +506,129 @@ TEST_CASE("The caret timer runs only while the caret blinks") {
     f.compose(u"\u306B");
     f.send(WM_PAINT);
     CHECK_FALSE(stopCaretTimer(f.window.hwnd()));
+}
+
+TEST_CASE("A notch of the wheel reaches the screen with what it moves") {
+    Fixture f;
+    f.turn(WM_MOUSEWHEEL, WHEEL_DELTA, {.x = 100, .y = 26});
+    REQUIRE(f.screen.wheels.size() == 1);
+    const WheelEvent& event = f.screen.wheels.front();
+    CHECK(event.position.x == 100);
+    CHECK(event.position.y == 26);
+    CHECK(event.x == 0);
+    CHECK(event.y == 1);
+    CHECK(event.rows == 5);
+}
+
+TEST_CASE("With Shift the wheel goes sideways") {
+    Fixture f;
+    f.shift = true;
+    f.turn(WM_MOUSEWHEEL, -WHEEL_DELTA, {.x = 100, .y = 26});
+    REQUIRE(f.screen.wheels.size() == 1);
+    CHECK(f.screen.wheels.front().x == 1);
+    CHECK(f.screen.wheels.front().y == 0);
+}
+
+TEST_CASE("The right button reaches the screen") {
+    Fixture f;
+    f.mouse(WM_RBUTTONDOWN, 100, 26);
+    f.mouse(WM_RBUTTONUP, 100, 26);
+    REQUIRE(f.screen.presses.size() == 1);
+    CHECK(f.screen.presses.front().first == Button::Right);
+    CHECK(f.screen.releases == std::vector{Button::Right});
+}
+
+TEST_CASE("A press says whether Ctrl is held") {
+    Fixture f;
+    f.ctrl = true;
+    f.press(100, 26);
+    REQUIRE(f.screen.presses.size() == 1);
+    CHECK(f.screen.presses.front().second.ctrl);
+}
+
+TEST_CASE("A key that is held down arrives as a repeat") {
+    Fixture f;
+    f.send(WM_KEYDOWN, VK_DOWN);
+    f.send(WM_KEYDOWN, VK_DOWN, MAKELPARAM(1, KF_REPEAT));
+    REQUIRE(f.screen.keys.size() == 2);
+    CHECK_FALSE(f.screen.keys[0].repeat);
+    CHECK(f.screen.keys[1].repeat);
+}
+
+TEST_CASE("A key with Alt reaches the screen") {
+    Fixture f;
+    f.alt = true;
+    f.send(WM_SYSKEYDOWN, VK_UP);
+    REQUIRE(f.screen.keys.size() == 1);
+    CHECK(f.screen.keys.front().key == Key::Up);
+    CHECK(f.screen.keys.front().alt);
+}
+
+TEST_CASE("An event of another thread reaches the handler on the thread of the window") {
+    Fixture f;
+    std::vector<std::thread::id> handled;
+    f.window.setOnEvent([&](const UiEvent& event) {
+        if (std::holds_alternative<ui_event::Quit>(event)) handled.push_back(std::this_thread::get_id());
+    });
+    std::thread([&] { f.window.post(ui_event::Quit{}); }).join();
+    CHECK(handled.empty());
+    Fixture::pump();
+    CHECK(handled == std::vector{std::this_thread::get_id()});
+}
+
+TEST_CASE("An event that is posted after the window is gone is dropped") {
+    Fixture f;
+    int handled = 0;
+    f.window.setOnEvent([&](const UiEvent& /*event*/) { ++handled; });
+    ::DestroyWindow(f.window.hwnd());
+    f.window.post(ui_event::Quit{});
+    Fixture::pump();
+    CHECK(handled == 0);
+}
+
+TEST_CASE("The screen is asked to close, and the window goes once it agrees") {
+    Fixture f;
+    f.send(WM_CLOSE);
+    CHECK(f.screen.close_requests == 1);
+    Fixture::pump();
+    CHECK(f.window.hwnd() == nullptr);
+}
+
+TEST_CASE("The candidate window follows a field that a frame moves") {
+    Fixture f;
+    f.send(WM_SETFOCUS);
+    f.press(100, 26);
+    f.compose(u"\u306B");
+    constexpr Rect kMoved{.x = 12, .y = 90, .width = 300, .height = 28};
+    f.screen.on_draw = [&] { f.first.setBounds(kMoved); };
+    f.send(WM_PAINT);
+    CHECK(isPosition(f.input->positions.back(), f.first.compositionRect(), 1));
+    CHECK(f.input->positions.back().top > std::lround(kMoved.y));
+}
+
+TEST_CASE("Frames are drawn after the renderer was made again") {
+    Fixture f;
+    f.send(WM_PAINT);
+    f.window.setRenderer(Renderer::Software);
+    f.send(WM_PAINT);
+    CHECK(f.window.failure().empty());
+}
+
+TEST_CASE("A lost device is made again and the frame drawn once more") {
+    std::vector<std::string> done;
+    drawFrame(
+            [&] {
+                done.emplace_back("draw");
+                return done.size() == 1 ? FrameResult::DeviceLost : FrameResult::Shown;
+            },
+            [&] { done.emplace_back("rebuild"); });
+    CHECK(done == std::vector<std::string>{"draw", "rebuild", "draw"});
+}
+
+TEST_CASE("A device that is lost twice in a row ends the drawing with an error") {
+    int rebuilds = 0;
+    CHECK_THROWS_AS(drawFrame([] { return FrameResult::DeviceLost; }, [&] { ++rebuilds; }), std::runtime_error);
+    CHECK(rebuilds == 1);
 }
 
 }  // namespace

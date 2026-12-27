@@ -42,7 +42,8 @@ inline constexpr float kRowsPerNotch = 3;
 void clampScroll(const ScrollArea& area);
 
 // Notches of the wheel: y > 0 is up and x > 0 is right. Moves the upmost area under the point and tells whether it
-// moved. The areas are in the order in which they were registered.
+// moved. A notch never moves further than what is seen, so nothing is skipped. The areas are in the order in which they
+// were registered.
 bool scrollByWheel(std::span<const ScrollArea> areas, Point at, float x, float y, float rows = kRowsPerNotch);
 
 struct ScrollBar {

@@ -10,20 +10,25 @@
 #include <cstddef>
 #include <cstdlib>
 #include <cstring>
+#include <exception>
+#include <stdexcept>
 #include <utility>
 
 #include "base/utf.h"
-#include "ui/look.h"
+#include "ui/look_tokens.h"
 
 namespace dwso {
 namespace {
 
 constexpr wchar_t kClassName[] = L"dwso.window";
-constexpr UINT_PTR kCaretTimer = 1;
-// --surface of the mock.
-constexpr Color kBackgroundColor{.r = 0x1C / 255.0F, .g = 0x1C / 255.0F, .b = 0x1C / 255.0F};
+constexpr UINT_PTR kFrameTimer = 1;
+// Posted to the window: events wait for delivery, and the screen decided to quit.
+constexpr UINT kEventsMessage = WM_APP;
+constexpr UINT kCloseMessage = WM_APP + 1;
+// More rows than any pane has, so that the scrolling takes a whole page.
+constexpr float kPageRows = 10000;
 
-// VK_PROCESSKEY, a key that the input method takes, gives Other, which a field leaves alone.
+// VK_PROCESSKEY, a key that the input method takes, gives Other, which nothing acts on.
 Key toKey(WPARAM code) {
     switch (code) {
         case VK_LEFT: return Key::Left;
@@ -38,17 +43,55 @@ Key toKey(WPARAM code) {
         case 'X': return Key::X;
         case 'Y': return Key::Y;
         case 'Z': return Key::Z;
+        case VK_UP: return Key::Up;
+        case VK_DOWN: return Key::Down;
+        case VK_PRIOR: return Key::PageUp;
+        case VK_NEXT: return Key::PageDown;
+        case VK_TAB: return Key::Tab;
+        case VK_RETURN: return Key::Enter;
+        case VK_ESCAPE: return Key::Escape;
+        case VK_SPACE: return Key::Space;
+        case VK_F1: return Key::F1;
+        case VK_F2: return Key::F2;
+        case VK_F10: return Key::F10;
+        case VK_APPS: return Key::Menu;
+        case 'N': return Key::N;
+        case 'Q': return Key::Q;
+        case VK_OEM_COMMA: return Key::Comma;
         default: return Key::Other;
     }
 }
 
+const wchar_t* cursorName(CursorKind kind) {
+    switch (kind) {
+        case CursorKind::IBeam: return IDC_IBEAM;
+        case CursorKind::ResizeHorizontal: return IDC_SIZEWE;
+        case CursorKind::ResizeVertical: return IDC_SIZENS;
+        case CursorKind::Arrow: break;
+    }
+    return IDC_ARROW;
+}
+
 POINT pointOf(LPARAM lparam) { return {.x = GET_X_LPARAM(lparam), .y = GET_Y_LPARAM(lparam)}; }
+
+unsigned bitOf(Button button) { return button == Button::Left ? 1U : 2U; }
 
 }  // namespace
 
-Window::Window(const wchar_t* title, float width, float height, Renderer renderer, const InputContextFactory& input,
-               KeyState key_down)
-    : renderer_(renderer), key_down_(std::move(key_down)) {
+UINT wheelSetting(bool horizontal) {
+    UINT amount = 3;  // what Windows has unless it is changed
+    ::SystemParametersInfoW(horizontal ? SPI_GETWHEELSCROLLCHARS : SPI_GETWHEELSCROLLLINES, 0, &amount, 0);
+    return amount;
+}
+
+void drawFrame(const std::function<FrameResult()>& draw, const std::function<void()>& rebuild) {
+    if (draw() == FrameResult::Shown) return;
+    rebuild();
+    if (draw() == FrameResult::DeviceLost) throw std::runtime_error("the graphics device was lost twice in a row");
+}
+
+Window::Window(const wchar_t* title, SIZE client_size, Renderer renderer, WindowServices services)
+    : services_(std::move(services)), renderer_(renderer) {
     static const ATOM window_class = [] {
         WNDCLASSEXW description{};
         description.cbSize = sizeof(description);
@@ -62,26 +105,78 @@ Window::Window(const wchar_t* title, float width, float height, Renderer rendere
     THROW_LAST_ERROR_IF_NULL(::CreateWindowExW(0, MAKEINTATOM(window_class), title, WS_OVERLAPPEDWINDOW, CW_USEDEFAULT,
                                                CW_USEDEFAULT, CW_USEDEFAULT, CW_USEDEFAULT, nullptr, nullptr,
                                                ::GetModuleHandleW(nullptr), this));
-    input_ = input(window_);
-    updateInputEnabled();
+    post_to_ = window_;  // no other thread has the object yet
+    input_ = services_.input(window_);
+    syncInput();
 
     // Only now is it known on which monitor, and so at which scaling, the window is.
     dpi_ = ::GetDpiForWindow(window_);
-    const auto pixels = [this](float length) {
-        return static_cast<LONG>(std::lround(length * static_cast<float>(dpi_) / USER_DEFAULT_SCREEN_DPI));
+    const auto pixels = [this](LONG length) {
+        return ::MulDiv(length, static_cast<int>(dpi_), USER_DEFAULT_SCREEN_DPI);
     };
-    RECT area{.left = 0, .top = 0, .right = pixels(width), .bottom = pixels(height)};
+    RECT area{.left = 0, .top = 0, .right = pixels(client_size.cx), .bottom = pixels(client_size.cy)};
     THROW_IF_WIN32_BOOL_FALSE(::AdjustWindowRectExForDpi(&area, WS_OVERLAPPEDWINDOW, FALSE, 0, dpi_));
     THROW_IF_WIN32_BOOL_FALSE(::SetWindowPos(window_, nullptr, 0, 0, area.right - area.left, area.bottom - area.top,
                                              SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE));
 }
 
 Window::~Window() {
+    // A screen is made after its window and so is gone by now.
+    screen_ = nullptr;
     // The messages that this sends still reach the members.
     if (window_ != nullptr) ::DestroyWindow(window_);
 }
 
-TextField& Window::addField() { return fields_.emplace_back(*this); }
+void Window::attach(Screen& screen) {
+    screen_ = &screen;
+    screen.setSystemDark(services_.system_dark());
+    screen.setShellState(shell_);
+    afterScreen();
+    requestRedraw();
+}
+
+void Window::post(UiEvent event) {
+    const std::scoped_lock lock(mutex_);
+    if (post_to_ == nullptr) return;
+    events_.push_back(std::move(event));
+    // A post can fail when the queue of the thread is full; the next event then tries again.
+    if (!wake_posted_) wake_posted_ = ::PostMessageW(post_to_, kEventsMessage, 0, 0) != 0;
+}
+
+void Window::setOnEvent(std::function<void(UiEvent)> handler) {
+    on_event_ = std::move(handler);
+    const std::scoped_lock lock(mutex_);
+    // Events that came while nothing took them.
+    if (post_to_ != nullptr && !events_.empty()) {
+        wake_posted_ = ::PostMessageW(post_to_, kEventsMessage, 0, 0) != 0;
+    }
+}
+
+void Window::deliverEvents() {
+    {
+        const std::scoped_lock lock(mutex_);
+        wake_posted_ = false;
+    }
+    // One at a time, so that a handler that runs a message loop, which delivers again, keeps their order.
+    while (on_event_) {
+        std::optional<UiEvent> event;
+        {
+            const std::scoped_lock lock(mutex_);
+            if (events_.empty()) return;
+            event = std::move(events_.front());
+            events_.pop_front();
+        }
+        on_event_(std::move(*event));
+        afterScreen();
+    }
+}
+
+void Window::setRenderer(Renderer renderer) {
+    renderer_ = renderer;
+    chain_.reset();  // before the canvas, whose device it belongs to
+    canvas_.reset();
+    requestRedraw();
+}
 
 std::optional<std::chrono::milliseconds> Window::caretBlinkInterval() {
     const UINT time = ::GetCaretBlinkTime();
@@ -125,6 +220,15 @@ void Window::requestRedraw() {
     if (window_ != nullptr) ::InvalidateRect(window_, nullptr, FALSE);
 }
 
+void Window::finishComposition(CompositionEnd how) {
+    if (window_ != nullptr) input_->finish(how);
+}
+
+void Window::closeWindow() {
+    // Not destroyed here: the screen that asks for it is in the middle of handling a message.
+    if (window_ != nullptr) ::PostMessageW(window_, kCloseMessage, 0, 0);
+}
+
 LRESULT CALLBACK Window::procedure(HWND window, UINT message, WPARAM wparam, LPARAM lparam) noexcept {
     if (message == WM_NCCREATE) {
         auto* const created = static_cast<Window*>(reinterpret_cast<const CREATESTRUCTW*>(lparam)->lpCreateParams);
@@ -143,6 +247,10 @@ LRESULT Window::onMessage(UINT message, WPARAM wparam, LPARAM lparam) {
         case WM_ERASEBKGND: return 1;  // paint draws every pixel
         case WM_SIZE:
             requestRedraw();
+            if (wparam == SIZE_RESTORED || wparam == SIZE_MAXIMIZED) {
+                shell_.maximised = wparam == SIZE_MAXIMIZED;
+                pushShellState();
+            }
             placeCandidateWindow();
             return 0;
         case WM_DPICHANGED: {
@@ -150,98 +258,121 @@ LRESULT Window::onMessage(UINT message, WPARAM wparam, LPARAM lparam) {
             const RECT& area = *reinterpret_cast<const RECT*>(lparam);
             ::SetWindowPos(window, nullptr, area.left, area.top, area.right - area.left, area.bottom - area.top,
                            SWP_NOZORDER | SWP_NOACTIVATE);
+            if (screen_ != nullptr) screen_->fontsChanged();
+            afterScreen();
             requestRedraw();
             placeCandidateWindow();
+            ::UpdateWindow(window);
             return 0;
         }
         case WM_TIMER:
-            if (wparam != kCaretTimer) break;
-            // paint starts the timer again if the caret still blinks.
-            ::KillTimer(window, kCaretTimer);
+            if (wparam != kFrameTimer) break;
+            // The frame starts the timer again if something is still to come.
+            ::KillTimer(window, kFrameTimer);
             requestRedraw();
             return 0;
         case WM_SETFOCUS:
             has_focus_ = true;
-            if (focus_ != nullptr) focus_->setFocused(true);
-            updateInputEnabled();
+            shell_.active = true;
+            pushShellState();
             return 0;
         case WM_KILLFOCUS:
-            blurField();
+            high_surrogate_ = 0;
+            shell_.active = false;
+            // While the input method still belongs to the field, so that the screen can complete what is composed.
+            pushShellState();
             has_focus_ = false;
-            updateInputEnabled();
+            syncInput();
             return 0;
-        case WM_KEYDOWN: {
-            const bool shift = key_down_(VK_SHIFT);
-            const bool ctrl = key_down_(VK_CONTROL);
-            const bool alt = key_down_(VK_MENU);
-            if (wparam == VK_TAB && !ctrl && !alt) {
-                moveFocusByTab(shift);
-                return 0;
-            }
-            if (focus_ != nullptr &&
-                focus_->keyDown({.key = toKey(wparam), .shift = shift, .ctrl = ctrl, .alt = alt})) {
-                return 0;
-            }
+        case WM_KEYDOWN:
+        case WM_SYSKEYDOWN:
+            if (onKey(wparam, lparam)) return 0;
             break;
-        }
         case WM_CHAR: onCharacter(static_cast<char16_t>(wparam)); return 0;
+        case WM_SYSCOMMAND:
+            // Alt alone or F10. DefWindowProcW would take the keys for the system menu.
+            if ((wparam & 0xFFF0) == SC_KEYMENU && lparam == 0) return 0;
+            break;
         case WM_IME_SETCONTEXT:
             // The field shows the composition itself.
             lparam &= ~static_cast<LPARAM>(ISC_SHOWUICOMPOSITIONWINDOW);
             break;
         // DefWindowProcW would open a composition window, and would send the result again as WM_CHAR.
-        case WM_IME_STARTCOMPOSITION:
-            if (focus_ == nullptr) break;
-            focus_->startComposition();
+        case WM_IME_STARTCOMPOSITION: {
+            TextField* const field = focusedField();
+            if (field == nullptr) break;
+            field->startComposition();
             placeCandidateWindow();
+            afterScreen();
             return 0;
-        case WM_IME_COMPOSITION:
-            if (focus_ == nullptr) break;
-            onComposition(lparam);
+        }
+        case WM_IME_COMPOSITION: {
+            TextField* const field = focusedField();
+            if (field == nullptr) break;
+            onComposition(*field, lparam);
             placeCandidateWindow();
+            afterScreen();
             return 0;
-        case WM_IME_ENDCOMPOSITION:
-            if (focus_ == nullptr) break;
-            focus_->endComposition();
+        }
+        case WM_IME_ENDCOMPOSITION: {
+            TextField* const field = focusedField();
+            if (field == nullptr) break;
+            field->endComposition();
+            afterScreen();
             return 0;
-        case WM_LBUTTONDOWN: onPointerDown(lparam); return 0;
+        }
+        case WM_LBUTTONDOWN: onPointerDown(Button::Left, lparam); return 0;
+        case WM_RBUTTONDOWN: onPointerDown(Button::Right, lparam); return 0;
+        case WM_LBUTTONUP: onPointerUp(Button::Left, lparam); return 0;
+        case WM_RBUTTONUP: onPointerUp(Button::Right, lparam); return 0;
         case WM_MOUSEMOVE: {
-            const POINT pixel = pointOf(lparam);
-            const TextField* const under = fieldAt(pixel);
-            for (TextField& field : fields_) field.setHovered(&field == under);
+            if (screen_ == nullptr) return 0;
             TRACKMOUSEEVENT leave{};
             leave.cbSize = sizeof(leave);
             leave.dwFlags = TME_LEAVE;
             leave.hwndTrack = window;
             ::TrackMouseEvent(&leave);
-            if (focus_ != nullptr) {
-                focus_->pointerMove({.position = toUnits(pixel), .shift = key_down_(VK_SHIFT), .click_count = 1});
-            }
+            screen_->pointerMove(toUnits(pointOf(lparam)));
+            afterScreen();
             return 0;
         }
         case WM_MOUSELEAVE:
-            for (TextField& field : fields_) field.setHovered(false);
-            return 0;
-        case WM_LBUTTONUP:
-            if (focus_ != nullptr) focus_->pointerUp();
-            ::ReleaseCapture();
+            if (screen_ != nullptr) screen_->pointerLeave();
+            afterScreen();
             return 0;
         case WM_CAPTURECHANGED:
-            if (focus_ != nullptr) focus_->pointerUp();
+            // Also sent for the release of this window, when no button is down any more.
+            if (buttons_ == 0) return 0;
+            buttons_ = 0;
+            if (screen_ != nullptr) screen_->captureLost();
+            afterScreen();
             return 0;
+        case WM_MOUSEWHEEL: onWheel(false, wparam, lparam); return 0;
+        case WM_MOUSEHWHEEL: onWheel(true, wparam, lparam); return 0;
         case WM_SETCURSOR: {
-            if (LOWORD(lparam) != HTCLIENT) break;
+            if (LOWORD(lparam) != HTCLIENT || screen_ == nullptr) break;
             POINT pixel{};
             ::GetCursorPos(&pixel);
             ::ScreenToClient(window, &pixel);
-            const TextField* const field = fieldAt(pixel);
-            const CursorKind kind = field != nullptr ? field->cursor() : CursorKind::Arrow;
-            ::SetCursor(::LoadCursorW(nullptr, kind == CursorKind::IBeam ? IDC_IBEAM : IDC_ARROW));
+            ::SetCursor(::LoadCursorW(nullptr, cursorName(screen_->cursorAt(toUnits(pixel)))));
             return TRUE;
         }
-        case WM_DESTROY:
+        case WM_CLOSE:
+            if (screen_ == nullptr) break;
+            screen_->requestClose();
+            afterScreen();
+            return 0;
+        case kCloseMessage: ::DestroyWindow(window); return 0;
+        case kEventsMessage: deliverEvents(); return 0;
+        case WM_DESTROY: {
+            {
+                const std::scoped_lock lock(mutex_);
+                post_to_ = nullptr;
+                events_.clear();
+            }
             chain_.reset();  // it belongs to the window
             return 0;
+        }
         case WM_NCDESTROY:
             ::SetWindowLongPtrW(window, GWLP_USERDATA, 0);
             window_ = nullptr;
@@ -249,6 +380,17 @@ LRESULT Window::onMessage(UINT message, WPARAM wparam, LPARAM lparam) {
         default: break;
     }
     return ::DefWindowProcW(window, message, wparam, lparam);
+}
+
+bool Window::onKey(WPARAM key, LPARAM lparam) {
+    if (screen_ == nullptr) return false;
+    const bool handled = screen_->keyDown({.key = toKey(key),
+                                           .shift = services_.key_down(VK_SHIFT),
+                                           .ctrl = services_.key_down(VK_CONTROL),
+                                           .alt = services_.key_down(VK_MENU),
+                                           .repeat = (HIWORD(lparam) & KF_REPEAT) != 0});
+    afterScreen();
+    return handled;
 }
 
 void Window::onCharacter(char16_t unit) {
@@ -259,12 +401,15 @@ void Window::onCharacter(char16_t unit) {
     std::u16string text;
     if (high_surrogate_ != 0) text.push_back(std::exchange(high_surrogate_, u'\0'));
     text.push_back(unit);
-    if (focus_ != nullptr) focus_->insertText(toUtf8(text));
+    TextField* const field = focusedField();
+    if (field == nullptr) return;
+    field->insertText(toUtf8(text));
+    afterScreen();
 }
 
-void Window::onComposition(LPARAM flags) {
+void Window::onComposition(TextField& field, LPARAM flags) {
     // The result first: a composition in the same message comes after it.
-    if ((flags & GCS_RESULTSTR) != 0) focus_->commitComposition(toUtf8(input_->result()));
+    if ((flags & GCS_RESULTSTR) != 0) field.commitComposition(toUtf8(input_->result()));
     // No flag at all means that the composition was dropped. A move to another clause can come without GCS_COMPSTR.
     if (flags != 0 && (flags & (GCS_COMPSTR | GCS_COMPATTR | GCS_COMPCLAUSE | GCS_CURSORPOS)) == 0) return;
     Composition composition;
@@ -272,71 +417,175 @@ void Window::onComposition(LPARAM flags) {
         composition = toComposition(input_->composition(), input_->attributes(), input_->clauses(), input_->cursor());
     }
     // An empty one must not start a composition, which no message might end.
-    if (focus_->composing() || !composition.text.empty()) focus_->updateComposition(std::move(composition));
+    if (field.composing() || !composition.text.empty()) field.updateComposition(std::move(composition));
 }
 
-void Window::onPointerDown(LPARAM lparam) {
-    // Windows has no message for a third click, so the clicks are counted here.
+void Window::onPointerDown(Button button, LPARAM lparam) {
+    if (screen_ == nullptr) return;
     const POINT pixel = pointOf(lparam);
-    const auto time = static_cast<DWORD>(::GetMessageTime());
-    const bool repeated = click_count_ > 0 && click_count_ < 3 && time - click_time_ <= ::GetDoubleClickTime() &&
-                          std::abs(pixel.x - click_position_.x) <= ::GetSystemMetricsForDpi(SM_CXDOUBLECLK, dpi_) / 2 &&
-                          std::abs(pixel.y - click_position_.y) <= ::GetSystemMetricsForDpi(SM_CYDOUBLECLK, dpi_) / 2;
-    click_count_ = repeated ? click_count_ + 1 : 1;
-    click_time_ = time;
-    click_position_ = pixel;
+    int clicks = 1;
+    if (button == Button::Left) {
+        // Windows has no message for a third click, so the clicks are counted here.
+        const auto time = static_cast<DWORD>(::GetMessageTime());
+        const bool repeated =
+                click_count_ > 0 && click_count_ < 3 && time - click_time_ <= ::GetDoubleClickTime() &&
+                std::abs(pixel.x - click_position_.x) <= ::GetSystemMetricsForDpi(SM_CXDOUBLECLK, dpi_) / 2 &&
+                std::abs(pixel.y - click_position_.y) <= ::GetSystemMetricsForDpi(SM_CYDOUBLECLK, dpi_) / 2;
+        click_count_ = repeated ? click_count_ + 1 : 1;
+        click_time_ = time;
+        click_position_ = pixel;
+        clicks = click_count_;
+    }
+    // The pointer is followed outside the window while a button is down.
+    if (buttons_ == 0) ::SetCapture(window_);
+    buttons_ |= bitOf(button);
+    screen_->pointerDown(button, {.position = toUnits(pixel),
+                                  .shift = services_.key_down(VK_SHIFT),
+                                  .click_count = clicks,
+                                  .ctrl = services_.key_down(VK_CONTROL)});
+    afterScreen();
+}
 
-    TextField* const field = fieldAt(pixel);
-    moveFocus(field);
-    if (field == nullptr) return;
-    ::SetCapture(window_);
-    field->pointerDown({.position = toUnits(pixel), .shift = key_down_(VK_SHIFT), .click_count = click_count_});
+void Window::onPointerUp(Button button, LPARAM lparam) {
+    buttons_ &= ~bitOf(button);
+    if (screen_ != nullptr) screen_->pointerUp(button, toUnits(pointOf(lparam)));
+    afterScreen();
+    if (buttons_ == 0) ::ReleaseCapture();
+}
+
+void Window::onWheel(bool horizontal, WPARAM wparam, LPARAM lparam) {
+    if (screen_ == nullptr) return;
+    // Of the wheel, the pointer is in the coordinates of the screen.
+    POINT pixel = pointOf(lparam);
+    ::ScreenToClient(window_, &pixel);
+    const float notches = static_cast<float>(GET_WHEEL_DELTA_WPARAM(wparam)) / WHEEL_DELTA;
+    // With Shift the wheel goes sideways: away from the user is to the left, as it is up.
+    const bool turned = !horizontal && services_.key_down(VK_SHIFT);
+    float x = 0;
+    if (horizontal) x = notches;
+    if (turned) x = -notches;
+    const UINT amount = services_.wheel_lines(horizontal);
+    screen_->wheel({.position = toUnits(pixel),
+                    .x = x,
+                    .y = horizontal || turned ? 0 : notches,
+                    .ctrl = services_.key_down(VK_CONTROL),
+                    .rows = amount == WHEEL_PAGESCROLL ? kPageRows : static_cast<float>(amount)});
+    afterScreen();
 }
 
 void Window::paint() {
     const auto painting = wil::BeginPaint(window_);
+    drawNow();
+}
+
+void Window::drawNow() {
+    if (window_ == nullptr || screen_ == nullptr || !failure_.empty()) return;
     RECT client{};
     ::GetClientRect(window_, &client);
     const auto width = static_cast<UINT>(client.right);
     const auto height = static_cast<UINT>(client.bottom);
     if (width == 0 || height == 0) return;  // minimised
 
-    if (!canvas_) canvas_ = std::make_unique<D2DCanvas>(renderer_);
-    if (!chain_) {
-        chain_ = std::make_unique<SwapChain>(*canvas_, window_, width, height);
-    } else if (const D2D1_SIZE_U size = chain_->backBuffer()->GetPixelSize();
-               size.width != width || size.height != height) {
-        chain_->resize(*canvas_, width, height);
+    // Asked before drawing: if the caret changes while the screen is drawn, the timer then fires at once.
+    const std::optional<std::chrono::milliseconds> before = screen_->untilNextFrame();
+    try {
+        drawFrame([&] { return renderTo(width, height); },
+                  [this] {
+                      chain_.reset();
+                      canvas_.reset();
+                  });
+    } catch (const std::exception& error) {
+        failure_ = error.what();
+        closeWindow();
+        return;
     }
+    syncInput();
 
-    // Asked before drawing: if the caret changes while the fields are drawn, the timer then fires at once.
-    const std::optional<std::chrono::milliseconds> blink = focus_ != nullptr ? focus_->untilBlink() : std::nullopt;
-    canvas_->beginDraw(chain_->backBuffer(), static_cast<float>(dpi_), kBackgroundColor);
-    const Look look = makeLook(Gui{}, true);
-    for (const TextField& field : fields_) field.draw(*canvas_, look);
-    canvas_->endDraw();
-    chain_->present();
-
-    if (has_focus_ && focus_ != nullptr) {
-        const RECT caret = toPixels(focus_->caretRect());
+    const TextField* const field = focusedField();
+    if (has_focus_ && field != nullptr) {
+        const RECT caret = toPixels(field->caretRect());
         ::SetCaretPos(caret.left, caret.top);
     }
+    // The screen places its fields while it draws, so a position that was taken before can be that of the old layout.
+    if (field != nullptr && field->composing()) {
+        const RECT composed = toPixels(field->compositionRect());
+        if (!::EqualRect(&composed, &candidate_)) placeCandidateWindow();
+    }
 
-    if (blink) {
-        ::SetTimer(window_, kCaretTimer, static_cast<UINT>(blink->count()), nullptr);
-    } else {
-        ::KillTimer(window_, kCaretTimer);
+    std::optional<std::chrono::milliseconds> next = screen_->untilNextFrame();
+    if (next && before) next = std::min(*next, *before);
+    scheduleFrame(next);
+}
+
+FrameResult Window::renderTo(UINT width, UINT height) {
+    try {
+        if (!canvas_) canvas_ = std::make_unique<D2DCanvas>(renderer_);
+        if (!chain_) {
+            chain_ = std::make_unique<SwapChain>(*canvas_, window_, width, height);
+        } else if (const D2D1_SIZE_U size = chain_->backBuffer()->GetPixelSize();
+                   size.width != width || size.height != height) {
+            chain_->resize(*canvas_, width, height);
+        }
+        const auto dpi = static_cast<float>(dpi_);
+        canvas_->beginDraw(chain_->backBuffer(), dpi, screen_->isDark() ? tokens::kDark.frame : tokens::kLight.frame);
+        screen_->draw(*canvas_, {.x = 0,
+                                 .y = 0,
+                                 .width = static_cast<float>(width) * USER_DEFAULT_SCREEN_DPI / dpi,
+                                 .height = static_cast<float>(height) * USER_DEFAULT_SCREEN_DPI / dpi});
+        if (canvas_->endDraw() == FrameResult::DeviceLost) return FrameResult::DeviceLost;
+        return chain_->present();
+    } catch (const wil::ResultException& error) {
+        // The calls that prepare a frame report a lost device as well.
+        if (!isDeviceLost(error.GetErrorCode())) throw;
+        return FrameResult::DeviceLost;
     }
 }
 
-TextField* Window::fieldAt(POINT pixel) {
-    const Point point = toUnits(pixel);
-    const auto it = std::ranges::find_if(fields_, [point](const TextField& field) {
-        const Rect& area = field.bounds();
-        return field.enabled() && point.x >= area.x && point.x < area.x + area.width && point.y >= area.y &&
-               point.y < area.y + area.height;
-    });
-    return it == fields_.end() ? nullptr : &*it;
+void Window::afterScreen() {
+    if (window_ == nullptr || screen_ == nullptr) return;
+    syncInput();
+    scheduleFrame(screen_->untilNextFrame());
+}
+
+void Window::pushShellState() {
+    if (screen_ != nullptr) screen_->setShellState(shell_);
+    afterScreen();
+}
+
+void Window::syncInput() {
+    if (window_ == nullptr || input_ == nullptr) return;
+    const TextField* const field = focusedField();
+    const bool enabled = has_focus_ && field != nullptr && field->enabled();
+    if (input_enabled_ == enabled && input_field_ == field) return;
+    if (input_field_ != field) high_surrogate_ = 0;
+    input_field_ = field;
+    input_enabled_ = enabled;
+    input_->setEnabled(enabled);
+    // The field draws its caret itself. This one is never shown: it tells other programs, such as the emoji panel and
+    // the magnifier, where the caret is.
+    if (enabled) {
+        const RECT caret = toPixels(field->caretRect());
+        ::CreateCaret(window_, nullptr, caret.right - caret.left, caret.bottom - caret.top);
+        ::SetCaretPos(caret.left, caret.top);
+    } else {
+        ::DestroyCaret();
+    }
+}
+
+void Window::scheduleFrame(std::optional<std::chrono::milliseconds> wait) {
+    if (window_ == nullptr) return;
+    if (wait) {
+        ::SetTimer(window_, kFrameTimer, static_cast<UINT>(wait->count()), nullptr);
+    } else {
+        ::KillTimer(window_, kFrameTimer);
+    }
+}
+
+void Window::placeCandidateWindow() {
+    const TextField* const field = focusedField();
+    if (window_ == nullptr || field == nullptr || !field->composing()) return;
+    candidate_ = toPixels(field->compositionRect());
+    input_->setPosition(candidate_);
 }
 
 Point Window::toUnits(POINT pixel) const {
@@ -351,59 +600,6 @@ RECT Window::toPixels(const Rect& area) const {
             .top = pixels(area.y),
             .right = pixels(area.x + area.width),
             .bottom = pixels(area.y + area.height)};
-}
-
-void Window::moveFocus(TextField* field) {
-    if (field == focus_) return;
-    blurField();
-    focus_ = field;
-    if (focus_ != nullptr && has_focus_) focus_->setFocused(true);
-    updateInputEnabled();
-}
-
-void Window::moveFocusByTab(bool backward) {
-    const size_t count = fields_.size();
-    if (count == 0) return;
-    // Without a focused field, the first step goes to the first field, or backwards to the last one.
-    size_t index = backward ? 0 : count - 1;
-    for (size_t i = 0; i < count; ++i) {
-        if (&fields_[i] == focus_) index = i;
-    }
-    for (size_t step = 0; step < count; ++step) {
-        index = (index + (backward ? count - 1 : 1)) % count;
-        if (fields_[index].enabled()) {
-            moveFocus(&fields_[index]);
-            return;
-        }
-    }
-}
-
-void Window::blurField() {
-    high_surrogate_ = 0;
-    if (focus_ == nullptr) return;
-    // Completed while the field still has the focus, so that the typed text is not lost. The input method answers
-    // with messages before the call returns.
-    if (focus_->composing()) finishComposition(CompositionEnd::Complete);
-    focus_->setFocused(false);
-}
-
-void Window::updateInputEnabled() {
-    const bool enabled = has_focus_ && focus_ != nullptr && focus_->enabled();
-    input_->setEnabled(enabled);
-    // The field draws its caret itself. This one is never shown: it tells other programs, such as the emoji panel and
-    // the magnifier, where the caret is.
-    if (enabled) {
-        const RECT caret = toPixels(focus_->caretRect());
-        ::CreateCaret(window_, nullptr, caret.right - caret.left, caret.bottom - caret.top);
-        ::SetCaretPos(caret.left, caret.top);
-    } else {
-        ::DestroyCaret();
-    }
-}
-
-void Window::placeCandidateWindow() {
-    if (focus_ == nullptr || !focus_->composing()) return;
-    input_->setPosition(toPixels(focus_->compositionRect()));
 }
 
 }  // namespace dwso

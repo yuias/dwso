@@ -34,7 +34,30 @@ D2D1_BITMAP_PROPERTIES1 bitmapProperties(D2D1_BITMAP_OPTIONS options) {
     return D2D1::BitmapProperties1(options, D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_IGNORE));
 }
 
+FrameResult frameResult(HRESULT result) {
+    if (isDeviceLost(result)) return FrameResult::DeviceLost;
+    THROW_IF_FAILED(result);
+    return FrameResult::Shown;
+}
+
 }  // namespace
+
+bool isDeviceLost(HRESULT error) {
+    return error == D2DERR_RECREATE_TARGET || error == DXGI_ERROR_DEVICE_REMOVED || error == DXGI_ERROR_DEVICE_RESET;
+}
+
+D2DCanvas::~D2DCanvas() {
+    wil::com_ptr<ID3D11DeviceContext> immediate;
+    device_->GetImmediateContext(immediate.put());
+    // Everything that holds the device, or a target of it, goes first.
+    brush_.reset();
+    prefix_brush_.reset();
+    shadow_masks_.clear();
+    context_.reset();
+    // Direct3D destroys a released swap chain only later, and until then the window takes no other flip-model chain.
+    immediate->ClearState();
+    immediate->Flush();
+}
 
 D2DCanvas::D2DCanvas(Renderer renderer) {
     THROW_IF_FAILED(::D3D11CreateDevice(
@@ -97,11 +120,11 @@ void D2DCanvas::beginDraw(ID2D1Bitmap1* target, float dpi, const Color& backgrou
     context_->Clear(toD2D(background));
 }
 
-void D2DCanvas::endDraw() {
+FrameResult D2DCanvas::endDraw() {
     const HRESULT result = context_->EndDraw();
     // The context would keep the target alive.
     context_->SetTarget(nullptr);
-    THROW_IF_FAILED(result);
+    return frameResult(result);
 }
 
 void D2DCanvas::fillRect(const Rect& rect, const Color& color, float radius) {
@@ -314,7 +337,7 @@ SwapChain::SwapChain(D2DCanvas& canvas, HWND window, UINT width, UINT height) {
     createBackBuffer(canvas);
 }
 
-void SwapChain::present() { THROW_IF_FAILED(chain_->Present(0, 0)); }
+FrameResult SwapChain::present() { return frameResult(chain_->Present(0, 0)); }
 
 void SwapChain::resize(D2DCanvas& canvas, UINT width, UINT height) {
     // The buffers cannot change while something refers to them.

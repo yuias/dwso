@@ -48,8 +48,9 @@ bool scrollByWheel(std::span<const ScrollArea> areas, Point at, float x, float y
     for (const ScrollArea& area : std::views::reverse(areas)) {
         if (!contains(area.view, at)) continue;
         const ScrollState before = *area.state;
-        moveTo(area, alongOf(ScrollAxis::X), before.x + x * rows * area.row);
-        moveTo(area, alongOf(ScrollAxis::Y), before.y - y * rows * area.row);
+        const float step = rows * area.row;
+        moveTo(area, alongOf(ScrollAxis::X), before.x + x * std::min(step, area.view.width));
+        moveTo(area, alongOf(ScrollAxis::Y), before.y - y * std::min(step, area.view.height));
         return area.state->x != before.x || area.state->y != before.y;
     }
     return false;

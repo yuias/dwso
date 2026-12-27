@@ -29,6 +29,13 @@ TEST_CASE("One notch of the wheel moves by three rows") {
     CHECK(list.state.y == 60);
 }
 
+TEST_CASE("A notch moves no further than what is seen") {
+    List list;
+    const std::vector<ScrollArea> areas{list.area};
+    scrollByWheel(areas, {200, 100}, 0, -1, 10000);  // Windows set a page
+    CHECK(list.state.y == 300);
+}
+
 TEST_CASE("The wheel moves the upmost area under the pointer") {
     List below;
     List above;

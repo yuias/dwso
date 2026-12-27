@@ -21,11 +21,22 @@ namespace dwso {
 // Software is WARP. Only the user chooses between the two.
 enum class Renderer { Software, Hardware };
 
+// Whether what was drawn reached its target. DeviceLost: the graphics device is gone, and with it the canvas and every
+// swap chain of it, which have to be made again.
+enum class FrameResult { Shown, DeviceLost };
+
+// Whether an error of Direct2D, Direct3D or DXGI means that the graphics device is gone.
+bool isDeviceLost(HRESULT error);
+
 // Draws with Direct2D into a bitmap: one off screen, or the back buffer of a SwapChain. It owns the devices that the
 // bitmaps belong to. Text layouts must come from DWriteTextSystem.
 class D2DCanvas final : public Canvas {
 public:
     explicit D2DCanvas(Renderer renderer);
+    // Destroys the device at once, so that another swap chain can be made for the window of a chain of this canvas.
+    ~D2DCanvas() override;
+    D2DCanvas(const D2DCanvas&) = delete;
+    D2DCanvas& operator=(const D2DCanvas&) = delete;
 
     // A bitmap to draw into off screen, with its size in pixels.
     wil::com_ptr<ID2D1Bitmap1> createBitmap(UINT width, UINT height);
@@ -34,7 +45,8 @@ public:
 
     // All drawing happens between these two. Lengths are scaled by dpi / 96.
     void beginDraw(ID2D1Bitmap1* target, float dpi, const Color& background);
-    void endDraw();
+    // Throws for every failure but a lost device.
+    FrameResult endDraw();
 
     void fillRect(const Rect& rect, const Color& color, float radius = 0) override;
     void strokeRect(const Rect& rect, const Color& color, float width, float radius = 0) override;
@@ -75,14 +87,15 @@ private:
     float scale_ = 1;                       // device pixels for one unit of length
 };
 
-// A flip-model swap chain for a window. A lost device is not recovered: present throws.
+// A flip-model swap chain for a window.
 class SwapChain {
 public:
     // The size is in pixels.
     SwapChain(D2DCanvas& canvas, HWND window, UINT width, UINT height);
 
     ID2D1Bitmap1* backBuffer() const { return back_buffer_.get(); }
-    void present();
+    // Throws for every failure but a lost device.
+    FrameResult present();
     // The size is in pixels, and the canvas is the one the chain was made with. Not between beginDraw and endDraw.
     void resize(D2DCanvas& canvas, UINT width, UINT height);
 
