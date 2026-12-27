@@ -40,25 +40,9 @@ Block nameList(const tokens::Sizes& sizes, std::vector<DeleteEntry> shown, std::
 
 }  // namespace
 
-std::vector<DeleteEntry> DeleteDialog::present(const Snapshot& snapshot) const {
-    std::vector<Uuid> ids;
-    ids.reserve(entries_.size());
-    for (const DeleteEntry& entry : entries_) ids.push_back(entry.id);
-    const std::vector<Uuid> queued = stillQueued(ids, snapshot);
-    std::vector<DeleteEntry> left;
-    // The ids keep their order, so one pass finds their entries.
-    auto next = queued.begin();
-    for (const DeleteEntry& entry : entries_) {
-        if (next == queued.end() || entry.id != *next) continue;
-        left.push_back(entry);
-        ++next;
-    }
-    return left;
-}
-
 DialogView DeleteDialog::view(Frame& frame, float width) {
     const Translator& t = *frame.snapshot.translator;
-    std::vector<DeleteEntry> shown = present(frame.snapshot);
+    std::vector<DeleteEntry> shown = presentEntries(entries_, frame.snapshot);
     const size_t count = shown.size();
     const std::string number = std::to_string(count);
     std::string more;
@@ -78,13 +62,13 @@ DialogView DeleteDialog::view(Frame& frame, float width) {
 After DeleteDialog::press(size_t button, DialogContext& context) {
     if (button != kDeleteButton) return After::Close;
     std::vector<Uuid> targets;
-    for (const DeleteEntry& entry : present(context.snapshot)) targets.push_back(entry.id);
+    for (const DeleteEntry& entry : presentEntries(entries_, context.snapshot)) targets.push_back(entry.id);
     if (!targets.empty()) context.host.send(intent::Delete{.targets = std::move(targets)});
     return After::Close;
 }
 
 After DeleteDialog::onSnapshot(const Snapshot& snapshot) {
-    return present(snapshot).empty() ? After::Close : After::Stay;
+    return presentEntries(entries_, snapshot).empty() ? After::Close : After::Stay;
 }
 
 DialogView DeleteAllDialog::view(Frame& frame, float width) {

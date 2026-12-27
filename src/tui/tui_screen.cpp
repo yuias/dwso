@@ -16,6 +16,10 @@
 
 #include "base/uuid.h"
 #include "contract/intent.h"
+#include "front/delete_form.h"
+#include "tui/dialogs/add.h"
+#include "tui/dialogs/delete.h"
+#include "tui/dialogs/edit.h"
 #include "tui/view/list.h"
 #include "tui/view/status.h"
 #include "tui/view/tree.h"
@@ -64,6 +68,8 @@ void TuiScreen::onEvent(const UiEvent& event) {
         takeSnapshot(changed->snapshot);
     } else if (const auto* noticed = std::get_if<ui_event::Noticed>(&event)) {
         view_.notice = noticed->notice;
+    } else if (std::holds_alternative<ui_event::Previewed>(event)) {
+        if (tui::Dialog* const open_dialog = dialog()) open_dialog->onEvent(event);
     } else if (std::holds_alternative<ui_event::Quit>(event)) {
         ended_ = true;
     }
@@ -83,12 +89,29 @@ void TuiScreen::takeSnapshot(std::shared_ptr<const Snapshot> snapshot) {
         if (!view_.history) list_.reveal = true;
     }
     followList();
-    // A menu or a picker goes with what it was opened for.
+    // A menu, a picker or a dialog goes with what it was opened for.
     if (const auto* menu = std::get_if<tui::Menu>(&layer_); menu != nullptr && !menuAlive(*menu, view_, *snapshot_)) {
         open({});
     } else if (const auto* picker = std::get_if<tui::Picker>(&layer_);
                picker != nullptr && picker->moved && picker->moved->targets(shownIds(*snapshot_, view_)).empty()) {
         open({});
+    } else if (tui::Dialog* const open_dialog = dialog();
+               open_dialog != nullptr && open_dialog->onSnapshot(*snapshot_) == tui::After::Close) {
+        open({});
+    }
+    // Edit was asked for before the snapshot had the values of its row.
+    if (view_.edit_when_ready) {
+        if (view_.edit_when_ready != view_.selection.focus()) {
+            view_.edit_when_ready.reset();
+        } else if (snapshot_->focused && snapshot_->focused->task.id == *view_.edit_when_ready) {
+            view_.edit_when_ready.reset();
+            // Not through command(), which would take away a notice that came meanwhile.
+            QueueView view = view_;
+            view.selection = view_.selection.orFocus();
+            if (std::holds_alternative<std::monostate>(layer_) && canRun(Command::Edit, view, *snapshot_)) {
+                openDialog(Command::Edit, view.selection);
+            }
+        }
     }
     // A cursor that was seen stays seen when rows come and go above it.
     list_.reveal = list_.reveal || list_.cursor_seen;
@@ -108,6 +131,7 @@ void TuiScreen::reportFocus() {
 
 void TuiScreen::onInput(const InputEvent& event) {
     if (const auto* key = std::get_if<KeyPress>(&event)) {
+        view_.edit_when_ready.reset();
         onKey(*key);
         return;
     }
@@ -128,6 +152,8 @@ void TuiScreen::onKey(const KeyPress& key) {
         pickerKey(key);
     } else if (std::holds_alternative<tui::Help>(layer_)) {
         helpKey(key);
+    } else if (dialog() != nullptr) {
+        dialogKey(key);
     } else if (const std::optional<KeyAction> action = bindings_.resolve(KeyContext::Normal, key)) {
         act(*action);
     }
@@ -138,9 +164,61 @@ void TuiScreen::command(Command command) { this->command(command, view_.selectio
 void TuiScreen::command(Command command, const Selection& acting) {
     QueueView view = view_;
     view.selection = acting;
-    // False for a command that the screen carries out itself, none of which comes here.
-    run(command, view, *snapshot_, host_);
+    // False for a command that the screen carries out itself.
+    const bool ran = run(command, view, *snapshot_, host_);
     view_.notice = view.notice;
+    if (!ran) openDialog(command, acting);
+}
+
+void TuiScreen::openDialog(Command command, const Selection& acting) {
+    if (command == Command::AddDialog) {
+        const auto folder = std::ranges::find(snapshot_->folders, view_.folder, &FolderEntry::id);
+        if (folder != snapshot_->folders.end()) open(std::make_unique<tui::AddDialog>(folder->id, folder->name));
+    } else if (command == Command::Edit) {
+        // The snapshot follows a change of the focus a little later.
+        if (!snapshot_->focused || snapshot_->focused->task.id != acting.focus()) {
+            view_.edit_when_ready = acting.focus();
+            return;
+        }
+        open(std::make_unique<tui::EditDialog>(acting.targets(shownIds(*snapshot_, view_)), snapshot_->focused->task));
+    } else if (command == Command::Delete) {
+        QueueView view = view_;
+        view.selection = acting;
+        open(std::make_unique<tui::DeleteDialog>(deleteEntries(view, *snapshot_)));
+    }
+}
+
+tui::Dialog* TuiScreen::dialog() {
+    const auto* const held = std::get_if<std::unique_ptr<tui::Dialog>>(&layer_);
+    return held != nullptr ? held->get() : nullptr;
+}
+
+void TuiScreen::dialogKey(const KeyPress& key) {
+    if (isPasteKey(key)) {
+        insertIntoDialog(host_);
+        return;
+    }
+    tui::DialogContext context{.snapshot = *snapshot_, .host = host_, .requests = requests_};
+    if (dialog()->onKey(key, bindings_, context) == tui::After::Close) open({});
+}
+
+void TuiScreen::pressButton(size_t button) {
+    tui::DialogContext context{.snapshot = *snapshot_, .host = host_, .requests = requests_};
+    if (dialog()->press(button, context) == tui::After::Close) {
+        open({});
+    } else {
+        // The buttons of the frame drawn last can be others by now.
+        hits_.clear();
+    }
+}
+
+void TuiScreen::insertIntoDialog(CommandHost& from) {
+    tui::Dialog* const open_dialog = dialog();
+    LineEdit* const line = open_dialog->focusedField();
+    if (line == nullptr) return;
+    const std::string before = line->text();
+    insertInto(*line, from);
+    if (line->text() != before) open_dialog->edited();
 }
 
 void TuiScreen::act(KeyAction action) {
@@ -206,10 +284,11 @@ void TuiScreen::act(KeyAction action) {
             break;
         case KeyAction::OpenHelp: open(tui::Help{}); break;
         case KeyAction::SwitchFolder: openPicker(std::nullopt); break;
-        // These open a dialog, which the screen does not have yet.
-        case KeyAction::AddDownload:
+        case KeyAction::AddDownload: command(Command::AddDialog); break;
         case KeyAction::DeleteDownload:
-        case KeyAction::EditItem:
+            if (pane_ != Pane::Tree) command(Command::Delete);
+            break;
+        case KeyAction::EditItem: command(Command::Edit); break;
         // There is no screen for the settings.
         case KeyAction::OpenSettings:
         // Not bound on the main screen, or handled above.
@@ -276,8 +355,10 @@ void TuiScreen::chooseEntry(size_t index) {
             openPicker(row->acting);
         }
     } else if (const auto* folder = std::get_if<tui::FolderTarget>(&menu.target)) {
-        // False for Delete all, whose dialog the screen does not have yet.
-        runIn(folder->folder, *chosen, view_, *snapshot_, host_);
+        // False for Delete all, which asks first.
+        if (!runIn(folder->folder, *chosen, view_, *snapshot_, host_)) {
+            open(std::make_unique<tui::DeleteAllDialog>(folder->folder));
+        }
     } else {
         run(*chosen, view_, *snapshot_, host_);
     }
@@ -472,6 +553,8 @@ void TuiScreen::paste(const input::Paste& paste) {
     } else if (auto* search = std::get_if<Search>(&layer_)) {
         insertInto(search->line, pasted);
         applySearch();
+    } else if (dialog() != nullptr) {
+        insertIntoDialog(pasted);
     }
 }
 
@@ -495,6 +578,10 @@ void TuiScreen::onMouse(const input::Mouse& mouse) {
             help->top += lines;
             return;
         }
+        if (tui::Dialog* const open_dialog = dialog()) {
+            open_dialog->scroll(lines);
+            return;
+        }
         if (std::holds_alternative<tui::Menu>(layer_)) return;
         const Hit* const hit = under([](const Hit& h) { return std::holds_alternative<hit::OfPane>(h.what); });
         if (hit == nullptr) return;
@@ -510,6 +597,8 @@ void TuiScreen::onMouse(const input::Mouse& mouse) {
         return;
     }
 
+    // A press ends the wait for the values of Edit.
+    view_.edit_when_ready.reset();
     const Hit* const hit = under([](const Hit&) { return true; });
     if (hit == nullptr) return;
     const bool left = mouse.kind == input::Mouse::Kind::Left;
@@ -533,6 +622,16 @@ void TuiScreen::onMouse(const input::Mouse& mouse) {
     }
     if (std::holds_alternative<tui::Help>(layer_)) {
         if (beside) open({});
+        return;
+    }
+    // A press beside a dialog does nothing, so that nothing that was typed is lost by it.
+    if (tui::Dialog* const open_dialog = dialog()) {
+        if (const auto* button = std::get_if<hit::OfButton>(&what)) {
+            if (left) pressButton(button->index);
+        } else if (const auto* field = std::get_if<hit::OfField>(&what)) {
+            open_dialog->focusField(field->index);
+            if (!left) insertIntoDialog(host_);
+        }
         return;
     }
     if (auto* search = std::get_if<Search>(&layer_)) {
@@ -678,6 +777,9 @@ void TuiScreen::drawLayer(ftxui::Screen& screen, const Area& room) {
         drawPicker(screen, *picker, *snapshot_, view_.folder, room, hits_);
     } else if (auto* help = std::get_if<tui::Help>(&layer_)) {
         drawHelp(screen, *help, *snapshot_->translator, bindings_, program_, room, hits_);
+    } else if (tui::Dialog* const open_dialog = dialog()) {
+        open_dialog->draw(screen, open_dialog->content(*snapshot_, bindings_.label(KeyAction::Undo)), room, hits_,
+                          caret_);
     }
 }
 

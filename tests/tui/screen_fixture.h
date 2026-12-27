@@ -51,7 +51,7 @@ private:
 class RecordingHost : public CommandHost {
 public:
     void send(Intent intent) override { sent.push_back(std::move(intent)); }
-    std::expected<UrlInput, ClipboardError> readUrls() override { return PastedData{}; }
+    std::expected<UrlInput, ClipboardError> readUrls() override { return clipboard; }
     bool writeClipboard(std::string_view text) override {
         written = text;
         return true;
@@ -59,6 +59,7 @@ public:
 
     std::vector<Intent> sent{};
     std::string written{};  // to the clipboard
+    std::expected<UrlInput, ClipboardError> clipboard = PastedData{};
 };
 
 // A place of the frame, in cells.
@@ -98,6 +99,9 @@ public:
 
     void press(char32_t character) { screen.onInput(KeyPress{.code = KeyCode::Character, .character = character}); }
     void press(KeyCode code) { screen.onInput(KeyPress{.code = code}); }
+    void pressCtrl(char32_t character) {
+        screen.onInput(KeyPress{.code = KeyCode::Character, .character = character, .ctrl = true});
+    }
 
     // Shows the first folder of the mock data, which has the Japanese name, with the cursor in the list.
     void showMovies() {
@@ -111,6 +115,10 @@ public:
         press(U'h');
         press(U'G');
         press(U'l');
+    }
+
+    void type(std::u32string_view text) {
+        for (const char32_t character : text) press(character);
     }
 
     void draw(int width = 120, int height = 40) {

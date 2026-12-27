@@ -6,7 +6,6 @@
 #include "contract/intent.h"
 #include "contract/snapshot.h"
 #include "contract/translator.h"
-#include "model/text.h"
 
 namespace dwso {
 namespace {
@@ -58,24 +57,10 @@ std::vector<Block> AddDialog::fields(Frame& frame, float width) {
 std::vector<Block> AddDialog::preview(Frame& frame, float width) const {
     const Translator& t = *frame.snapshot.translator;
     std::vector<Block> blocks{fact(frame, "url", t.text("dialog-add-download-url"), asked_->url)};
-    if (!asked_->answer) {
-        blocks.push_back(paragraph(frame, width, t.text("preview-loading"), true));
-    } else if (!*asked_->answer) {
-        blocks.push_back(note(frame, width, t.text("preview-failed")));
-    } else if (const PreviewInfo& info = **asked_->answer; info.status >= 400) {
-        blocks.push_back(note(frame, width, t.text("gui-preview-http", {{"status", std::to_string(info.status)}})));
-    } else {
-        const std::string name = previewName(info, asked_->url);
-        const std::string size = info.size ? formatSize(*info.size) : t.text("preview-size-unknown");
-        blocks.push_back(fact(frame, "name", t.text("gui-column-name"), name));
-        blocks.push_back(fact(frame, "size", t.text("gui-column-size"), size));
-        blocks.push_back(fact(frame, "resume", t.text("gui-preview-resume"),
-                              t.text(info.resume_supported ? "dialog-choice-yes" : "dialog-choice-no")));
-        if (info.last_modified) {
-            blocks.push_back(fact(frame, "modified", t.text("gui-preview-modified"), *info.last_modified));
-        }
-        if (info.etag) blocks.push_back(fact(frame, "etag", t.text("gui-preview-etag"), *info.etag));
-    }
+    const PreviewText text = previewText(t, asked_->url, asked_->answer);
+    if (!text.waiting.empty()) blocks.push_back(paragraph(frame, width, text.waiting, true));
+    if (!text.note.empty()) blocks.push_back(note(frame, width, text.note));
+    for (const PreviewText::Fact& one : text.facts) blocks.push_back(fact(frame, one.key, one.name, one.value));
     return blocks;
 }
 
@@ -111,8 +96,7 @@ After AddDialog::press(size_t button, DialogContext& context) {
         wanted_ = ElementId{.kind = "add-url"};
         return After::Stay;
     }
-    // A range is not previewed URL by URL.
-    if (!expand && !context.snapshot.skip_preview) {
+    if (asksPreview(expand, context.snapshot.skip_preview)) {
         asked_ = Asked{.request = ++context.requests, .url = url, .referrer = referrer};
         bodyScroll() = {};
         context.host.send(

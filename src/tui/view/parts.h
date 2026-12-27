@@ -72,10 +72,16 @@ struct OfEntry {
 struct OfChoice {
     std::string id{};  // of a folder of a picker
 };
+struct OfField {
+    size_t index = 0;  // of a dialog
+};
+struct OfButton {
+    size_t index = 0;  // of a dialog
+};
 }  // namespace hit
 
 using Target = std::variant<hit::OfPane, hit::OfRow, hit::OfFolder, hit::OfHistory, hit::Undo, hit::Help, hit::OfSearch,
-                            hit::Beside, hit::OfCard, hit::OfEntry, hit::OfChoice>;
+                            hit::Beside, hit::OfCard, hit::OfEntry, hit::OfChoice, hit::OfField, hit::OfButton>;
 
 struct Hit {
     ftxui::Box box{};

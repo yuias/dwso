@@ -85,19 +85,18 @@ DialogView EditDialog::view(Frame& frame, float width) {
 
 After EditDialog::press(size_t button, DialogContext& context) {
     if (button != kSaveButton) return After::Close;
-    // The referrer needs no check: a field takes no control character.
-    const auto changed = [](const Value& value) { return changedText(value.field.text(), value.before); };
-    intent::EditItems items{.targets = stillQueued(targets_, context.snapshot), .referrer = changed(referrer_)};
-    if (nameable_) items.filename = changed(name_);
-    problem_ = editProblem(items.filename, path_.field.text());
+    const auto edited = [](const Value& value) {
+        return EditedText{.now = value.field.text(), .before = value.before};
+    };
+    std::optional<EditedText> name;
+    if (nameable_) name = edited(name_);
+    EditSave save = editSave(stillQueued(targets_, context.snapshot), name, edited(path_), edited(referrer_));
+    problem_ = save.problem;
     if (problem_) {
         wanted_ = ElementId{.kind = problem_ == EditProblem::Name ? "edit-name" : "edit-path"};
         return After::Stay;
     }
-    items.save_path = changed(path_);
-    if (!items.targets.empty() && (items.save_path || items.referrer || items.filename)) {
-        context.host.send(std::move(items));
-    }
+    if (save.send) context.host.send(std::move(*save.send));
     return After::Close;
 }
 

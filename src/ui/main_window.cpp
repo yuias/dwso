@@ -583,15 +583,7 @@ void MainWindow::openDialog(Command command, std::optional<std::string> folder) 
             break;
         case Command::Shortcuts: pushDialog(std::make_unique<ShortcutsDialog>()); break;
         case Command::About: pushDialog(std::make_unique<AboutDialog>(program_)); break;
-        case Command::Delete: {
-            std::vector<DeleteEntry> entries;
-            for (const Row* row : shownRows(*snapshot_, state_)) {
-                if (!state_.selection.contains(row->id)) continue;
-                entries.push_back({.id = row->id, .name = row->name, .status = row->shownStatus()});
-            }
-            pushDialog(std::make_unique<DeleteDialog>(std::move(entries)));
-            break;
-        }
+        case Command::Delete: pushDialog(std::make_unique<DeleteDialog>(deleteEntries(state_, *snapshot_))); break;
         case Command::DeleteFolderTasks:
             pushDialog(std::make_unique<DeleteAllDialog>(folder.value_or(state_.folder)));
             break;

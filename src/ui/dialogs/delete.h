@@ -25,9 +25,6 @@ public:
     After onSnapshot(const Snapshot& snapshot) override;
 
 private:
-    // Those that are still in a folder.
-    std::vector<DeleteEntry> present(const Snapshot& snapshot) const;
-
     std::vector<DeleteEntry> entries_;
 };
 

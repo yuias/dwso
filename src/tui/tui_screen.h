@@ -2,6 +2,7 @@
 #define DWSO_TUI_TUI_SCREEN_H_
 
 #include <cstddef>
+#include <cstdint>
 #include <ftxui/screen/screen.hpp>
 #include <functional>
 #include <memory>
@@ -17,6 +18,7 @@
 #include "front/program_info.h"
 #include "front/queue_view.h"
 #include "front/selection.h"
+#include "tui/dialogs/dialog.h"
 #include "tui/input.h"
 #include "tui/keys.h"
 #include "tui/line_edit.h"
@@ -59,7 +61,7 @@ private:
         LineEdit line{};
     };
     // What has the keys in the place of the panes.
-    using Layer = std::variant<std::monostate, Search, tui::Menu, tui::Picker, tui::Help>;
+    using Layer = std::variant<std::monostate, Search, tui::Menu, tui::Picker, tui::Help, std::unique_ptr<tui::Dialog>>;
 
     void takeSnapshot(std::shared_ptr<const Snapshot> snapshot);
     // Takes what is shown now into the selection, puts the cursor on a row when there is one, and tells the core when
@@ -82,9 +84,17 @@ private:
     void pickerKey(const KeyPress& key);
     void helpKey(const KeyPress& key);
     void chooseEntry(size_t index);
+    // The dialog of a command, which acts on what `acting` has.
+    void openDialog(Command command, const Selection& acting);
+    // The open dialog, or null.
+    tui::Dialog* dialog();
+    void dialogKey(const KeyPress& key);
+    void pressButton(size_t button);
     void pick(const std::string& folder);
     // The text of the clipboard, or of a paste in its place, at the caret of a field.
     void insertInto(LineEdit& line, CommandHost& from);
+    // The same for the field of a dialog that has the keys, if one has them.
+    void insertIntoDialog(CommandHost& from);
     // Shows what the search field has now.
     void applySearch();
     void move(Step step);
@@ -116,6 +126,7 @@ private:
     DetailsScroll details_scroll_{};
     int details_seen_ = 0;  // the lines of the text in the frame drawn last
     Layer layer_{};
+    uint64_t requests_ = 0;         // of the previews, so that an answer to an older one is told apart
     std::optional<Caret> caret_{};  // of the frame drawn last
     std::vector<Hit> hits_{};       // of the frame drawn last, those on top last
     size_t rows_laid_out_ = 0;

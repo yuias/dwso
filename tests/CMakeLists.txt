@@ -209,7 +209,10 @@ target_link_libraries(dwso_mock_data PUBLIC dwso_contract)
 dwso_configure_target(dwso_mock_data)
 
 add_executable(dwso_tui_tests
+    tui/add_dialog_test.cpp
+    tui/delete_dialog_test.cpp
     tui/details_test.cpp
+    tui/edit_dialog_test.cpp
     tui/fit_test.cpp
     tui/help_test.cpp
     tui/input_test.cpp

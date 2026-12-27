@@ -8,6 +8,8 @@
 #include <utility>
 #include <vector>
 
+#include "base/uuid.h"
+#include "contract/intent.h"
 #include "model/task.h"
 
 // The rules of the dialog that changes the save path and the referrer of one or several downloads, and the file name of
@@ -32,6 +34,20 @@ std::optional<std::string> changedText(std::string_view now, std::string_view be
 enum class EditProblem { Name, SavePath };
 // `name` is the file name that is to be set, if one is; `path` is the text of the field.
 std::optional<EditProblem> editProblem(const std::optional<std::string>& name, std::string_view path);
+
+// What a field has, and what it showed when the dialog opened.
+struct EditedText {
+    std::string_view now{};
+    std::string_view before{};
+};
+// What Save does: it is refused, or sends what was changed, or has nothing to send.
+struct EditSave {
+    std::optional<EditProblem> problem{};
+    std::optional<intent::EditItems> send{};
+};
+// `targets` are the downloads of the dialog that are still there. `name` is nothing where the name cannot be set.
+EditSave editSave(std::vector<Uuid> targets, const std::optional<EditedText>& name, const EditedText& path,
+                  const EditedText& referrer);
 
 }  // namespace dwso
 

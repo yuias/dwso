@@ -8,6 +8,7 @@
 
 #include "base/uuid.h"
 #include "contract/snapshot.h"
+#include "front/queue_view.h"
 #include "model/task.h"
 
 // The rules of the question before a delete of the selected downloads.
@@ -26,6 +27,11 @@ inline constexpr size_t kNamesShown = 8;
 
 // Those of the ids that a folder still has, in their order.
 std::vector<Uuid> stillQueued(std::span<const Uuid> ids, const Snapshot& snapshot);
+
+// The selected downloads of the list that is shown, in its order, which the question is about from then on.
+std::vector<DeleteEntry> deleteEntries(const QueueView& view, const Snapshot& snapshot);
+// Those of the entries that a folder still has.
+std::vector<DeleteEntry> presentEntries(std::span<const DeleteEntry> entries, const Snapshot& snapshot);
 
 }  // namespace dwso
 

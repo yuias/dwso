@@ -61,6 +61,8 @@ TEST_CASE("`f` in the menu of a row moves the marked rows to the folder that is 
     f.press(U'j');
     f.press(U' ');
     f.press(U'm');
+    f.draw(100, 30);
+    INFO(f.text());
     f.press(U'f');
     // The picker starts at the folder of the rows.
     f.press(U'k');

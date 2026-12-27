@@ -1,5 +1,9 @@
 # The terminal interface. Nothing here reads the console or a file, or knows Windows.
 add_library(dwso_tui STATIC
+    dialogs/add.cpp
+    dialogs/delete.cpp
+    dialogs/dialog.cpp
+    dialogs/edit.cpp
     fit.cpp
     input.cpp
     keys.cpp
