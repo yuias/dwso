@@ -174,6 +174,7 @@ add_executable(dwso_engine_tests
     engine/attempt_test.cpp
     engine/download_file_test.cpp
     engine/downloads_commands_test.cpp
+    engine/downloads_hooks_test.cpp
     engine/downloads_test.cpp
     engine/engine_test.cpp
     engine/host_breaker_test.cpp

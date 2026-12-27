@@ -31,6 +31,7 @@
 #include "base/paths.h"
 #include "base/uuid.h"
 #include "engine/downloads.h"
+#include "engine/fake_hooks.h"
 #include "engine/store.h"
 #include "model/config.h"
 #include "model/task.h"
@@ -108,6 +109,7 @@ struct FixtureOptions {
     bool auto_start = false;
     std::vector<DownloadTask> tasks{};
     std::function<void(Config&)> configure{};
+    bool scripts = false;  // the downloads ask `hooks`
 };
 
 // An event, and what was true when it was sent.
@@ -140,7 +142,8 @@ struct Fixture {
                                    .second = options.second,
                                    .auto_start = options.auto_start,
                                    .now = [this] { return clock; },
-                                   .log = [this](LogLevel, std::string message) { messages.push_back(message); }};
+                                   .log = [this](LogLevel, std::string message) { messages.push_back(message); },
+                                   .hooks = options.scripts ? &hooks : nullptr};
         downloads = std::make_unique<Downloads>(context->get_executor(), std::move(settings), std::move(*saved),
                                                 std::move(options.tasks), *store, attempts);
         subscription = downloads->subscribe([this](const DownloadEvent& event) {
@@ -360,6 +363,7 @@ struct Fixture {
     std::unique_ptr<asio::io_context> context;
     std::unique_ptr<Store> store;
     FakeAttempts attempts;
+    FakeHooks hooks;
     std::unique_ptr<Downloads> downloads;
     Subscription subscription;
 };

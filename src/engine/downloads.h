@@ -5,6 +5,7 @@
 #include <asio/awaitable.hpp>
 #include <asio/cancellation_signal.hpp>
 #include <asio/steady_timer.hpp>
+#include <atomic>
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
@@ -23,6 +24,7 @@
 #include "base/error.h"
 #include "base/thread_check.h"
 #include "base/uuid.h"
+#include "engine/hooks.h"
 #include "engine/host_breaker.h"
 #include "engine/queue.h"
 #include "engine/slots.h"
@@ -39,6 +41,8 @@ namespace dwso {
 struct AttemptResult {
     bool complete = false;
     std::string error{};
+    // Of an answer that was refused. None when no answer made the attempt fail.
+    std::optional<long> status = std::nullopt;
 };
 
 // What an attempt sees of the engine. Used on the engine thread.
@@ -149,6 +153,8 @@ struct DownloadsSettings {
     // For the pausing of hosts and the speed.
     std::function<std::chrono::steady_clock::time_point()> now = [] { return std::chrono::steady_clock::now(); };
     std::function<void(LogLevel, std::string)> log{};
+    // The scripts; null when none run. It outlives the object and its coroutines.
+    Hooks* hooks = nullptr;
 };
 
 // Used on the engine thread only, on which also the events are sent.
@@ -225,6 +231,8 @@ public:
     // Refuses further starts, stops every run without changing its status, and waits for the runs, at most `limit`.
     // A download whose file is complete is finished as usual. The queue is not saved.
     asio::awaitable<void> shutdown(std::chrono::milliseconds limit);
+    // Waits for the runs that are left, at most `limit`. For a shutdown that has to interrupt the scripts first.
+    asio::awaitable<void> waitForRuns(std::chrono::milliseconds limit);
 
     const Config& config() const;
     const Limits& limits() const;
@@ -272,8 +280,11 @@ private:
         std::optional<std::string> probed_host{};  // set while this run is the trial of a paused host
         std::chrono::steady_clock::time_point attempt_started{};
         std::optional<uint64_t> attempt_offset{};  // of the file, at the first progress of the attempt
-        bool attempting = false;                   // while an attempt runs
-        bool directory_changed = false;            // by a change of the configuration during the attempt
+        // When the scripts last heard of the progress; at first the start of the attempt.
+        std::chrono::steady_clock::time_point script_progress{};
+        std::shared_ptr<std::atomic<bool>> progress_queued = std::make_shared<std::atomic<bool>>();  // see Hooks
+        bool attempting = false;         // while an attempt runs
+        bool directory_changed = false;  // by a change of the configuration during the attempt
     };
 
     // Ends the run when the coroutine ends without having done so: by an exception, or by being destroyed.
@@ -312,6 +323,8 @@ private:
     // Gives these downloads, which the line has just chosen, their coroutine.
     void begin(std::span<const Uuid> granted);
     asio::awaitable<void> download(RunGuard guard);
+    // Asks the scripts before the first request of a run, and puts their changes into the record.
+    asio::awaitable<void> beforeRequest(Uuid id);
     asio::awaitable<void> finish(Uuid id);
     // For a task that has a run. A run that waits for a slot ends at once.
     std::shared_ptr<RunEnd> requestStop(Uuid id, StopRequest request);

@@ -38,13 +38,33 @@
 #include "engine/store.h"
 #include "engine/url.h"
 #include "model/config.h"
+#include "model/header_rules.h"
 #include "model/messages.h"
 #include "model/settings.h"
 #include "model/task.h"
 #include "model/task_edit.h"
+#include "script/events.h"
 
 namespace dwso {
 namespace {
+
+constexpr std::chrono::milliseconds kScriptProgressInterval{500};
+
+// Why the changes that the scripts ask for cannot be taken over; nothing when they can. What a script returns is
+// checked like what a user types, and only what it has changed. No value is named, because it can be a credential.
+std::optional<std::string> refusedChange(const BeforeRequestEvent& before, const BeforeRequestEvent& after) {
+    if (after.url != before.url && !isDownloadUrl(after.url)) return "the URL cannot be downloaded";
+    for (const auto& [name, value] : after.headers) {
+        const auto old = before.headers.find(name);
+        if (old != before.headers.end() && old->second == value) continue;
+        if (!isHeaderName(name)) return "invalid header name";
+        if (!isHeaderValue(value)) return "invalid header value";
+    }
+    if (after.user_agent && after.user_agent != before.user_agent && !isHeaderValue(*after.user_agent)) {
+        return "invalid User-Agent";
+    }
+    return std::nullopt;
+}
 
 // An exception that leaves a coroutine of the engine is a defect, after which the state cannot be trusted. It goes on
 // out of the run of the execution context.
@@ -144,11 +164,15 @@ void Downloads::begin(std::span<const Uuid> granted) {
 asio::awaitable<void> Downloads::download(RunGuard guard) {
     const Uuid id = guard.id();
     co_await asio::this_coro::throw_if_cancelled(false);
+    // Once for a run and not for its retries. The download has its slot, so that what a script computes, like a token,
+    // is fresh when it is sent.
+    if (!runs_.at(id).stop) co_await beforeRequest(id);
 
     while (!runs_.at(id).stop) {
         {
             Run& run = runs_.at(id);
             run.attempt_started = settings_.now();
+            run.script_progress = run.attempt_started;
             run.attempt_offset.reset();
             run.attempting = true;
         }
@@ -174,6 +198,18 @@ asio::awaitable<void> Downloads::download(RunGuard guard) {
         report(LogLevel::Warn, std::format("download failed for {}: {}", failed.filename, result.error));
 
         if (failed.retry_count >= settings_.attempts) {
+            // Before the status is stored and Failed is sent, so that who waits for one of them and then for the
+            // hooks finds this event in their queue.
+            if (settings_.hooks) {
+                if (auto switches = scriptSwitches(config_, failed.folder_id)) {
+                    settings_.hooks->error({.url = failed.url,
+                                            .filename = failed.filename,
+                                            .error = result.error,
+                                            .retry_count = failed.retry_count,
+                                            .status_code = result.status},
+                                           std::move(*switches));
+                }
+            }
             failed.status = DownloadStatus::Error;
             addLog(failed, LogLevel::Error, std::format("Max retries ({}) exceeded", settings_.attempts - 1), now());
             Run& run = runs_.at(id);
@@ -211,6 +247,41 @@ asio::awaitable<void> Downloads::download(RunGuard guard) {
         emit({.kind = DownloadEvent::Kind::Changed, .id = id});
     }
     finishStopped(id);
+}
+
+asio::awaitable<void> Downloads::beforeRequest(Uuid id) {
+    if (!settings_.hooks) co_return;
+    const DownloadTask& task = record(id);
+    std::optional<ScriptSwitches> switches = scriptSwitches(config_, task.folder_id);
+    if (!switches) co_return;
+    const BeforeRequestEvent asked{
+            .url = task.url, .headers = task.headers, .user_agent = task.user_agent, .download_id = id.text()};
+    const auto answer = co_await settings_.hooks->beforeRequest(asked, std::move(*switches));
+    // After a stop the record stays as it was.
+    if (!answer || answer->handlers == 0 || runs_.at(id).stop) co_return;
+
+    DownloadTask& changed = record(id);
+    const BeforeRequestEvent& wanted = answer->event;
+    if (const auto reason = refusedChange(asked, wanted)) {
+        const std::string message = std::format("The changes of beforeRequest scripts are ignored: {}", *reason);
+        addLog(changed, LogLevel::Warn, message, now());
+        report(LogLevel::Warn, std::format("download {}: {}", id.text(), message));
+    } else {
+        changed.url = wanted.url;
+        changed.user_agent = wanted.user_agent;
+        replaceHeaders(changed, wanted.headers);
+        const auto url = parseUrl(changed.url);
+        std::string host = url ? url->host : std::string();
+        // The verdict of the run counts for the host that it asks. The trial of the other one has not taken place.
+        if (Run& run = runs_.at(id); host != run.host) {
+            if (run.probed_host) breaker_.giveBack(*run.probed_host);
+            run.probed_host.reset();
+            run.host = std::move(host);
+        }
+    }
+    addLog(changed, LogLevel::Info, "beforeRequest hook executed", now());
+    scheduleSave();
+    emit({.kind = DownloadEvent::Kind::Changed, .id = id});
 }
 
 asio::awaitable<void> Downloads::finish(Uuid id) {
@@ -459,6 +530,13 @@ asio::awaitable<void> Downloads::shutdown(std::chrono::milliseconds limit) {
     co_await waitFor(std::move(ends), limit);
 }
 
+asio::awaitable<void> Downloads::waitForRuns(std::chrono::milliseconds limit) {
+    thread_.check();
+    std::vector<std::shared_ptr<RunEnd>> ends;
+    for (const auto& [id, run] : runs_) ends.push_back(run.end);
+    co_await waitFor(std::move(ends), limit);
+}
+
 const Config& Downloads::config() const {
     thread_.check();
     return config_;
@@ -592,13 +670,27 @@ void Downloads::Access::progress(Uuid id, uint64_t downloaded) {
     if (!run.attempt_offset) run.attempt_offset = task.downloaded;
     task.downloaded = downloaded;
     owner_.changed_ = true;
-    const double seconds = std::chrono::duration<double>(owner_.settings_.now() - run.attempt_started).count();
+    const std::chrono::steady_clock::time_point time = owner_.settings_.now();
+    const double seconds = std::chrono::duration<double>(time - run.attempt_started).count();
     const uint64_t received = downloaded > *run.attempt_offset ? downloaded - *run.attempt_offset : 0;
+    const double speed = seconds > 0 ? static_cast<double>(received) / seconds : 0;
+    if (owner_.settings_.hooks && time - run.script_progress >= kScriptProgressInterval) {
+        run.script_progress = time;
+        if (auto switches = scriptSwitches(owner_.config_, task.folder_id)) {
+            owner_.settings_.hooks->progress({.url = task.url,
+                                              .filename = task.filename,
+                                              .downloaded = downloaded,
+                                              .total = task.size,
+                                              .speed = speed,
+                                              .percentage = percentageOf(downloaded, task.size)},
+                                             std::move(*switches), run.progress_queued);
+        }
+    }
     owner_.emit({.kind = DownloadEvent::Kind::Progress,
                  .id = id,
                  .downloaded = downloaded,
                  .total = task.size,
-                 .speed = seconds > 0 ? static_cast<double>(received) / seconds : 0});
+                 .speed = speed});
 }
 
 }  // namespace dwso
