@@ -111,16 +111,30 @@ if(WIN32)
     target_link_libraries(dwso_record_arguments PRIVATE dwso_platform)
     dwso_configure_target(dwso_record_arguments)
 
-    add_executable(dwso_app_tests apps/bridge_test.cpp apps/launcher_test.cpp apps/program_test.cpp)
+    # Sends Ctrl+C and Ctrl+Break to a daemon of the tests.
+    add_executable(dwso_send_ctrl support/send_ctrl.cpp)
+    target_link_libraries(dwso_send_ctrl PRIVATE WIL::WIL)
+    dwso_configure_target(dwso_send_ctrl)
+
+    add_executable(dwso_app_tests
+        apps/bridge_test.cpp
+        apps/daemon_test.cpp
+        apps/launcher_test.cpp
+        apps/program_test.cpp
+        apps/writer_lock_test.cpp
+    )
     target_compile_definitions(dwso_app_tests
         PRIVATE
             "DWSO_BRIDGE=\"$<TARGET_FILE:dwso_bridge>\""
             "DWSO_LAUNCHER=\"$<TARGET_FILE:dwsow>\""
             "DWSO_PROGRAM=\"$<TARGET_FILE:dwso>\""
             "DWSO_RECORD_ARGUMENTS=\"$<TARGET_FILE:dwso_record_arguments>\""
+            "DWSO_SEND_CTRL=\"$<TARGET_FILE:dwso_send_ctrl>\""
     )
-    target_link_libraries(dwso_app_tests PRIVATE dwso_model dwso_test_process Catch2::Catch2WithMain)
-    add_dependencies(dwso_app_tests dwso dwso_bridge dwsow dwso_record_arguments)
+    target_link_libraries(dwso_app_tests
+        PRIVATE dwso_model dwso_platform dwso_test_process dwso_test_server Catch2::Catch2WithMain
+    )
+    add_dependencies(dwso_app_tests dwso dwso_bridge dwsow dwso_record_arguments dwso_send_ctrl)
     dwso_configure_target(dwso_app_tests)
     catch_discover_tests(dwso_app_tests PROPERTIES LABELS programs)
 endif()
