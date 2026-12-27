@@ -118,7 +118,7 @@ TEST_CASE("The version names the program and the commit, and creates nothing") {
     const Setup setup;
     const testing::DwsoRun run = setup.run({L"--version"});
     CHECK(run.code == 0u);
-    CHECK(run.output.starts_with("dwso 0.1.0 ("));
+    CHECK(run.output.starts_with("dwso " DWSO_VERSION " ("));
     CHECK(run.output.ends_with(")\n"));
     CHECK(run.errors.empty());
     CHECK_FALSE(fs::exists(setup.config / "logs"));
@@ -254,7 +254,7 @@ TEST_CASE("A start writes one line into the log, with the command and without it
     setup.run({L"config", L"get", L"download.user_agent"});
     const std::vector<std::string> lines = setup.logLines();
     REQUIRE(lines.size() == 1);
-    CHECK(lines.front().contains(R"x("level":"INFO","msg":"starting dwso 0.1.0 (config get)")x"));
+    CHECK(lines.front().contains(R"x("level":"INFO","msg":"starting dwso )x" DWSO_VERSION R"x( (config get)")x"));
 }
 
 TEST_CASE("With -v the log has the arguments without the credentials in them") {

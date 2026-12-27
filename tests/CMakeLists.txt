@@ -86,6 +86,7 @@ add_executable(dwso_cli_tests
     cli/script_commands_test.cpp
     cli/task_commands_test.cpp
 )
+target_compile_definitions(dwso_cli_tests PRIVATE "DWSO_VERSION=\"${PROJECT_VERSION}\"")
 target_include_directories(dwso_cli_tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
 target_link_libraries(dwso_cli_tests PRIVATE dwso_cli Catch2::Catch2WithMain)
 dwso_configure_target(dwso_cli_tests)
@@ -152,6 +153,7 @@ if(WIN32)
             "DWSO_RECORD_ARGUMENTS=\"$<TARGET_FILE:dwso_record_arguments>\""
             "DWSO_SEND_CTRL=\"$<TARGET_FILE:dwso_send_ctrl>\""
             "DWSO_TEST_DATA_DIR=\"${CMAKE_CURRENT_SOURCE_DIR}/data\""
+            "DWSO_VERSION=\"${PROJECT_VERSION}\""
     )
     target_link_libraries(dwso_app_tests
         PRIVATE dwso_model dwso_platform dwso_test_process dwso_test_server Catch2::Catch2WithMain

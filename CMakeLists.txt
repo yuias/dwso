@@ -1,5 +1,9 @@
 cmake_minimum_required(VERSION 4.2)
-project(dwso VERSION 0.1.0 LANGUAGES C CXX)
+project(dwso VERSION 0.3.0 LANGUAGES C CXX)
+if(WIN32)
+    # Named here so that the resources of the programs do not depend on a library having enabled it.
+    enable_language(RC)
+endif()
 
 option(DWSO_ASAN "Build with AddressSanitizer" OFF)
 
@@ -18,7 +22,8 @@ if(WIN32)
     add_compile_definitions(_MSVC_STL_HARDENING=1)
 endif()
 if(DWSO_ASAN)
-    add_compile_options(-fsanitize=address -fno-omit-frame-pointer)
+    # Not for the resource compiler, which does not know these options.
+    add_compile_options("$<$<COMPILE_LANGUAGE:C,CXX>:-fsanitize=address;-fno-omit-frame-pointer>")
     add_link_options(-fsanitize=address)
 endif()
 

@@ -1,0 +1,24 @@
+// The numbers 0x40004 and 0x1 are VOS_NT_WINDOWS32 and VFT_APP. Their names would need a header of the SDK.
+1 VERSIONINFO
+FILEVERSION @PROJECT_VERSION_MAJOR@,@PROJECT_VERSION_MINOR@,@PROJECT_VERSION_PATCH@,0
+PRODUCTVERSION @PROJECT_VERSION_MAJOR@,@PROJECT_VERSION_MINOR@,@PROJECT_VERSION_PATCH@,0
+FILEOS 0x40004L
+FILETYPE 0x1L
+BEGIN
+    BLOCK "StringFileInfo"
+    BEGIN
+        // English (United States) and Unicode, the pair that VarFileInfo names.
+        BLOCK "040904B0"
+        BEGIN
+            VALUE "FileDescription", "@description@"
+            VALUE "FileVersion", "@PROJECT_VERSION@"
+            VALUE "OriginalFilename", "@name@.exe"
+            VALUE "ProductName", "dwso"
+            VALUE "ProductVersion", "@PROJECT_VERSION@"
+        END
+    END
+    BLOCK "VarFileInfo"
+    BEGIN
+        VALUE "Translation", 0x409, 1200
+    END
+END

@@ -288,7 +288,7 @@ TEST_CASE("The version is asked for with -V or --version before a command") {
         const ParseExit version = exitOf(line);
         CHECK(version.code == 0);
         // The commit is that of the build.
-        CHECK(version.output.starts_with("dwso 0.1.0 ("));
+        CHECK(version.output.starts_with("dwso " DWSO_VERSION " ("));
         CHECK(version.output.ends_with(")\n"));
         CHECK(version.error.empty());
     }

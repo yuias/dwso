@@ -2,3 +2,4 @@
 add_executable(dwsow WIN32 main.cpp)
 target_link_libraries(dwsow PRIVATE dwso_platform)
 dwso_configure_target(dwsow)
+dwso_add_resources(dwsow "dwso launcher")

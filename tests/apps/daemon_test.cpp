@@ -239,7 +239,7 @@ TEST_CASE("The log of the daemon tells of the start, a download and the stop, an
     CHECK(daemon->wait() == 0u);
 
     const std::string log = setup.logged();
-    CHECK(log.contains("starting dwso 0.1.0 ("));
+    CHECK(log.contains("starting dwso " DWSO_VERSION " ("));
     CHECK(log.contains("daemon running on "));
     CHECK(log.contains("download completed: file.bin ("));
     CHECK(log.contains(R"("msg":"daemon stopped")"));
