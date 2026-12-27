@@ -22,6 +22,9 @@ if(DWSO_ASAN)
     add_link_options(-fsanitize=address)
 endif()
 
+# __FILE__ and std::source_location give paths relative to the repository, also in the libraries.
+add_compile_options("$<$<COMPILE_LANGUAGE:C,CXX>:-fmacro-prefix-map=${PROJECT_SOURCE_DIR}/=>")
+
 include(cmake/dependencies.cmake)
 include(cmake/targets.cmake)
 
