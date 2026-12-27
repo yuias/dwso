@@ -21,12 +21,14 @@
 #include "base/file.h"
 #include "base/uuid.h"
 #include "engine/downloads.h"
+#include "engine/hooks.h"
 #include "engine/store.h"
 #include "model/config.h"
 #include "model/config_keys.h"
 #include "model/messages.h"
 #include "model/settings.h"
 #include "model/task.h"
+#include "script/files.h"
 
 namespace dwso {
 namespace {
@@ -102,6 +104,7 @@ asio::awaitable<Response> Host::handle(request::Status /*status*/) {
                         .uptime_secs = static_cast<uint64_t>(uptime.count()),
                         .pipe_name = options_.pipe_name,
                         .config_dir = pathText(options_.config_dir.path()),
+                        .scripts_active = engine_.hooks() != nullptr,
                         .history = downloads.history().size()};
     for (const DownloadTask& task : downloads.tasks()) {
         switch (task.status) {
@@ -244,11 +247,42 @@ asio::awaitable<Response> Host::handle(request::Wait wait) {
 }
 
 asio::awaitable<Response> Host::handle(request::ReloadScripts /*reload*/) {
-    co_return failure(ErrorCode::Unsupported, "scripts are not enabled");
+    Hooks* const hooks = engine_.hooks();
+    if (!hooks) co_return failure(ErrorCode::Unsupported, "scripts are not enabled");
+    const std::expected<void, Error> reloaded = co_await hooks->reload();
+    if (reloaded) co_return ok("Scripts reloaded");
+    // A script that fails does not stop the others.
+    co_return failure(ErrorCode::Internal,
+                      std::format("scripts reloaded with errors; {} (scripts that loaded successfully remain active)",
+                                  reloaded.error().message));
 }
 
-asio::awaitable<Response> Host::handle(request::SetScriptEnabled /*set_enabled*/) {
-    co_return failure(ErrorCode::Unsupported, "scripts are not enabled");
+asio::awaitable<Response> Host::handle(request::SetScriptEnabled set_enabled) {
+    const std::string& name = set_enabled.name;
+    // The name is that of a file in the scripts directory.
+    if (name.empty() || name.find_first_of("/\\") != std::string::npos) {
+        co_return invalidInput(std::format("invalid script name: \"{}\"", name));
+    }
+    // The name as the file has it, which the switches are looked up with. Written on the Store thread, and read when
+    // the change has ended.
+    const auto found = std::make_shared<std::string>();
+    const auto change = [dir = options_.config_dir, name, enabled = set_enabled.enabled,
+                         found](Config& config) -> std::expected<void, ConfigError> {
+        const std::optional<std::string> file = findScript(scriptsDirectory(dir, config.scripts), name);
+        if (!file) return std::unexpected(ConfigError{ConfigError::Kind::NotFound, "script not found: " + name});
+        *found = *file;
+        config.scripts.files[*found] = enabled;
+        return {};
+    };
+    auto updated = co_await engine_.downloads().updateConfig(change);
+    if (!updated) {
+        if (updated.error().kind == ConfigError::Kind::NotFound) co_return notFound(updated.error().message);
+        if (updated.error().kind == ConfigError::Kind::NotSaved) {
+            co_return failure(ErrorCode::Internal, "failed to save config: " + updated.error().message);
+        }
+        co_return invalidInput(std::move(updated.error().message));
+    }
+    co_return ok(std::format("{} script: {}", set_enabled.enabled ? "Enabled" : "Disabled", *found));
 }
 
 asio::awaitable<Response> Host::handle(request::Move move) {

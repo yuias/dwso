@@ -34,8 +34,9 @@ struct LoadedFiles {
 
 struct ConfigError {
     enum class Kind {
-        Refused,  // by the change itself
-        Invalid,  // the changed configuration does not pass validateConfig
+        Refused,   // by the change itself
+        Invalid,   // the changed configuration does not pass validateConfig
+        NotFound,  // by the change: what it names is not there
         NotSaved
     };
 

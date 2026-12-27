@@ -1,5 +1,6 @@
 #include "engine/script_hooks.h"
 
+#include <algorithm>
 #include <asio/any_io_executor.hpp>
 #include <asio/as_tuple.hpp>
 #include <asio/awaitable.hpp>
@@ -8,6 +9,7 @@
 #include <asio/use_awaitable.hpp>
 #include <atomic>
 #include <chrono>
+#include <cstdint>
 #include <expected>
 #include <format>
 #include <memory>
@@ -16,8 +18,16 @@
 #include <utility>
 
 #include "base/error.h"
+#include "script/files.h"
 
 namespace dwso {
+
+ScriptOptions scriptOptions(const ConfigDir& config_dir, const Scripts& scripts) {
+    // A limit of years, as a file edited by hand can have, stays within what the unit and the clocks hold.
+    constexpr uint64_t kLongest = 365ULL * 24 * 60 * 60;
+    const auto seconds = static_cast<std::chrono::seconds::rep>(std::min(scripts.timeout_secs, kLongest));
+    return {.directory = scriptsDirectory(config_dir, scripts), .time_limit = std::chrono::seconds(seconds)};
+}
 
 ScriptHooks::ScriptHooks(asio::any_io_executor engine, ScriptOptions options)
     // The thread needs twice the stack that the machine gives to the JavaScript of a script.

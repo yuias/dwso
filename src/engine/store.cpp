@@ -75,9 +75,7 @@ struct Store::Files {
     std::expected<Config, ConfigError> update(const std::function<std::expected<void, ConfigError>(Config&)>& change) {
         owner.check();
         Config next = config;
-        if (const auto changed = change(next); !changed) {
-            return std::unexpected(ConfigError{ConfigError::Kind::Refused, changed.error().message});
-        }
+        if (const auto changed = change(next); !changed) return std::unexpected(changed.error());
         if (const auto problems = validateConfig(next); !problems.empty()) {
             std::string message;
             for (const std::string& problem : problems) {

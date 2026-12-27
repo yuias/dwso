@@ -11,15 +11,20 @@
 #include <string>
 
 #include "base/error.h"
+#include "base/paths.h"
 #include "base/thread_check.h"
 #include "engine/hooks.h"
 #include "engine/worker_thread.h"
+#include "model/config.h"
 #include "model/settings.h"
 #include "model/task.h"
 #include "script/engine.h"
 #include "script/events.h"
 
 namespace dwso {
+
+// The directory and the time limit of the configuration; the rest is the default.
+ScriptOptions scriptOptions(const ConfigDir& config_dir, const Scripts& scripts);
 
 // The hooks on a thread of their own, which runs one script after the other. The constructor, the destructor and the
 // methods are used on the engine thread only.

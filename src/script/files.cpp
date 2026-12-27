@@ -5,12 +5,15 @@
 #include <expected>
 #include <filesystem>
 #include <format>
+#include <optional>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
 #include "base/error.h"
 #include "base/file.h"
+#include "base/lowercase.h"
 #include "base/utf.h"
 
 namespace dwso {
@@ -34,6 +37,11 @@ std::expected<std::vector<std::filesystem::path>, Error> listScripts(const std::
 
 }  // namespace
 
+std::filesystem::path scriptsDirectory(const ConfigDir& config_dir, const Scripts& scripts) {
+    // An absolute directory replaces that of the configuration.
+    return config_dir.path() / pathFromText(scripts.directory);
+}
+
 std::expected<std::vector<std::filesystem::path>, Error> scriptFiles(const std::filesystem::path& directory) {
     if (!createDirectories(directory)) {
         return std::unexpected(Error{std::format("Invalid script directory: {}", pathText(directory))});
@@ -43,6 +51,17 @@ std::expected<std::vector<std::filesystem::path>, Error> scriptFiles(const std::
 
 std::vector<std::filesystem::path> scanScriptFiles(const std::filesystem::path& directory) {
     return listScripts(directory).value_or(std::vector<std::filesystem::path>{});
+}
+
+std::optional<std::string> findScript(const std::filesystem::path& directory, std::string_view name) {
+    const std::string wanted = toLowercase(name);
+    std::optional<std::string> found;
+    for (const std::filesystem::path& file : scanScriptFiles(directory)) {
+        std::string text = pathText(file);
+        if (text == name) return text;
+        if (!found && toLowercase(text) == wanted) found = std::move(text);
+    }
+    return found;
 }
 
 std::expected<std::string, Error> readScript(const std::filesystem::path& path) {

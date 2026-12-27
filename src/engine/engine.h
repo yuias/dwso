@@ -21,6 +21,7 @@
 #include "base/thread_check.h"
 #include "base/uuid.h"
 #include "engine/downloads.h"
+#include "engine/hooks.h"
 #include "engine/requests.h"
 #include "model/config.h"
 #include "model/proxy_sources.h"
@@ -38,6 +39,8 @@ struct EngineOptions {
     // Of the daemon: starts the pending tasks of the folders that start by themselves, and the interrupted ones in
     // them.
     bool auto_start = false;
+    // Of a process that downloads: the scripts of the configuration run, unless it did not load or has them off.
+    bool run_scripts = false;
     std::function<void(LogLevel, std::string)> log{};  // called on any thread of the engine
     std::chrono::milliseconds second{1000};            // the length of a second of the retry delay
     std::chrono::milliseconds save_period{30000};      // of the periodic save and auto start
@@ -48,6 +51,8 @@ struct EngineOptions {
     std::function<void(const Downloads&, const DownloadEvent&)> on_event{};
     // For tests: in place of the downloading over HTTP.
     std::shared_ptr<Attempts> attempts{};
+    // For tests: in place of the scripts. The options hold them until the engine is destroyed.
+    std::shared_ptr<Hooks> hooks{};
     // For tests: called on the Store thread before each write of queue.json.
     std::function<void(std::span<const DownloadTask>)> on_queue_write{};
 };
@@ -79,13 +84,16 @@ public:
     asio::any_io_executor executor() const { return executor_; }
     // On the engine thread only.
     Downloads& downloads();
+    // The scripts; null when none run. On the engine thread only, and good until shutdown().
+    Hooks* hooks() const;
     // From any thread, and without waiting: runs the command on the engine thread. False once a shutdown has begun; the
     // command is never called then. An accepted command has begun before the shutdown does, and nothing of it runs
     // after the shutdown. One that still waits at the end is destroyed, with what it has captured, so a result has to
     // be delivered by something that tells when it is destroyed, as std::promise does.
     bool run(std::function<asio::awaitable<void>(Downloads&)> command);
-    // From any thread but the engine thread. Stops the runs, saves the queue and ends all threads. A second call
-    // returns when the first has ended. It does not return while a disk does not answer.
+    // From any thread but the engine thread. Stops the runs, saves the queue, lets the queued scripts run and ends all
+    // threads; a script that takes too long is interrupted. A second call returns when the first has ended. It does not
+    // return while a disk does not answer.
     void shutdown();
     // Why the last save of the queue failed; valid after shutdown(). Nothing also for a queue.json that did not load,
     // which is not written.
@@ -108,6 +116,7 @@ private:
 
     // Used on the engine thread only.
     Downloads* downloads_ = nullptr;
+    Hooks* hooks_ = nullptr;
     asio::steady_timer* period_ = nullptr;
     bool stopping_ = false;
     ThreadCheck engine_thread_;

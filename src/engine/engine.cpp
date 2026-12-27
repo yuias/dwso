@@ -26,9 +26,11 @@
 #include "base/mutex.h"
 #include "engine/attempt.h"
 #include "engine/downloads.h"
+#include "engine/hooks.h"
 #include "engine/http_thread.h"
 #include "engine/proxy.h"
 #include "engine/requests.h"
+#include "engine/script_hooks.h"
 #include "engine/store.h"
 #include "engine/worker_thread.h"
 #include "model/config.h"
@@ -74,6 +76,11 @@ Engine::~Engine() { shutdown(); }
 Downloads& Engine::downloads() {
     engine_thread_.check();
     return *downloads_;
+}
+
+Hooks* Engine::hooks() const {
+    engine_thread_.check();
+    return hooks_;
 }
 
 bool Engine::run(std::function<asio::awaitable<void>(Downloads&)> command) {
@@ -123,14 +130,22 @@ void Engine::serve() {
         HttpThread http(executor_);
         Requests requests(http, ProxyRules(options_.proxy), requestTimeouts(config.network, options_.stall_timeout));
         WorkerThread files;
-        DownloadAttempts attempts(requests, files);
+        // Before the attempts and the downloads, which use them.
+        std::shared_ptr<Hooks> hooks = options_.hooks;
+        if (!hooks && options_.run_scripts && config.scripts.enabled && !report_.config_error) {
+            ScriptOptions scripts = scriptOptions(options_.config_dir, config.scripts);
+            scripts.log = options_.log;
+            hooks = std::make_shared<ScriptHooks>(executor_, std::move(scripts));
+        }
+        DownloadAttempts attempts(requests, files, hooks.get());
         const uint32_t retries = config.download.retry_count;
         DownloadsSettings settings{.attempts = retries == std::numeric_limits<uint32_t>::max() ? retries : retries + 1,
                                    .retry_delay_secs = config.download.retry_delay_secs,
                                    .claim_wait = bounded(config.download.claim_wait_ms, std::chrono::milliseconds(1)),
                                    .second = options_.second,
                                    .auto_start = options_.auto_start,
-                                   .log = options_.log};
+                                   .log = options_.log,
+                                   .hooks = hooks.get()};
         Attempts* used = options_.attempts ? options_.attempts.get() : &attempts;
         Downloads downloads(executor_, std::move(settings), std::move(loaded.config), std::move(loaded.tasks), store,
                             *used);
@@ -139,6 +154,7 @@ void Engine::serve() {
         auto work = asio::make_work_guard(context);
         asio::steady_timer period(context);
         downloads_ = &downloads;
+        hooks_ = hooks.get();
         period_ = &period;
         Subscription observer;
         if (options_.on_event) {
@@ -164,6 +180,7 @@ void Engine::serve() {
         // Read only now, so that a save which was still running at the stop counts too.
         if (!report_.queue_error) save_error_ = downloads.saveError();
         downloads_ = nullptr;
+        hooks_ = nullptr;
     }
     // Destroys the coroutines that have not ended. Nothing of them runs any more.
     context_.reset();
@@ -181,8 +198,18 @@ asio::awaitable<void> Engine::stop() {
     stopping_ = true;
     period_->cancel();
     co_await downloads_->shutdown(options_.stop_limit);
+    // A run is left when a handler of `completed` takes too long: its download is then recorded without its changes.
+    if (hooks_ && downloads_->hasRuns()) {
+        hooks_->interrupt();
+        co_await downloads_->waitForRuns(options_.stop_limit);
+    }
     // Before the other threads are joined, so that a disk of downloads that does not answer does not prevent it.
     co_await downloads_->saveChanges();
+    if (hooks_) {
+        // Also the handlers that nobody waits for, such as `error` of a download that has just failed.
+        co_await hooks_->drain(options_.stop_limit);
+        hooks_->interrupt();
+    }
     context_->stop();
 }
 

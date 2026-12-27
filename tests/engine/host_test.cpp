@@ -70,8 +70,10 @@ struct Home {
         if (broken_config) REQUIRE(writeAtomic(directory.configFile(), *broken_config));
         if (broken_queue) REQUIRE(writeAtomic(directory.queueFile(), *broken_queue));
 
-        engine = Engine::start(
-                {.config_dir = directory, .default_directory = pathText(temp.path()), .attempts = attempts});
+        engine = Engine::start({.config_dir = directory,
+                                .default_directory = pathText(temp.path()),
+                                .run_scripts = run_scripts,
+                                .attempts = attempts});
         host.emplace(*engine, HostOptions{.config_dir = directory,
                                           .pipe_name = R"(\\.\pipe\dwso-test-host)",
                                           .version = "9.8.7",
@@ -159,6 +161,16 @@ struct Home {
         until([this, id] { return attempts->running(id) != nullptr; });
     }
 
+    void writeScript(const std::string& name, std::string_view text) const {
+        std::filesystem::create_directories(temp.path() / "scripts");
+        REQUIRE(writeAtomic(temp.path() / "scripts" / name, text));
+    }
+
+    std::map<std::string, bool> savedSwitches() const {
+        ConfigFile file(directory.configFile(), pathText(temp.path()));
+        return file.load().scripts.files;
+    }
+
     // On the engine thread.
     void endNow(Uuid id, AttemptResult result) const {
         FakeAttempts::Call* call = attempts->running(id);
@@ -205,6 +217,7 @@ struct Home {
     std::optional<std::string> broken_config;
     std::optional<std::string> broken_queue;
     bool may_start = true;
+    bool run_scripts = false;
     std::shared_ptr<FakeAttempts> attempts = std::make_shared<FakeAttempts>();
     std::unique_ptr<Engine> engine;
     std::optional<Host> host;
@@ -665,13 +678,61 @@ TEST_CASE("A setting with an unknown key or a value that does not fit changes no
     CHECK(readFile(home.directory.configFile()) == config);
 }
 
-TEST_CASE("The requests about scripts are not supported") {
+TEST_CASE("A reload where no scripts run is not supported") {
     Home home;
     home.start();
-    const response::Error expected{.code = ErrorCode::Unsupported, .message = "scripts are not enabled"};
 
-    CHECK(home.refused(request::ReloadScripts{}) == expected);
-    CHECK(home.refused(request::SetScriptEnabled{.name = "a.js", .enabled = true}) == expected);
+    CHECK(home.refused(request::ReloadScripts{}) ==
+          response::Error{.code = ErrorCode::Unsupported, .message = "scripts are not enabled"});
+}
+
+TEST_CASE("A reload names the scripts that failed, and the status says that scripts run") {
+    Home home;
+    home.run_scripts = true;
+    home.writeScript("good.js", "// no handlers");
+    home.start();
+    CHECK(home.expect<response::Status>(request::Status{}).status.scripts_active);
+    home.writeScript("bad.js", "throw new Error('broken');");
+
+    const response::Error failed = home.refused(request::ReloadScripts{});
+
+    CHECK(failed.code == ErrorCode::Internal);
+    CHECK(failed.message.starts_with("scripts reloaded with errors; 1 script(s) failed to load: bad.js: "));
+    CHECK(failed.message.ends_with(" (scripts that loaded successfully remain active)"));
+    home.writeScript("bad.js", "// mended");
+    CHECK(home.done(request::ReloadScripts{}) == "Scripts reloaded");
+}
+
+TEST_CASE("A script is switched under the name that its file has, also where no scripts run") {
+    Home home;
+    home.writeScript("ua.js", "// no handlers");
+    home.start();
+
+    CHECK(home.done(request::SetScriptEnabled{.name = "UA.JS", .enabled = false}) == "Disabled script: ua.js");
+
+    CHECK(home.savedSwitches() == std::map<std::string, bool>{{"ua.js", false}});
+    CHECK(home.done(request::SetScriptEnabled{.name = "ua.js", .enabled = true}) == "Enabled script: ua.js");
+    CHECK(home.savedSwitches() == std::map<std::string, bool>{{"ua.js", true}});
+}
+
+TEST_CASE("A name that is no script of the directory is not found") {
+    const std::string name = GENERATE("missing.js", "notes.txt");
+    Home home;
+    home.writeScript("notes.txt", "not a script");
+    home.start();
+
+    CHECK(home.refused(request::SetScriptEnabled{.name = name, .enabled = true}) ==
+          response::Error{.code = ErrorCode::NotFound, .message = "script not found: " + name});
+    CHECK(home.savedSwitches().empty());
+}
+
+TEST_CASE("A script name that is empty or has a path is invalid") {
+    const std::string name = GENERATE("", "../ua.js", "sub\\ua.js");
+    Home home;
+    home.start();
+
+    CHECK(home.refused(request::SetScriptEnabled{.name = name, .enabled = true}) ==
+          response::Error{.code = ErrorCode::InvalidInput, .message = "invalid script name: \"" + name + "\""});
 }
 
 TEST_CASE("A wait ends at once for a download that is final already") {

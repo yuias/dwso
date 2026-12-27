@@ -38,10 +38,13 @@
 #include "base/time.h"
 #include "base/uuid.h"
 #include "engine/downloads.h"
+#include "engine/hooks.h"
 #include "model/config.h"
 #include "model/config_file.h"
 #include "model/queue_file.h"
+#include "model/settings.h"
 #include "model/task.h"
+#include "script/events.h"
 #include "support/temp_dir.h"
 #include "support/test_server.h"
 
@@ -170,6 +173,11 @@ struct Home {
     bool logged(std::string_view start) {
         const MutexLock lock(mutex);
         return std::ranges::any_of(messages, [&](const std::string& message) { return message.starts_with(start); });
+    }
+
+    void writeScript(const std::string& name, std::string_view text) const {
+        std::filesystem::create_directories(directory.path() / "scripts");
+        REQUIRE(writeAtomic(directory.path() / "scripts" / name, text));
     }
 
     TempDir temp;
@@ -575,6 +583,132 @@ TEST_CASE("An attempt that ignores its stop does not keep the shutdown from savi
     // The command was destroyed, and with it what it would have answered with.
     REQUIRE(answered.wait_for(0s) == std::future_status::ready);
     CHECK_THROWS_AS(answered.get(), std::future_error);
+}
+
+TEST_CASE("A download that the start of the engine begins is changed by the scripts") {
+    Home home;
+    home.writeScript("header.js", "dwso.on('beforeRequest', function (e) { e.headers['X-Script'] = 'yes'; });");
+    home.writeScript("name.js", "dwso.on('completed', function (e) { e.newFilename = 'renamed.bin'; });");
+    home.server.serve("/file.bin", versioned(100));
+    const DownloadTask task = home.task("/file.bin", "auto");
+    home.writeQueue(std::vector{task});
+    EngineOptions options = home.options();
+    options.auto_start = true;
+    options.run_scripts = true;
+
+    const auto engine = Engine::start(std::move(options));
+    until([&] { return finished(*engine, task.id).has_value(); });
+
+    CHECK(finished(*engine, task.id)->filename == "renamed.bin");
+    CHECK(contentOf(home.dir / "renamed.bin") == part(100));
+    const auto requests = home.server.requests();
+    REQUIRE(requests.size() == 2);
+    CHECK(requests[0].header("X-Script") == "yes");
+    CHECK(requests[1].header("X-Script") == "yes");
+}
+
+TEST_CASE("No scripts run unless the process, the setting and a configuration that loaded ask for them") {
+    enum class Off { Process, Setting, BrokenFile };
+    const Off off = GENERATE(Off::Process, Off::Setting, Off::BrokenFile);
+    Home home;
+    home.config.scripts.enabled = off != Off::Setting;
+    home.writeConfig();
+    if (off == Off::BrokenFile) REQUIRE(writeAtomic(home.directory.configFile(), "not toml ["));
+    EngineOptions options = home.options();
+    options.run_scripts = off != Off::Process;
+
+    const auto engine = Engine::start(std::move(options));
+    CHECK_FALSE(read(*engine, [&](Downloads&) { return engine->hooks() != nullptr; }));
+    engine->shutdown();
+
+    CHECK_FALSE(std::filesystem::exists(home.directory.path() / "scripts"));
+}
+
+// Scripts that answer at once, except `completed`, which ends only when it is interrupted.
+class StuckHooks final : public Hooks {
+public:
+    Answer<BeforeRequestEvent> beforeRequest(BeforeRequestEvent event, ScriptSwitches /*switches*/) override {
+        co_return HookAnswer<BeforeRequestEvent>{.event = std::move(event)};
+    }
+    Answer<HeadersReceivedEvent> headersReceived(HeadersReceivedEvent event, ScriptSwitches /*switches*/) override {
+        co_return HookAnswer<HeadersReceivedEvent>{.event = std::move(event)};
+    }
+    Answer<AuthRequiredEvent> authRequired(AuthRequiredEvent event, ScriptSwitches /*switches*/) override {
+        co_return HookAnswer<AuthRequiredEvent>{.event = std::move(event)};
+    }
+    asio::awaitable<HookAnswer<CompletedEvent>> completed(CompletedEvent event, ScriptSwitches /*switches*/) override {
+        // The frame owns the timer, so that it goes before the context.
+        asio::steady_timer wake(co_await asio::this_coro::executor, asio::steady_timer::time_point::max());
+        wake_ = &wake;
+        asked = true;
+        // A stop of the download does not end this wait, as it does not end a script.
+        while (!interrupted_) co_await wake.async_wait(asio::as_tuple(asio::use_awaitable));
+        wake_ = nullptr;
+        co_return HookAnswer<CompletedEvent>{.event = std::move(event)};
+    }
+    void error(ErrorEvent /*event*/, ScriptSwitches /*switches*/) override {}
+    void progress(ProgressEvent /*event*/, ScriptSwitches /*switches*/,
+                  std::shared_ptr<std::atomic<bool>> /*queued*/) override {}
+    asio::awaitable<std::expected<void, Error>> reload() override { co_return std::expected<void, Error>{}; }
+    asio::awaitable<void> drain(std::chrono::milliseconds /*limit*/) override {
+        ends.emplace_back("drain");
+        co_return;
+    }
+    void interrupt() override {
+        ends.emplace_back("interrupt");
+        interrupted_ = true;
+        if (wake_) wake_->cancel();
+    }
+
+    std::atomic<bool> asked = false;
+    // What the end of the engine asked for, in its order. Read after the shutdown.
+    std::vector<std::string> ends;
+
+private:
+    // Of the engine thread.
+    asio::steady_timer* wake_ = nullptr;
+    bool interrupted_ = false;
+};
+
+TEST_CASE("A completed handler that does not end is interrupted by the shutdown, and the download is logged") {
+    Home home;
+    home.server.serve("/file.bin", versioned(100));
+    const auto hooks = std::make_shared<StuckHooks>();
+    EngineOptions options = home.options();
+    options.hooks = hooks;
+    options.stop_limit = 10ms;
+    const auto engine = Engine::start(std::move(options));
+    const Uuid id = add(*engine, home.server.url("/file.bin"));
+    until([&] { return hooks->asked.load(); });
+
+    engine->shutdown();
+
+    std::string log;
+    for (const auto& entry : std::filesystem::directory_iterator(home.directory.logsDir())) {
+        log += contentOf(entry.path());
+    }
+    CHECK(log.contains(id.text()));
+    // For the run that was left, then for what is queued, and at last for what is left of that.
+    CHECK(hooks->ends == std::vector<std::string>{"interrupt", "drain", "interrupt"});
+}
+
+TEST_CASE("An error handler that is queued when the engine ends still runs") {
+    Home home;
+    home.config.download.retry_count = 0;
+    home.writeConfig();
+    home.writeScript("error.js", "dwso.on('error', function (e) { dwso.log('failed ' + e.statusCode); });");
+    Resource resource = versioned(100);
+    resource.get_statuses = {404};
+    home.server.serve("/file.bin", resource);
+    EngineOptions options = home.options();
+    options.run_scripts = true;
+    const auto engine = Engine::start(std::move(options));
+    const Uuid id = add(*engine, home.server.url("/file.bin"));
+    until([&] { return queued(*engine, id)->status == DownloadStatus::Error; });
+
+    engine->shutdown();
+
+    CHECK(home.logged("[Script] error.js: failed 404"));
 }
 
 }  // namespace
