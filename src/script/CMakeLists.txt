@@ -1,5 +1,7 @@
 add_library(dwso_script STATIC
+    engine.cpp
     events.cpp
+    files.cpp
     filter.cpp
     vm.cpp
 )

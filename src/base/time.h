@@ -2,6 +2,7 @@
 #define DWSO_BASE_TIME_H_
 
 #include <chrono>
+#include <functional>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -11,6 +12,11 @@ namespace dwso {
 using Timestamp = std::chrono::sys_time<std::chrono::nanoseconds>;
 
 Timestamp now();
+
+// A clock that never goes back, for limits and intervals. What waits for one takes it as a parameter, so that a test
+// can give a clock that it moves itself.
+using MonotonicClock = std::function<std::chrono::steady_clock::time_point()>;
+inline std::chrono::steady_clock::time_point steadyNow() { return std::chrono::steady_clock::now(); }
 
 // `YYYY-MM-DDThh:mm:ss`, then 0, 3, 6 or 9 digits of the second, then `Z`.
 std::string formatTimestamp(Timestamp time);

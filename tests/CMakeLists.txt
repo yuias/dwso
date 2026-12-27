@@ -48,10 +48,14 @@ dwso_configure_target(dwso_model_tests)
 catch_discover_tests(dwso_model_tests)
 
 add_executable(dwso_script_tests
+    script/engine_test.cpp
     script/events_test.cpp
+    script/examples_test.cpp
+    script/files_test.cpp
     script/filter_test.cpp
     script/vm_test.cpp
 )
+target_compile_definitions(dwso_script_tests PRIVATE "DWSO_TEST_DATA_DIR=\"${CMAKE_CURRENT_SOURCE_DIR}/data\"")
 target_include_directories(dwso_script_tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
 target_link_libraries(dwso_script_tests PRIVATE dwso_script Catch2::Catch2WithMain)
 dwso_configure_target(dwso_script_tests)

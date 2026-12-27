@@ -12,14 +12,11 @@
 #include <vector>
 
 #include "base/thread_check.h"
+#include "base/time.h"
 #include "engine/part_plan.h"
 #include "model/messages.h"
 
 namespace dwso {
-
-// The time that the limits of the requests and the reports of progress go by.
-using MonotonicClock = std::function<std::chrono::steady_clock::time_point()>;
-inline std::chrono::steady_clock::time_point steadyNow() { return std::chrono::steady_clock::now(); }
 
 // One request and its answer. No redirect is followed.
 struct HttpRequest {
