@@ -2,6 +2,7 @@ add_library(dwso_engine STATIC
     download_file.cpp
     http_thread.cpp
     part_plan.cpp
+    proxy.cpp
     response.cpp
     task_runner.cpp
     url.cpp

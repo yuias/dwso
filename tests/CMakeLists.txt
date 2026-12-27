@@ -46,6 +46,7 @@ if(WIN32)
         platform/folders_test.cpp
         platform/pipe_client_test.cpp
         platform/pipe_owner_test.cpp
+        platform/proxy_settings_test.cpp
     )
     target_link_libraries(dwso_platform_tests PRIVATE dwso_platform dwso_test_process Catch2::Catch2WithMain)
     dwso_configure_target(dwso_platform_tests)
@@ -90,6 +91,7 @@ add_executable(dwso_engine_tests
     engine/download_file_test.cpp
     engine/http_thread_test.cpp
     engine/part_plan_test.cpp
+    engine/proxy_test.cpp
     engine/response_test.cpp
     engine/task_runner_test.cpp
     engine/test_server.cpp
