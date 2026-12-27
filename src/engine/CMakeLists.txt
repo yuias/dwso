@@ -1,6 +1,7 @@
 add_library(dwso_engine STATIC
     download_file.cpp
     downloads.cpp
+    downloads_commands.cpp
     host_breaker.cpp
     http_thread.cpp
     part_plan.cpp

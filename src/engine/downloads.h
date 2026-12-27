@@ -6,9 +6,11 @@
 #include <asio/cancellation_signal.hpp>
 #include <asio/steady_timer.hpp>
 #include <chrono>
+#include <cstddef>
 #include <cstdint>
 #include <deque>
 #include <expected>
+#include <filesystem>
 #include <functional>
 #include <map>
 #include <memory>
@@ -75,6 +77,26 @@ struct Busy {
 
 enum class RunState { Idle, Active, RetryBackoff, Stopping };
 
+// The tasks that startAll starts: those of the folder, or of all, that have one of the statuses. A Completed or
+// Deleted task is never started by it.
+struct StartFilter {
+    std::optional<std::string> folder_id = std::nullopt;
+    std::vector<DownloadStatus> statuses{};
+};
+
+struct BatchCounts {
+    size_t done = 0;
+    size_t refused = 0;  // starts that gave an error
+    size_t busy = 0;
+};
+
+struct EditError {
+    enum class Kind { NotFound, Busy, AlreadyStarted, InvalidName, InvalidStatus };
+
+    Kind kind = Kind::NotFound;
+    std::string message{};
+};
+
 struct DownloadEvent {
     enum class Kind {
         Added,
@@ -106,6 +128,7 @@ struct AddRequest {
     std::vector<Header> headers{};
     bool immediate = false;  // starts the new tasks at once
     bool expand = true;      // takes `[n-m]` in a URL as a range
+    bool may_start = true;   // false: nothing is started, also not what the folder or `immediate` asks for
 };
 
 struct AddReport {
@@ -142,28 +165,61 @@ public:
     Downloads(const Downloads&) = delete;
     Downloads& operator=(const Downloads&) = delete;
 
-    // One new task for each URL, with the headers and then the referrer of the request.
+    // One new task for each URL, with the defaults of the folder and then the headers and the referrer of the request.
+    // The folder is given by key or name; none is the folder `default`, else the first by name. It is started when the
+    // request or its folder asks for it. An unknown folder is an error, and nothing is added then.
     asio::awaitable<std::expected<AddReport, Error>> add(AddRequest request);
+    // Puts a record back, as an undo does: like add, with the duplicates of the folder and its auto start, but the task
+    // stays as it was. It cannot be running: Downloading becomes Paused, and Completed or Deleted becomes Pending. A
+    // task of a folder that is gone goes to the default one. The part is forgotten when it cannot be taken up.
+    asio::awaitable<AddReport> addTask(DownloadTask task);
+    // Starts the tasks of the filter as a user does, in the order in which they would stand in the line.
+    asio::awaitable<BatchCounts> startAll(StartFilter filter);
     // Starts the download, as a user does: with a fresh count of retries. A task that is not there and a host that is
     // paused are errors.
     asio::awaitable<std::expected<StartOutcome, Error>> start(Uuid id);
     // Stops the run and marks the task Paused. A task that is not there is no error.
     asio::awaitable<std::expected<void, Busy>> pause(Uuid id);
+    // Pauses those that have a run, asking all of them to stop before waiting. False for one that had none, or that
+    // finished instead.
+    asio::awaitable<std::vector<std::expected<bool, Busy>>> pauseRunning(std::vector<Uuid> ids);
+    // pauseRunning of every run of the folder, or of all, except those that are finishing.
+    asio::awaitable<BatchCounts> pauseAll(std::optional<std::string> folder_id);
     // Takes the tasks out of the queue and returns their records, in the order of the ids; nothing for one that is
     // not there. The files stay. Stops are asked for first and then waited for together.
     asio::awaitable<std::vector<std::expected<std::optional<DownloadTask>, Busy>>> remove(std::vector<Uuid> ids);
     // Puts the task into the folder. A run is stopped, and its task is Pending there.
     asio::awaitable<std::expected<void, Error>> moveToFolder(Uuid id, std::string folder_id);
+    // These change the place within the folder, and with it the place in the line.
+    std::expected<void, Error> moveToTop(Uuid id);
+    std::expected<void, Error> moveToBottom(Uuid id);
+    std::expected<void, Error> moveBefore(Uuid id, Uuid before);
+    // The priority is stored and has no effect.
+    std::expected<void, Error> setPriority(Uuid id, int32_t priority);
+    // The edits are refused while the task has a run; they never wait. The first returns the record as it is then.
+    std::expected<DownloadTask, EditError> editHeaders(Uuid id, const HeaderEdit& edit);
+    std::expected<void, EditError> setSavePath(Uuid id, std::string path);
+    std::expected<void, EditError> setUserFilename(Uuid id, std::string_view name);
+    // Does nothing when History has a record of this task.
+    void addToHistory(DownloadTask task);
+    std::optional<DownloadTask> removeFromHistory(Uuid id);
+    void clearHistory();
+    // `change` runs on the Store thread, so it owns what it uses and touches nothing of the engine.
+    asio::awaitable<std::expected<void, ConfigError>> updateConfig(
+            std::function<std::expected<void, ConfigError>(Config&)> change);
 
     // Writes the queue; the result is that of a write that began after the call.
     asio::awaitable<std::expected<void, Error>> save();
-    // The periodic work: the queue is saved if anything changed since it was last saved.
+    // The periodic work: with auto_start, the pending tasks of the folders that start by themselves are started, the
+    // first time together with the recovered ones in them; and the queue is saved if anything changed since it was
+    // last saved.
     void tick();
     // Refuses further starts, stops every run without changing its status, and waits for the runs, at most `limit`.
     // A download whose file is complete is finished as usual. The queue is not saved.
     asio::awaitable<void> shutdown(std::chrono::milliseconds limit);
 
     const Config& config() const;
+    const Limits& limits() const;
     // Folders by key, queue order within; of one folder or of all.
     std::vector<DownloadTask> tasks(std::optional<std::string_view> folder_id = {}) const;
     // Null when there is none. Good until the next call that changes the queue or History.
@@ -208,6 +264,8 @@ private:
         std::optional<std::string> probed_host{};  // set while this run is the trial of a paused host
         std::chrono::steady_clock::time_point attempt_started{};
         std::optional<uint64_t> attempt_offset{};  // of the file, at the first progress of the attempt
+        bool attempting = false;                   // while an attempt runs
+        bool directory_changed = false;            // by a change of the configuration during the attempt
     };
 
     // Ends the run when the coroutine ends without having done so: by an exception, or by being destroyed.
@@ -252,8 +310,21 @@ private:
     // Gives back the trial and the slot, and erases the run.
     void endRun(Uuid id, std::optional<StopRequest> stopped);
     asio::awaitable<void> waitFor(std::vector<std::shared_ptr<RunEnd>> ends, std::chrono::milliseconds limit);
-    void pauseIdle(Uuid id);
+    // Marks a task without a run Paused. False when there is none, or it has a run.
+    bool pauseIdle(Uuid id);
     void moveRecord(Uuid id, const std::string& folder_id);
+    // Takes the record out of the queue for a remove.
+    std::optional<DownloadTask> takeRecord(Uuid id);
+    // The record unless there is none or it is being recorded as completed.
+    DownloadTask* queuedTask(Uuid id);
+    // Queues the record, unless its folder refuses the URL, and starts it when asked or when its folder does.
+    void addRecord(DownloadTask task, bool immediate, bool may_start, AddReport& report);
+    // Whether a record that comes back can take up its part.
+    bool keepsPart(const DownloadTask& task);
+    // Saves and announces a change of the order of a folder.
+    void reordered(const std::string& folder_id, Uuid id);
+    void scheduleSweep();
+    void startPending();
 
     std::vector<DownloadTask> snapshot() const;
     void scheduleSave();
@@ -274,6 +345,8 @@ private:
     HostBreaker breaker_{};
     std::map<Uuid, Run> runs_{};  // a task in this map has exactly one coroutine, except while it waits for a slot
     std::vector<Uuid> recovered_{};
+    // Where the part of each removed task was, in case the task comes back.
+    std::map<Uuid, std::filesystem::path> removed_from_{};
 
     std::vector<std::weak_ptr<const std::function<void(const DownloadEvent&)>>> listeners_{};
     std::deque<DownloadEvent> events_{};  // not yet delivered
@@ -281,6 +354,8 @@ private:
 
     bool changed_ = false;  // since the last save began
     bool save_scheduled_ = false;
+    bool sweep_scheduled_ = false;
+    bool swept_ = false;  // whether the recovered tasks have had their auto start
     bool closing_ = false;
     ThreadCheck thread_;
     // What is queued to run later looks here first, because this object can be gone by then. The last member, so that

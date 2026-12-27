@@ -73,27 +73,6 @@ Downloads::Downloads(asio::any_io_executor engine, DownloadsSettings settings, C
     }
 }
 
-asio::awaitable<std::expected<AddReport, Error>> Downloads::add(AddRequest request) {
-    thread_.check();
-    AddReport added;
-    for (std::string& url : request.urls) {
-        DownloadTask task = newTask(std::move(url), request.folder_id, config_, now());
-        for (const Header& header : request.headers) setHeader(task, header.name, header.value);
-        if (request.referrer) setHeader(task, "Referer", *request.referrer);
-        AddedTask entry{.id = task.id, .url = task.url, .folder_id = task.folder_id};
-        queue_.add(std::move(task));
-        scheduleSave();
-        emit({.kind = DownloadEvent::Kind::Added, .id = entry.id});
-        if (request.immediate) {
-            const auto started = startRun(entry.id, true);
-            entry.started = started.has_value();
-            if (!started) entry.start_error = started.error().message;
-        }
-        added.added.push_back(std::move(entry));
-    }
-    co_return added;
-}
-
 asio::awaitable<std::expected<StartOutcome, Error>> Downloads::start(Uuid id) {
     thread_.check();
     // A finished download is being recorded. It is out of the queue afterwards.
@@ -168,8 +147,10 @@ asio::awaitable<void> Downloads::download(RunGuard guard) {
             Run& run = runs_.at(id);
             run.attempt_started = settings_.now();
             run.attempt_offset.reset();
+            run.attempting = true;
         }
         const AttemptResult result = co_await attempts_.run(id, access_);
+        runs_.at(id).attempting = false;
         // The attempt may have changed the record, and a stop by a shutdown asks for no save of its own.
         changed_ = true;
 
@@ -178,6 +159,8 @@ asio::awaitable<void> Downloads::download(RunGuard guard) {
             co_await finish(id);
             co_return;
         }
+        // The attempt wrote into the directory that it began with.
+        if (std::exchange(runs_.at(id).directory_changed, false)) forgetPart(record(id));
         if (runs_.at(id).stop) break;
 
         DownloadTask& failed = record(id);
@@ -196,6 +179,7 @@ asio::awaitable<void> Downloads::download(RunGuard guard) {
             endRun(id, std::nullopt);
             scheduleSave();
             emit({.kind = DownloadEvent::Kind::Failed, .id = id, .error = result.error});
+            scheduleSweep();
             co_return;
         }
 
@@ -247,6 +231,7 @@ asio::awaitable<void> Downloads::finish(Uuid id) {
     run.probed_host.reset();
     endRun(id, std::nullopt);
     emit({.kind = DownloadEvent::Kind::Completed, .id = id});
+    scheduleSweep();
 }
 
 std::shared_ptr<Downloads::RunEnd> Downloads::requestStop(Uuid id, StopRequest request) {
@@ -283,7 +268,7 @@ void Downloads::finishStopped(Uuid id) {
             break;
         }
         case StopKind::Remove:
-            runs_.at(id).end->removed = queue_.take(id);
+            runs_.at(id).end->removed = takeRecord(id);
             event = DownloadEvent::Kind::Removed;
             break;
     }
@@ -291,6 +276,7 @@ void Downloads::finishStopped(Uuid id) {
     if (!event) return;
     scheduleSave();
     emit({.kind = *event, .id = id});
+    if (stop.kind == StopKind::Remove) scheduleSweep();
 }
 
 void Downloads::endRun(Uuid id, std::optional<StopRequest> stopped) {
@@ -330,14 +316,15 @@ asio::awaitable<std::expected<void, Busy>> Downloads::pause(Uuid id) {
     co_return std::expected<void, Busy>{};
 }
 
-void Downloads::pauseIdle(Uuid id) {
+bool Downloads::pauseIdle(Uuid id) {
     // It can be gone, or have been started again while the command waited.
     DownloadTask* task = queue_.find(id);
-    if (!task || runs_.contains(id)) return;
+    if (!task || runs_.contains(id)) return false;
     const bool was_paused = task->status == DownloadStatus::Paused;
     task->status = DownloadStatus::Paused;
     scheduleSave();
     if (!was_paused) emit({.kind = DownloadEvent::Kind::Paused, .id = id});
+    return true;
 }
 
 asio::awaitable<std::vector<std::expected<std::optional<DownloadTask>, Busy>>> Downloads::remove(
@@ -350,10 +337,11 @@ asio::awaitable<std::vector<std::expected<std::optional<DownloadTask>, Busy>>> D
         if (runs_.contains(ids[i])) {
             ends[i] = requestStop(ids[i], {.kind = StopKind::Remove});
             stopping.push_back(ends[i]);
-        } else if (std::optional<DownloadTask> task = queue_.take(ids[i])) {
+        } else if (std::optional<DownloadTask> task = takeRecord(ids[i])) {
             results[i] = std::move(task);
             scheduleSave();
             emit({.kind = DownloadEvent::Kind::Removed, .id = ids[i]});
+            scheduleSweep();
         }
     }
     co_await waitFor(std::move(stopping), settings_.claim_wait);
@@ -399,6 +387,12 @@ void Downloads::moveRecord(Uuid id, const std::string& folder_id) {
     queue_.add(std::move(task));
 }
 
+std::optional<DownloadTask> Downloads::takeRecord(Uuid id) {
+    std::optional<DownloadTask> task = queue_.take(id);
+    if (task && task->filename_settled) removed_from_.insert_or_assign(id, saveDirectory(config_, *task));
+    return task;
+}
+
 std::vector<DownloadTask> Downloads::snapshot() const {
     std::vector<DownloadTask> tasks = queue_.all();
     // A finishing download is in the completion log already.
@@ -435,6 +429,7 @@ asio::awaitable<void> Downloads::writeQueue() {
 
 void Downloads::tick() {
     thread_.check();
+    scheduleSweep();
     if (changed_) scheduleSave();
 }
 
@@ -453,6 +448,11 @@ asio::awaitable<void> Downloads::shutdown(std::chrono::milliseconds limit) {
 const Config& Downloads::config() const {
     thread_.check();
     return config_;
+}
+
+const Limits& Downloads::limits() const {
+    thread_.check();
+    return slots_.limits();
 }
 
 std::vector<DownloadTask> Downloads::tasks(std::optional<std::string_view> folder_id) const {
