@@ -648,9 +648,12 @@ void Window::onCharacter(char16_t unit) {
     std::u16string text;
     if (high_surrogate_ != 0) text.push_back(std::exchange(high_surrogate_, u'\0'));
     text.push_back(unit);
-    TextField* const field = focusedField();
-    if (field == nullptr) return;
-    field->insertText(toUtf8(text));
+    if (screen_ == nullptr) return;
+    if (TextField* const field = focusedField()) {
+        field->insertText(toUtf8(text));
+    } else {
+        screen_->typed(toUtf8(text));
+    }
     afterScreen();
 }
 

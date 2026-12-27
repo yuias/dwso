@@ -1308,26 +1308,14 @@ button.status-item:is(:active, [data-force='press']) {
   width: 100%;
   padding: 0;
 }
-.setting-unit {
-  color: var(--muted);
-  font-size: var(--text-sm);
-}
 .setting > .field-message {
   grid-column: 2;
   margin-top: var(--space-1);
   color: var(--error);
 }
-.restart-mark,
-.restart-key {
+.restart-mark {
   color: var(--muted);
   font-weight: var(--weight-strong);
-}
-.restart-legend {
-  display: flex;
-  gap: var(--space-2);
-  margin-top: auto;
-  color: var(--muted);
-  font-size: var(--text-sm);
 }
 
 .settings-card {

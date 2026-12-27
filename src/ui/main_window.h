@@ -5,6 +5,7 @@
 #include <memory>
 #include <optional>
 #include <span>
+#include <string_view>
 #include <vector>
 
 #include "base/uuid.h"
@@ -18,6 +19,7 @@
 #include "ui/look.h"
 #include "ui/screen.h"
 #include "ui/scroll.h"
+#include "ui/settings/settings_dialog.h"
 #include "ui/text_cache.h"
 #include "ui/text_layout.h"
 #include "ui/view/menu.h"
@@ -50,6 +52,7 @@ public:
     void wheel(const WheelEvent& event) override;
     bool keyDown(const KeyEvent& event) override;
     TextField* focusedField() override { return field_; }
+    void typed(std::string_view text) override;
     CursorKind cursorAt(Point at) const override;
     void setShellState(const ShellState& state) override;
     void setSystemDark(bool dark) override;
@@ -133,6 +136,13 @@ private:
     // Scrolls so that what the highest dialog has in focus is seen.
     void revealDialogFocus();
     void clickDialog(const ElementId& id);
+    // The layer of the list of a select comes and goes with the list.
+    void followList();
+    void closeList();
+    // Opens the settings on what the core has read.
+    void openSettings(const ui_event::SettingsRead& read);
+    // In the note of the settings while they are open, else in the status bar.
+    void showNotice(Notice notice);
     // Gives the field that the highest dialog has in focus the keys, as far as the window is in use.
     void focusDialogField();
     // After an action: the keys are not left on something that is gone, and the core knows the focused row.
@@ -167,6 +177,11 @@ private:
     Rect area_{};  // of the window
 
     std::vector<OpenDialog> dialogs_;
+    SettingsDialog* settings_ = nullptr;  // the one of `dialogs_`, while there is one
+    // The settings were asked for. Their answer also follows a reload, which must not bring back a dialog that was
+    // closed.
+    bool settings_wanted_ = false;
+    bool list_layer_ = false;  // the highest layer is the list of a select
     std::optional<Menu> menu_;
     // Of a menu that a key opened: the next frame puts it below this element.
     std::optional<ElementId> menu_anchor_;

@@ -208,6 +208,7 @@ add_executable(dwso_ui_tests
     ui/delete_dialog_test.cpp
     ui/details_test.cpp
     ui/dialog_test.cpp
+    ui/draft_test.cpp
     ui/edit_dialog_test.cpp
     ui/frame_test.cpp
     ui/info_dialog_test.cpp
@@ -221,7 +222,9 @@ add_executable(dwso_ui_tests
     ui/panel_test.cpp
     ui/parts_test.cpp
     ui/scroll_test.cpp
+    ui/select_test.cpp
     ui/selection_test.cpp
+    ui/settings_dialog_test.cpp
     ui/text_cache_test.cpp
     ui/text_field_test.cpp
     ui/toolbar_test.cpp

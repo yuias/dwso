@@ -26,6 +26,9 @@ add_library(dwso_ui STATIC
     parts.cpp
     scroll.cpp
     selection.cpp
+    settings/draft.cpp
+    settings/form.cpp
+    settings/settings_dialog.cpp
     text_cache.cpp
     text_field.cpp
     view_state.cpp

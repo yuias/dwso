@@ -30,6 +30,7 @@
 #include "contract/event.h"
 #include "contract/intent.h"
 #include "contract/notice.h"
+#include "contract/refusal.h"
 #include "shell/windows/clipboard.h"
 #include "shell/windows/d2d_canvas.h"
 #include "shell/windows/dwrite_text.h"
@@ -232,6 +233,9 @@ struct Shot {
 
     std::string_view state{};  // of the name after the theme; empty for the default state
     bool compact = false;
+    // Of the page of the settings, over the main window in its default state.
+    enum class Settings { General, Downloads, Refused, Appearance };
+    std::optional<Settings> settings{};
     View view = View::Folder;
     bool details = true;
     bool log = true;
@@ -375,18 +379,45 @@ void writeShot(const Shot& shot, bool dark, const Options& options, DWriteTextSy
         click({.kind = "menu-bar", .key = "4"});
         click({.kind = "menu", .key = "1"});
     }
+    if (shot.settings) {
+        press(Key::Comma, true);
+        Config config = mockConfig();
+        config.gui.density = shot.compact ? "compact" : "comfortable";
+        window.onEvent(ui_event::SettingsRead{.config = std::move(config)});
+        draw();
+        if (shot.settings == Shot::Settings::Downloads || shot.settings == Shot::Settings::Refused) {
+            click({.kind = "tab", .key = "1"});
+        }
+        if (shot.settings == Shot::Settings::Appearance) click({.kind = "tab", .key = "4"});
+        // The core refuses the number that was typed.
+        if (shot.settings == Shot::Settings::Refused) {
+            click({.kind = "setting", .key = "max-active-folders"});
+            if (window.focusedField() == nullptr) throw std::runtime_error("the box of the limit has no focus");
+            window.focusedField()->insertText("2");
+            draw();
+            click({.kind = "button", .key = "2"});
+            window.onEvent(ui_event::SettingsApplied{
+                    .request = 1,
+                    .refusal = SettingsRefusal{
+                            .refusal = {.kind = Refusal::Kind::Validation,
+                                        .detail = "concurrent download constraint violated: (max per folder: 3 x max "
+                                                  "active folders: 2) = 6 > max concurrent downloads: 3"},
+                            .target = AppSettingsField::MaxActiveFolders}});
+            draw();
+        }
+    }
     window.pointerLeave();
     // A second frame, because the log takes its place from the one before.
     draw();
     draw();
 
-    std::string name = std::format("main__theme-{}", dark ? "dark" : "light");
+    std::string name = std::format("{}__theme-{}", shot.settings ? "settings" : "main", dark ? "dark" : "light");
     if (!shot.state.empty()) name += std::format("_{}", shot.state);
     writePng(options.shots / (name + ".png"), pixels(kShotWidth), pixels(kShotHeight), canvas.readPixels(bitmap.get()));
 }
 
 void writeShots(const Options& options) {
-    const std::array<Shot, 30> shots{
+    const std::array<Shot, 35> shots{
             Shot{},
             {.state = "density-compact", .compact = true},
             {.state = "view-history", .view = Shot::View::History},
@@ -416,7 +447,12 @@ void writeShots(const Options& options) {
             {.state = "dialog-delete", .dialog = Shot::Dialog::Delete},
             {.state = "dialog-delete-folder-tasks", .dialog = Shot::Dialog::DeleteAll},
             {.state = "dialog-shortcuts", .dialog = Shot::Dialog::Shortcuts},
-            {.state = "dialog-about", .dialog = Shot::Dialog::About}};
+            {.state = "dialog-about", .dialog = Shot::Dialog::About},
+            {.settings = Shot::Settings::General},
+            {.state = "density-compact", .compact = true, .settings = Shot::Settings::General},
+            {.state = "tab-downloads", .settings = Shot::Settings::Downloads},
+            {.state = "tab-appearance", .settings = Shot::Settings::Appearance},
+            {.state = "tab-downloads_state-error", .settings = Shot::Settings::Refused}};
     std::filesystem::create_directories(options.shots);
     DWriteTextSystem text;
     D2DCanvas canvas(Renderer::Software);

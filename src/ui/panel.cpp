@@ -53,6 +53,11 @@ void drawPanel(Frame& frame, const Rect& rect, Panel& panel, std::string_view ki
     frame.pushClip(view);
     for (size_t i = 0; i < panel.lines.size(); ++i) {
         const PanelLine& line = panel.lines[i];
+        // A list of fonts has hundreds of lines: only those that are seen are laid out.
+        if (const float height = lineHeight(line, sizes); y + height <= view.y || y >= view.y + view.height) {
+            y += height;
+            continue;
+        }
         if (line.separator) {
             frame.canvas.fillRect({.x = view.x + sizes.menu_sep_inset,
                                    .y = y + sizes.menu_padding,

@@ -87,10 +87,12 @@ public:
     int font_changes = 0;
     bool menu = false;
     int menu_keys = 0;
+    std::string typed_text;  // what no field took
 
     const TitleZones& titleZones() const override { return zones; }
     bool menuOpen() const override { return menu; }
     void menuKey() override { ++menu_keys; }
+    void typed(std::string_view text) override { typed_text += text; }
     void setShellState(const ShellState& state) override {
         shell = state;
         FieldsScreen::setShellState(state);
@@ -309,6 +311,12 @@ TEST_CASE("A character typed after a commit is inserted") {
     f.commit(u"\u65E5\u672C");
     f.type(u"a");
     CHECK(f.first.text() == "\u65E5\u672Ca");
+}
+
+TEST_CASE("A character that no field takes reaches the screen") {
+    Fixture f;
+    f.type(u"ä");
+    CHECK(f.screen.typed_text == "ä");
 }
 
 TEST_CASE("A surrogate pair arrives as one insertion") {

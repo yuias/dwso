@@ -87,9 +87,9 @@ bool canRun(Command command, const ViewState& state, const Snapshot& snapshot) {
     const auto rows = [&] { return shownRows(snapshot, state); };
 
     switch (command) {
-        // Each of these opens the settings, which the window does not have yet.
-        case Command::NewFolder:
-        case Command::OpenSettings: return false;
+        // Its answer opens the settings on the new folder, which they do not show yet.
+        case Command::NewFolder: return false;
+        case Command::OpenSettings:
         case Command::Shortcuts:
         case Command::About: return true;
         case Command::Delete: return in_folder && anySelected(rows(), selection);

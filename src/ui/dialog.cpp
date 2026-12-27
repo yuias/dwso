@@ -14,9 +14,7 @@ namespace {
 
 // `.fact-grid`, the label column.
 constexpr float kFactLabelWidth = 12 * kChWidth;
-
-// The height of one line of a style. A sizes token is raised to the line of the interface font only.
-float lineOf(Frame& frame, const TextStyle& style) { return std::ceil(frame.text.get(" ", style).height()); }
+constexpr size_t kListLines = 10;
 
 Block wrapped(Frame& frame, float width, std::string text, const TextStyle& style, const Color& color) {
     const TextLimit limit{.kind = TextLimit::Kind::Wrap, .width = width};
@@ -49,7 +47,7 @@ size_t drawDialog(Frame& frame, const Rect& room, Dialog& dialog) {
     float height = around + body;
     const float most = room.height - 2 * sizes.space_2;
     if (view.fixed) {
-        width = view.fixed->width;
+        width = std::min(view.fixed->width, room.width - 2 * sizes.space_2);
         height = std::min(view.fixed->height, most);
         body = height - around;
     }
@@ -131,6 +129,21 @@ size_t drawDialog(Frame& frame, const Rect& room, Dialog& dialog) {
     return view.default_button;
 }
 
+void drawSelectList(Frame& frame, const Rect& room, const Rect& anchor, Panel& panel) {
+    const tokens::Sizes& sizes = frame.look.sizes;
+    const float item = sizes.menu_item_height;
+    const float edge = 2 * (sizes.hairline + sizes.menu_padding);
+    const float wanted = static_cast<float>(std::min(panel.lines.size(), kListLines)) * item + edge;
+    const float below = room.y + room.height - (anchor.y + anchor.height) - sizes.menu_drop;
+    const float above = anchor.y - room.y - sizes.menu_drop;
+    const bool under = wanted <= below || below >= above;
+    // Whole lines, at least one.
+    const float space = std::max(item + edge, std::min(wanted, under ? below : above));
+    const float height = std::floor((space - edge) / item) * item + edge;
+    const float top = under ? anchor.y + anchor.height + sizes.menu_drop : anchor.y - sizes.menu_drop - height;
+    drawPanel(frame, {.x = anchor.x, .y = top, .width = anchor.width, .height = height}, panel, "option");
+}
+
 std::vector<Block> fieldBlocks(Frame& frame, float width, Field field) {
     const tokens::Palette& p = frame.look.palette;
     const tokens::Sizes& sizes = frame.look.sizes;
@@ -180,24 +193,10 @@ Block fact(Frame& frame, std::string key, std::string name, std::string value, b
 }
 
 Block note(Frame& frame, float width, std::string text) {
-    const tokens::Sizes& sizes = frame.look.sizes;
-    const float inset = sizes.space_3 + sizes.icon_size + sizes.space_3;
-    const TextLimit limit{.kind = TextLimit::Kind::Wrap, .width = width - inset - sizes.space_3};
-    const float height = frame.text.get(text, frame.look.body, limit).height() + 2 * sizes.space_3;
-    return {.gap = sizes.space_5,
+    const float height = parts::noteHeight(frame, width, text);
+    return {.gap = frame.look.sizes.space_5,
             .height = height,
-            .draw = [text = std::move(text), limit, inset](Frame& in, const Rect& rect) {
-                const tokens::Palette& p = in.look.palette;
-                const tokens::Sizes& s = in.look.sizes;
-                in.canvas.fillRect(rect, p.error_soft, s.radius_md);
-                // The icon stands at the first line.
-                parts::icon(in, IconName::Error,
-                            {.x = rect.x + s.space_3 + s.icon_size / 2,
-                             .y = rect.y + s.space_3 + lineOf(in, in.look.body) / 2},
-                            p.status_error);
-                in.canvas.drawText(in.text.get(text, in.look.body, limit),
-                                   {.x = rect.x + inset, .y = rect.y + s.space_3}, p.text);
-            }};
+            .draw = [text = std::move(text)](Frame& in, const Rect& rect) { parts::note(in, rect, text, true); }};
 }
 
 }  // namespace dwso

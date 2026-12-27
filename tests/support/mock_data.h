@@ -2,6 +2,7 @@
 #define DWSO_TESTS_SUPPORT_MOCK_DATA_H_
 
 #include "contract/snapshot.h"
+#include "model/config.h"
 
 // The made-up data of design/mock/main.html, for the tests and for dwso_ui_trial.
 
@@ -12,6 +13,8 @@ namespace dwso {
 Snapshot mockSnapshot();
 // The same folders without any download.
 Snapshot emptyMockSnapshot();
+// The settings that the pages of the mock show, with its three folders.
+Config mockConfig();
 // The task behind a row, as it comes for the focused one. The row with the error and the first of History have the
 // details and the log that the page shows.
 FocusedTask mockFocus(const Row& row);

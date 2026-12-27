@@ -45,6 +45,18 @@ void checkBox(Frame& frame, ElementId id, const Rect& rect, bool checked, std::s
 void field(Frame& frame, ElementId id, const Rect& rect, TextField& text_field, std::string_view name,
            std::string tooltip = {});
 
+// The box of a choice with its value; a click opens its list, which lies beside it while `open` is true.
+void select(Frame& frame, ElementId id, const Rect& rect, std::string_view value, std::string_view name, bool open,
+            bool enabled = true, bool invalid = false);
+// A tab of a tab bar is this wide; `marked` says that it holds a value that was refused.
+float tabWidth(Frame& frame, std::string_view label, bool marked);
+// Only the selected tab is a stop of Tab.
+void tab(Frame& frame, ElementId id, const Rect& rect, std::string_view label, bool selected, bool marked);
+// A message in a box of the width, which is this high.
+float noteHeight(Frame& frame, float width, std::string_view text);
+// An error has a fill and an icon that say so.
+void note(Frame& frame, const Rect& rect, std::string_view text, bool error);
+
 // The share of a download that is done, from 0 to 1; only the track without one.
 void progressBar(Frame& frame, const Rect& rect, std::optional<float> share, bool on_selected);
 // The bars of the axes on which the content of the area does not fit. After the content, which they lie over.

@@ -4,6 +4,7 @@
 #include <chrono>
 #include <deque>
 #include <optional>
+#include <string_view>
 
 #include "ui/screen.h"
 #include "ui/text_field.h"
@@ -28,6 +29,7 @@ public:
     void wheel(const WheelEvent& /*event*/) override {}
     bool keyDown(const KeyEvent& event) override;
     TextField* focusedField() override { return focus_; }
+    void typed(std::string_view /*text*/) override {}
     CursorKind cursorAt(Point at) const override;
     // The focus stays on its field while the window is not in use.
     void setShellState(const ShellState& state) override;

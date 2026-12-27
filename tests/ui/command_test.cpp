@@ -255,9 +255,9 @@ TEST_CASE("Clear history needs an entry") {
     CHECK_FALSE(c.can(ClearHistory));
 }
 
-TEST_CASE("What opens the settings is off") {
+TEST_CASE("New folder is off") {
     Commands c;
-    for (const Command command : {NewFolder, OpenSettings}) CHECK_FALSE(c.can(command));
+    CHECK_FALSE(c.can(NewFolder));
 }
 
 TEST_CASE("Add needs a folder that the downloads can go to") {

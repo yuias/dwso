@@ -121,6 +121,16 @@ Snapshot mockSnapshot() {
     return snapshot;
 }
 
+Config mockConfig() {
+    Config config = defaultConfig(R"(\\example-nas\media\Downloads)");
+    config.download.max_concurrent_per_folder = 3;
+    config.gui.font_size = 12;
+    for (const FolderEntry& folder : emptyMockSnapshot().folders) {
+        config.folders[folder.id] = {.name = folder.name, .save_path = folder.save_path};
+    }
+    return config;
+}
+
 FocusedTask mockFocus(const Row& row) {
     using enum LogLevel;
     FocusedTask focus;

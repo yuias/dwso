@@ -1,6 +1,7 @@
 #include "ui/parts.h"
 
 #include <algorithm>
+#include <cmath>
 #include <utility>
 
 #include "ui/text_field.h"
@@ -160,6 +161,104 @@ void field(Frame& frame, ElementId id, const Rect& rect, TextField& text_field, 
                .cursor = text_field.cursor(),
                .field = &text_field,
                .tab_stop = text_field.enabled()});
+}
+
+void select(Frame& frame, ElementId id, const Rect& rect, std::string_view value, std::string_view name, bool open,
+            bool enabled, bool invalid) {
+    const tokens::Palette& p = frame.look.palette;
+    const tokens::Sizes& sizes = frame.look.sizes;
+    const bool pressed = enabled && (open || frame.pressed(id));
+    const bool hovered = enabled && frame.hovered(id);
+    Color border = !enabled ? p.line : invalid ? p.error : p.input_border;
+    if (enabled) frame.canvas.fillRect(rect, p.field, sizes.radius_md);
+    if (pressed || hovered) {
+        frame.canvas.fillRect(rect, pressed ? p.press : p.hover, sizes.radius_md);
+        border = pressed ? p.accent : p.muted;
+    }
+    frame.canvas.strokeRect(rect, border, sizes.hairline, sizes.radius_md);
+    const float inset = sizes.hairline + sizes.space_3;
+    const float chevron = rect.x + rect.width - inset - sizes.icon_size;
+    text(frame, value, frame.look.body, enabled ? p.text : p.faint,
+         {.x = rect.x + inset, .y = rect.y, .width = chevron - sizes.space_3 - rect.x - inset, .height = rect.height});
+    icon(frame, IconName::ChevronDown, {.x = chevron + sizes.icon_size / 2, .y = rect.y + rect.height / 2},
+         enabled ? p.muted : p.faint);
+    if (frame.ringed(id)) frame.canvas.strokeRect(rect, p.accent, sizes.focus_ring, sizes.radius_md);
+    frame.add({.id = std::move(id),
+               .rect = rect,
+               .role = Role::ComboBox,
+               .name = std::string(name),
+               .enabled = enabled,
+               .selected = open,
+               .tab_stop = enabled});
+}
+
+float tabWidth(Frame& frame, std::string_view label, bool marked) {
+    const tokens::Sizes& sizes = frame.look.sizes;
+    // With the label in bold, so that no tab moves when another one is selected.
+    const float width = frame.text.get(label, frame.look.strong).width() + 2 * sizes.space_5;
+    return marked ? width + sizes.space_3 + sizes.icon_size : width;
+}
+
+void tab(Frame& frame, ElementId id, const Rect& rect, std::string_view label, bool selected, bool marked) {
+    const tokens::Palette& p = frame.look.palette;
+    const tokens::Sizes& sizes = frame.look.sizes;
+    const bool pressed = frame.pressed(id);
+    const bool hovered = frame.hovered(id);
+    if (pressed || hovered) frame.canvas.fillRect(rect, pressed ? p.press : p.hover, sizes.radius_md);
+    const TextStyle& style = selected ? frame.look.strong : frame.look.body;
+    const Rect taken = text(
+            frame, label, style, selected || pressed || hovered ? p.text : p.muted,
+            {.x = rect.x + sizes.space_5, .y = rect.y, .width = rect.width - sizes.space_5, .height = rect.height});
+    if (marked) {
+        icon(frame, IconName::Error,
+             {.x = taken.x + taken.width + sizes.space_3 + sizes.icon_size / 2, .y = rect.y + rect.height / 2},
+             p.error);
+    }
+    if (selected) {
+        frame.canvas.fillRect({.x = rect.x,
+                               .y = rect.y + rect.height - sizes.selection_bar,
+                               .width = rect.width,
+                               .height = sizes.selection_bar},
+                              p.accent);
+    }
+    if (frame.ringed(id)) frame.canvas.strokeRect(rect, p.accent, sizes.focus_ring, sizes.radius_md);
+    frame.add({.id = std::move(id),
+               .rect = rect,
+               .role = Role::Tab,
+               .name = std::string(label),
+               .selected = selected,
+               .tab_stop = selected});
+}
+
+namespace {
+
+// Where the text of a note begins, after the room of its icon.
+float noteInset(const tokens::Sizes& sizes) { return sizes.space_3 + sizes.icon_size + sizes.space_3; }
+
+TextLimit noteLimit(const tokens::Sizes& sizes, float width) {
+    return {.kind = TextLimit::Kind::Wrap, .width = width - noteInset(sizes) - sizes.space_3};
+}
+
+}  // namespace
+
+float noteHeight(Frame& frame, float width, std::string_view shown) {
+    const tokens::Sizes& sizes = frame.look.sizes;
+    return frame.text.get(shown, frame.look.body, noteLimit(sizes, width)).height() + 2 * sizes.space_3;
+}
+
+void note(Frame& frame, const Rect& rect, std::string_view shown, bool error) {
+    const tokens::Palette& p = frame.look.palette;
+    const tokens::Sizes& sizes = frame.look.sizes;
+    frame.canvas.fillRect(rect, error ? p.error_soft : p.well, sizes.radius_md);
+    if (error) {
+        // The icon stands at the first line.
+        const float line = std::ceil(frame.text.get(" ", frame.look.body).height());
+        icon(frame, IconName::Error,
+             {.x = rect.x + sizes.space_3 + sizes.icon_size / 2, .y = rect.y + sizes.space_3 + line / 2},
+             p.status_error);
+    }
+    frame.canvas.drawText(frame.text.get(shown, frame.look.body, noteLimit(sizes, rect.width)),
+                          {.x = rect.x + noteInset(sizes), .y = rect.y + sizes.space_3}, p.text);
 }
 
 void progressBar(Frame& frame, const Rect& rect, std::optional<float> share, bool on_selected) {

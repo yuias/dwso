@@ -241,15 +241,14 @@ at the bottom left.
 | Downloads | default directory, the three limits, retry count, user agent, referrer policy |
 | Scripts | the switch, the script files with their state, Reload scripts |
 | Folders | the folder list with New and Delete, and the editor of the selected folder |
-| Appearance | theme, density, and the font and size of the interface and of the log |
+| Appearance | theme, density, the way of drawing, and the font and size of the interface and of the log |
 
 `on_close` is on General: it is what the application does when its window is closed,
 which belongs with language and the preview, and not to how the window looks. Where
 the window looks is on Appearance.
 
-A field that needs a restart carries a `*` after its label. The tab says it once, at
-the bottom (`* Restart required`); a tab without such a field has no line. The
-fields are those whose change needs a restart.
+A field that needs a restart carries a `*` after its label, whose tooltip is
+`Restart required`. The fields are those whose change needs a restart.
 
 The Folders tab shows a folder's own values and the application's. A field that the
 folder may take from the application (max concurrent, user agent, referrer policy)

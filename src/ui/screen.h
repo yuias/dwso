@@ -6,6 +6,7 @@
 #include <expected>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <vector>
 
 #include "contract/intent.h"
@@ -73,6 +74,8 @@ public:
     virtual bool keyDown(const KeyEvent& event) = 0;
     // Gets the characters and the composition; null when no field has the keyboard.
     virtual TextField* focusedField() = 0;
+    // Characters that were typed while no field had the keyboard.
+    virtual void typed(std::string_view text) = 0;
     virtual CursorKind cursorAt(Point at) const = 0;
     // An inactive window also takes the focus from the field.
     virtual void setShellState(const ShellState& state) = 0;
