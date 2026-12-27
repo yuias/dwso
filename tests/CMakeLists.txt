@@ -8,6 +8,7 @@ add_executable(dwso_base_tests
     base/lowercase_test.cpp
     base/paths_test.cpp
     base/thread_check_test.cpp
+    base/thread_test.cpp
     base/time_test.cpp
     base/utf_test.cpp
     base/utf16_offsets_test.cpp

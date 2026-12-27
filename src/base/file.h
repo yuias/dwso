@@ -34,8 +34,12 @@ struct FileError {
 std::expected<std::string, FileError> readFile(const std::filesystem::path& path, uint64_t offset = 0,
                                                const std::function<void()>& between_attempts = {});
 
+// Whether the names of links are listed. A link is a symbolic link or a junction; a file of OneDrive is none.
+enum class Links { Include, Skip };
+
 // The names of the files in the directory, without those of its directories, in no particular order.
-std::expected<std::vector<std::filesystem::path>, FileError> fileNames(const std::filesystem::path& directory);
+std::expected<std::vector<std::filesystem::path>, FileError> fileNames(const std::filesystem::path& directory,
+                                                                       Links links = Links::Include);
 
 // Replaces the content of the file so that a crash leaves either the old or the new content: the data goes to a
 // temporary file in the same directory, which is flushed to the disk and renamed over the target. The directory must

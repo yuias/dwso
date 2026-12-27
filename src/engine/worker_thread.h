@@ -8,13 +8,14 @@
 #include <asio/post.hpp>
 #include <asio/use_awaitable.hpp>
 #include <condition_variable>
+#include <cstddef>
 #include <deque>
 #include <memory>
-#include <thread>
 #include <type_traits>
 #include <utility>
 
 #include "base/mutex.h"
+#include "base/thread.h"
 #include "base/thread_check.h"
 
 namespace dwso {
@@ -30,7 +31,8 @@ namespace dwso {
 // is destroyed with it. This object has to be destroyed before the execution context.
 class WorkerThread {
 public:
-    WorkerThread() : thread_([this] { work(); }) {}
+    // `stack_bytes` as for Thread.
+    explicit WorkerThread(size_t stack_bytes = 0) : thread_(stack_bytes, [this] { work(); }) {}
 
     ~WorkerThread() {
         owner_.check();
@@ -126,7 +128,7 @@ private:
     std::deque<std::unique_ptr<Job>> jobs_ DWSO_GUARDED_BY(mutex_);
     bool stopping_ DWSO_GUARDED_BY(mutex_) = false;
     ThreadCheck owner_;
-    std::thread thread_;  // the last member, so that the others are there when it starts
+    Thread thread_;  // the last member, so that the others are there when it starts
 };
 
 template <>

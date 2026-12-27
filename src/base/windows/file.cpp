@@ -183,7 +183,8 @@ std::expected<std::string, FileError> readFile(const std::filesystem::path& path
     }
 }
 
-std::expected<std::vector<std::filesystem::path>, FileError> fileNames(const std::filesystem::path& directory) {
+std::expected<std::vector<std::filesystem::path>, FileError> fileNames(const std::filesystem::path& directory,
+                                                                       Links links) {
     const auto list_failure = [&directory](const std::error_code& code) {
         return std::unexpected(
                 FileError{isNotFound(code), std::format("list {}: {}", pathText(directory), errorText(code))});
@@ -196,7 +197,13 @@ std::expected<std::vector<std::filesystem::path>, FileError> fileNames(const std
 
     std::vector<std::filesystem::path> names;
     do {
-        if ((entry.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) == 0) names.emplace_back(entry.cFileName);
+        if ((entry.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) != 0) continue;
+        // dwReserved0 is the tag of a reparse point. Other tags, such as those of a file of OneDrive, are no links.
+        if (links == Links::Skip && (entry.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) != 0 &&
+            (entry.dwReserved0 == IO_REPARSE_TAG_SYMLINK || entry.dwReserved0 == IO_REPARSE_TAG_MOUNT_POINT)) {
+            continue;
+        }
+        names.emplace_back(entry.cFileName);
     } while (FindNextFileW(search.get(), &entry));
     if (GetLastError() != ERROR_NO_MORE_FILES) return list_failure(lastError());
     return names;

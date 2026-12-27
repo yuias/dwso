@@ -84,6 +84,21 @@ TEST_CASE("The files of a directory are listed without its directories") {
     CHECK(missing.error().not_found);
 }
 
+TEST_CASE("A link to a file can be left out of the files of a directory") {
+    const testing::TempDir temp;
+    const std::filesystem::path directory = japaneseDirectory(temp);
+    const std::filesystem::path target = temp.file(u8"外");
+    REQUIRE(writeAtomic(target, "x"));
+    REQUIRE(writeAtomic(directory / "real", "x"));
+    if (!CreateSymbolicLinkW((directory / "link").c_str(), target.c_str(),
+                             SYMBOLIC_LINK_FLAG_ALLOW_UNPRIVILEGED_CREATE)) {
+        SKIP("symbolic links cannot be created");
+    }
+
+    CHECK(fileNames(directory).value().size() == 2);
+    CHECK(fileNames(directory, Links::Skip).value() == std::vector<std::filesystem::path>{"real"});
+}
+
 TEST_CASE("Data is added at the end of a file, which is created when it is missing") {
     const testing::TempDir temp;
     const std::filesystem::path path = japaneseDirectory(temp) / u8"記録";
