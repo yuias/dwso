@@ -58,6 +58,8 @@ add_executable(dwso_cli_tests
     cli/daemon_test.cpp
     cli/report_json_test.cpp
     cli/report_test.cpp
+    cli/route_test.cpp
+    cli/task_commands_test.cpp
 )
 target_include_directories(dwso_cli_tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
 target_link_libraries(dwso_cli_tests PRIVATE dwso_cli Catch2::Catch2WithMain)

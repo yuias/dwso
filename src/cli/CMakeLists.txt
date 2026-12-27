@@ -4,6 +4,8 @@ add_library(dwso_cli STATIC
     engine_access.cpp
     report.cpp
     report_json.cpp
+    route.cpp
+    task_commands.cpp
 )
 target_link_libraries(dwso_cli
     PUBLIC dwso_engine dwso_log dwso_model dwso_pipe_server

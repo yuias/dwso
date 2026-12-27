@@ -15,6 +15,7 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <thread>
 #include <utility>
 #include <vector>
 
@@ -24,17 +25,23 @@
 #include "cli/arguments.h"
 #include "cli/daemon.h"
 #include "cli/error.h"
+#include "cli/route.h"
 #include "cli/streams.h"
+#include "cli/task_commands.h"
 #include "engine/engine.h"
 #include "log/app_log.h"
 #include "model/pipe_name.h"
 #include "platform/windows/console.h"
 #include "platform/windows/folders.h"
+#include "platform/windows/pipe_client.h"
 #include "platform/windows/pipe_server.h"
 #include "platform/windows/proxy_settings.h"
 
 namespace dwso {
 namespace {
+
+constexpr std::chrono::milliseconds kStopProbePeriod(200);  // of `daemon stop`
+constexpr std::chrono::milliseconds kProgressPeriod(500);   // of `start --wait`
 
 AppLog* g_log = nullptr;  // for onAbort, while there is one
 
@@ -109,18 +116,33 @@ int runHeadless(const ConfigDir& dir, AppLog& log) {
                       .io = standardStreams()});
 }
 
+DaemonLink linkTo(const std::string& pipe) {
+    return {.probe = [pipe] { return probeDaemon(pipe); },
+            .send =
+                    [pipe](const Request& request, std::optional<std::chrono::milliseconds> limit) {
+                        return sendRequest(pipe, request, limit);
+                    },
+            .now = [] { return std::chrono::steady_clock::now(); },
+            .pause = [] { std::this_thread::sleep_for(kStopProbePeriod); }};
+}
+
+int runOne(const Command& command, const ConfigDir& dir, AppLog& log) {
+    const OwnContext own{.engine = [&dir] { return engineOptions(dir); },
+                         .log = log,
+                         .io = standardStreams(),
+                         .pause = [] { std::this_thread::sleep_for(kProgressPeriod); }};
+    return runCommand(command, {.pipe_name = pipeName(dir, pipeOverride()),
+                                .connect = linkTo,
+                                .run_here = [&own](const Command& here) { return runOwnCommand(here, own); },
+                                .io = own.io});
+}
+
 int run(const Arguments& arguments, const ConfigDir& dir, AppLog& log) {
-    const Streams io = standardStreams();
-    if (!arguments.command) {
-        if (arguments.global.headless) return runHeadless(dir, log);
-        const std::string_view mode = arguments.global.tui ? "the terminal interface" : "the window";
-        return failed(io,
-                      {.message = std::format("{} is not available in this version yet; run dwso --headless", mode)});
-    }
-    if (commandName(arguments).starts_with("script ")) {
-        return failed(io, {.message = "scripts are not available in this version yet"});
-    }
-    return failed(io, {.message = "not implemented yet"});
+    if (arguments.command) return runOne(*arguments.command, dir, log);
+    if (arguments.global.headless) return runHeadless(dir, log);
+    const std::string_view mode = arguments.global.tui ? "the terminal interface" : "the window";
+    return failed(standardStreams(),
+                  {.message = std::format("{} is not available in this version yet; run dwso --headless", mode)});
 }
 
 int start(std::vector<std::string> command_line) {
