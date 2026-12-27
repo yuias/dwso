@@ -62,7 +62,11 @@ add_executable(dwso_script_tests
     script/filter_test.cpp
     script/vm_test.cpp
 )
-target_compile_definitions(dwso_script_tests PRIVATE "DWSO_EXAMPLES_DIR=\"${PROJECT_SOURCE_DIR}/examples\"")
+target_compile_definitions(dwso_script_tests
+    PRIVATE
+        "DWSO_DOCS_DIR=\"${PROJECT_SOURCE_DIR}/docs\""
+        "DWSO_EXAMPLES_DIR=\"${PROJECT_SOURCE_DIR}/examples\""
+)
 target_include_directories(dwso_script_tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
 target_link_libraries(dwso_script_tests PRIVATE dwso_script Catch2::Catch2WithMain)
 dwso_configure_target(dwso_script_tests)

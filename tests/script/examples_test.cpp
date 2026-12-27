@@ -2,6 +2,7 @@
 
 #include <catch2/catch_test_macros.hpp>
 #include <filesystem>
+#include <fstream>
 #include <map>
 #include <string>
 #include <vector>
@@ -102,7 +103,40 @@ TEST_CASE("error_notifier.js logs the URL, the error and the number of failures"
                             "error_notifier.js: Retry count: 4"});
 }
 
-// The code of docs/Script.md, one case for each block.
+// The code of docs/Script.md: all of its blocks as the file has them, and one case for what each of them does.
+
+// The `javascript` blocks that register a handler.
+std::vector<std::string> documentedScripts() {
+    std::ifstream file(std::filesystem::path(DWSO_DOCS_DIR) / "Script.md");
+    std::vector<std::string> blocks;
+    std::string block;
+    bool inside = false;
+    for (std::string line; std::getline(file, line);) {
+        if (!inside) {
+            inside = line == "```javascript";
+            block.clear();
+        } else if (line != "```") {
+            block += line + '\n';
+        } else {
+            inside = false;
+            if (block.contains("dwso.on(")) blocks.push_back(block);
+        }
+    }
+    return blocks;
+}
+
+TEST_CASE("Every block of the documentation that registers a handler loads") {
+    const std::vector<std::string> blocks = documentedScripts();
+    REQUIRE_FALSE(blocks.empty());
+
+    for (const std::string& block : blocks) {
+        INFO(block);
+        // Alone, because all files of a directory share one global scope.
+        ScriptFixture f;
+        f.write("a.js", block);
+        CHECK(f.load());
+    }
+}
 
 TEST_CASE("The script of the quick start of the documentation adds a Referer for twimg.com") {
     ScriptFixture f;
