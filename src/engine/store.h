@@ -32,12 +32,19 @@ struct LoadedFiles {
     std::optional<std::string> queue_error = std::nullopt;
 };
 
+// What reloadConfig() has read.
+struct ReloadedConfig {
+    Config config{};
+    std::optional<std::string> save_error = std::nullopt;  // of the folder `default` that was added
+};
+
 struct ConfigError {
     enum class Kind {
         Refused,   // by the change itself
         Invalid,   // the changed configuration does not pass validateConfig
         NotFound,  // by the change: what it names is not there
-        NotSaved
+        NotSaved,
+        Busy  // of a reload: a download has a run
     };
 
     Kind kind = Kind::Refused;
@@ -72,6 +79,10 @@ public:
     // configuration and file are as they were. `change` runs on the Store thread, so it owns what it uses.
     asio::awaitable<std::expected<Config, ConfigError>> updateConfig(
             std::function<std::expected<void, ConfigError>(Config&)> change);
+
+    // Reads config.toml again, as ConfigFile::reload does; the changes that follow are made to what it has read. After
+    // an error, the configuration is as it was.
+    asio::awaitable<std::expected<ReloadedConfig, ConfigError>> reloadConfig();
 
 private:
     struct Files;

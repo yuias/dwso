@@ -14,6 +14,7 @@
 #include "engine/downloads.h"
 #include "engine/fake_attempts.h"
 #include "model/config.h"
+#include "model/config_file.h"
 #include "model/messages.h"
 #include "model/task.h"
 
@@ -50,6 +51,15 @@ void updateConfig(Fixture& f, std::function<void(Config&)> change) {
                 return {};
             }));
     REQUIRE(updated.has_value());
+}
+
+// Changes config.toml as a user with an editor would: the engine does not know of it until it reads the file.
+void editConfigFile(Fixture& f, const std::function<void(Config&)>& change) {
+    Config config = f.downloads->config();
+    change(config);
+    ConfigFile file(f.directory.configFile(), pathText(f.temp.path()));
+    file.load();
+    REQUIRE(file.save(config));
 }
 
 // What an attempt stores for the file that it writes.
@@ -972,6 +982,41 @@ TEST_CASE("A change of the configuration that is refused changes nothing") {
     CHECK(updated.error().message == "no");
     CHECK(f.downloads->config() == before);
     CHECK(hasPart(f.task(id)));
+}
+
+TEST_CASE("A reload is refused while a download has a run") {
+    Fixture f;
+    f.start(f.add());
+    const Config before = f.downloads->config();
+    editConfigFile(f, [](Config& config) { config.download.max_concurrent = 5; });
+
+    const auto reloaded = f.complete(f.downloads->reloadConfig());
+
+    REQUIRE_FALSE(reloaded);
+    CHECK(reloaded.error().kind == ConfigError::Kind::Busy);
+    CHECK(f.downloads->config() == before);
+}
+
+TEST_CASE("A reload takes up the limit of the file") {
+    Fixture f;
+    editConfigFile(f, [](Config& config) { config.download.max_concurrent = 5; });
+
+    REQUIRE(f.complete(f.downloads->reloadConfig()));
+
+    CHECK(f.downloads->config().download.max_concurrent == 5);
+    CHECK(f.downloads->limits().total == 5);
+}
+
+TEST_CASE("A reload of a file that cannot be used changes nothing") {
+    Fixture f;
+    const Config before = f.downloads->config();
+    REQUIRE(writeAtomic(f.directory.configFile(), "not toml [[["));
+
+    const auto reloaded = f.complete(f.downloads->reloadConfig());
+
+    REQUIRE_FALSE(reloaded);
+    CHECK(reloaded.error().kind == ConfigError::Kind::Refused);
+    CHECK(f.downloads->config() == before);
 }
 
 TEST_CASE("A new default directory forgets the part of a task whose directory changes with it, and no other") {

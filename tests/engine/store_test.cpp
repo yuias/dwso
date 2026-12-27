@@ -378,6 +378,22 @@ TEST_CASE("A configuration that did not load is not replaced by a change") {
     CHECK(readFile(directory.configFile()) == "[download\n");
 }
 
+TEST_CASE("A change after a reload is made to what the reload has read") {
+    const TempDir temp;
+    Engine engine(configDir(temp.path()));
+    engine.load();
+    writeFile(engine.directory.configFile(), "[download]\nretry_delay_secs = 9\n[folders.a]\nname = \"default\"\n");
+
+    const auto reloaded = engine.complete(engine.store->reloadConfig());
+    const Updated updated = engine.complete(engine.store->updateConfig(setRetryCount(7)));
+
+    REQUIRE(reloaded);
+    CHECK(reloaded->config.download.retry_delay_secs == 9);
+    REQUIRE(updated);
+    CHECK(updated->download.retry_delay_secs == 9);
+    CHECK(updated->download.retry_count == 7);
+}
+
 TEST_CASE("The files are written in a config directory with a long path") {
     const TempDir temp;
     std::filesystem::path path = temp.path();

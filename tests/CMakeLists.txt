@@ -29,6 +29,7 @@ set_source_files_properties(base/lowercase_test.cpp PROPERTIES COMPILE_OPTIONS "
 
 add_executable(dwso_model_tests
     model/completion_log_test.cpp
+    model/config_changes_test.cpp
     model/config_file_test.cpp
     model/config_keys_test.cpp
     model/config_test.cpp

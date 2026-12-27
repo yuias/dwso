@@ -382,6 +382,23 @@ TEST_CASE("Validation gives every problem in the order of the folders") {
     CHECK(validateConfig(config) == expected);
 }
 
+TEST_CASE("Each problem of a configuration says its kind and its folder") {
+    using enum ConfigProblem::Kind;
+    Config config = defaultConfig("downloads");
+    config.download.max_concurrent_per_folder = 3;
+    config.download.parallel_folder_count = 2;
+    config.scripts.enabled = false;
+    config.scripts.heap_limit_factor = 9.0;
+    config.folders["a"] = {.name = "a", .scripts_enabled = true};
+    config.folders["b"] = {.name = "b", .max_concurrent = 4};
+
+    std::vector<std::pair<ConfigProblem::Kind, std::string>> found;
+    for (const ConfigProblem& problem : configProblems(config)) found.emplace_back(problem.kind, problem.folder);
+
+    CHECK(found == std::vector<std::pair<ConfigProblem::Kind, std::string>>{
+                           {Concurrency, ""}, {HeapLimit, ""}, {FolderScripts, "a"}, {FolderLimit, "b"}});
+}
+
 TEST_CASE("A file that fails validation is an error with all problems") {
     CHECK(errorOf("[download]\nmax_concurrent = 10\nmax_concurrent_per_folder = 6\nparallel_folder_count = 2\n"
                   "[scripts]\nenabled = false\n[folders.a]\nscripts_enabled = true\n") ==

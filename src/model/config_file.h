@@ -38,12 +38,18 @@ public:
     // `error`.
     Config load(const std::function<void()>& before_create = {});
 
-    // Why the last load could not use the file.
+    // Reads the file again, for a configuration that is in use. Nothing stands in for a file that cannot be used, and a
+    // missing file is an error and is not made. After a file that cannot be read or used, `save` is refused until a
+    // load or reload succeeds, so that a file that is being edited is not overwritten. A missing file leaves `save`
+    // allowed, because there is nothing to overwrite. A folder `default` is added and saved as by `load`.
+    std::expected<Config, Error> reload();
+
+    // Why the last load or reload could not use the file.
     const std::optional<std::string>& error() const { return error_; }
-    // Why the last load could not save the folder it added.
+    // Why the last load or reload could not save the folder it added.
     const std::optional<std::string>& saveError() const { return save_error_; }
 
-    // Validates and writes. Refuses before the first load and after a failed one.
+    // Validates and writes. Refuses before the first load and after a failed load or reload.
     std::expected<void, Error> save(const Config& config);
     // Like `save`, but also after a failed load, for a configuration that does not come from this file. Ends the
     // refusal of `save`.

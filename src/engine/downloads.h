@@ -220,6 +220,10 @@ public:
     asio::awaitable<std::expected<void, ConfigError>> updateConfig(
             std::function<std::expected<void, ConfigError>(Config&)> change);
 
+    // Reads config.toml again and makes it current, as updateConfig does with a changed one. Busy while a download has
+    // a run. A file that cannot be used changes nothing.
+    asio::awaitable<std::expected<void, ConfigError>> reloadConfig();
+
     // Writes the queue; the result is that of a write that began after the call.
     asio::awaitable<std::expected<void, Error>> save();
     // Why the write that ended last failed; nothing when it succeeded.
@@ -328,6 +332,8 @@ private:
         Downloads& owner_;
     };
 
+    // Takes up a configuration that was saved or read.
+    void makeCurrent(Config next);
     // The record of a task that has a run.
     DownloadTask& record(Uuid id);
     // Of the attempt of the run, whose file has this size; 0 when it has received nothing or no time has passed.

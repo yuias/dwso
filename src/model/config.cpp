@@ -78,8 +78,9 @@ Config defaultConfig(std::string default_directory) {
     return config;
 }
 
-std::vector<std::string> validateConfig(const Config& config) {
-    std::vector<std::string> problems;
+std::vector<ConfigProblem> configProblems(const Config& config) {
+    using enum ConfigProblem::Kind;
+    std::vector<ConfigProblem> problems;
     const Download& download = config.download;
     if (download.max_concurrent_per_folder && download.parallel_folder_count) {
         const uint32_t per_folder = *download.max_concurrent_per_folder;
@@ -87,30 +88,45 @@ std::vector<std::string> validateConfig(const Config& config) {
         // Saturating: both values are entered by the user and have no limit of their own.
         const auto calculated = static_cast<uint32_t>(std::min<uint64_t>(uint64_t{per_folder} * parallel, UINT32_MAX));
         if (calculated > download.max_concurrent) {
-            problems.push_back(std::format(
-                    "concurrent download constraint violated: (max per folder: {} x max active folders: {}) = {} > max concurrent downloads: {}",
-                    per_folder, parallel, calculated, download.max_concurrent));
+            problems.push_back(
+                    {.kind = Concurrency,
+                     .text = std::format(
+                             "concurrent download constraint violated: (max per folder: {} x max active folders: {}) = {} > max concurrent downloads: {}",
+                             per_folder, parallel, calculated, download.max_concurrent)});
         }
     }
     // The rounded value is the one in use, so it is the one checked. The negated range also refuses NaN.
     if (config.scripts.heap_limit_factor) {
         const double factor = std::round(*config.scripts.heap_limit_factor * 100.0) / 100.0;
         if (!(factor > 1.0 && factor <= 8.0)) {
-            problems.emplace_back("scripts.heap_limit_factor must be greater than 1.0 and at most 8.0");
+            problems.push_back(
+                    {.kind = HeapLimit, .text = "scripts.heap_limit_factor must be greater than 1.0 and at most 8.0"});
         }
     }
     for (const auto& [id, folder] : config.folders) {
         if (folder.scripts_enabled == true && !config.scripts.enabled) {
-            problems.push_back(std::format(
-                    "folder {}: cannot enable scripts when application-level scripts are disabled", quoted(id)));
+            problems.push_back(
+                    {.kind = FolderScripts,
+                     .folder = id,
+                     .text = std::format("folder {}: cannot enable scripts when application-level scripts are disabled",
+                                         quoted(id))});
         }
         if (folder.max_concurrent && *folder.max_concurrent > download.max_concurrent) {
             problems.push_back(
-                    std::format("folder {}: folder max concurrent downloads exceed the application limit ({} > {})",
-                                quoted(id), *folder.max_concurrent, download.max_concurrent));
+                    {.kind = FolderLimit,
+                     .folder = id,
+                     .text = std::format(
+                             "folder {}: folder max concurrent downloads exceed the application limit ({} > {})",
+                             quoted(id), *folder.max_concurrent, download.max_concurrent)});
         }
     }
     return problems;
+}
+
+std::vector<std::string> validateConfig(const Config& config) {
+    std::vector<std::string> texts;
+    for (ConfigProblem& problem : configProblems(config)) texts.push_back(std::move(problem.text));
+    return texts;
 }
 
 }  // namespace dwso

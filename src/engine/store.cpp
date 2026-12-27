@@ -91,6 +91,14 @@ struct Store::Files {
         return config;
     }
 
+    std::expected<ReloadedConfig, ConfigError> reload() {
+        owner.check();
+        auto read = config_file.reload();
+        if (!read) return std::unexpected(ConfigError{ConfigError::Kind::Refused, std::move(read.error().message)});
+        config = std::move(*read);
+        return ReloadedConfig{.config = config, .save_error = config_file.saveError()};
+    }
+
     const std::filesystem::path logs;
     QueueFile queue;
     ConfigFile config_file;
@@ -175,6 +183,11 @@ asio::awaitable<std::expected<Config, ConfigError>> Store::updateConfig(
         std::function<std::expected<void, ConfigError>(Config&)> change) {
     owner_.check();
     co_return co_await thread_->run([files = files_, edit = std::move(change)] { return files->update(edit); });
+}
+
+asio::awaitable<std::expected<ReloadedConfig, ConfigError>> Store::reloadConfig() {
+    owner_.check();
+    co_return co_await thread_->run([files = files_] { return files->reload(); });
 }
 
 }  // namespace dwso

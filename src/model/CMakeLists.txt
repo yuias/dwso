@@ -1,6 +1,7 @@
 add_library(dwso_model STATIC
     completion_log.cpp
     config.cpp
+    config_changes.cpp
     config_file.cpp
     config_keys.cpp
     header_rules.cpp

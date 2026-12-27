@@ -616,6 +616,82 @@ TEST_CASE("A replace that cannot write keeps the refusal") {
     CHECK_FALSE(file.save(changedConfig()));
 }
 
+TEST_CASE("A broken file at a reload stays unchanged and blocks saving") {
+    const testing::TempDir temp;
+    const std::filesystem::path path = temp.file(u8"config.toml");
+    ConfigFile file(path, std::string(kDownloads));
+    file.load();
+    REQUIRE(writeAtomic(path, "not toml [[["));
+
+    const auto reloaded = file.reload();
+
+    REQUIRE_FALSE(reloaded);
+    CHECK(reloaded.error().message.starts_with("parse " + pathText(path)));
+    const auto saved = file.save(changedConfig());
+    REQUIRE_FALSE(saved);
+    CHECK(saved.error().message ==
+          "config.toml failed to load; fix it and reload before saving: " + reloaded.error().message);
+    CHECK(testing::readFile(path) == "not toml [[[");
+}
+
+TEST_CASE("A reload of a repaired file gives its settings and allows saving again") {
+    const testing::TempDir temp;
+    const std::filesystem::path path = temp.file(u8"config.toml");
+    REQUIRE(writeAtomic(path, "not toml [[["));
+    ConfigFile file(path, std::string(kDownloads));
+    file.load();
+    REQUIRE(writeAtomic(path, "[download]\nretry_count = 2\n[folders.a]\nname = \"default\"\n"));
+
+    const auto reloaded = file.reload();
+
+    REQUIRE(reloaded);
+    CHECK(reloaded->download.retry_count == 2);
+    CHECK_FALSE(file.error());
+    CHECK(file.save(*reloaded));
+}
+
+TEST_CASE("A missing file at a reload is an error, is not made and does not block saving") {
+    const testing::TempDir temp;
+    const std::filesystem::path path = temp.file(u8"config.toml");
+    REQUIRE(writeAtomic(path, "not toml [[["));
+    ConfigFile file(path, std::string(kDownloads));
+    file.load();
+    std::filesystem::remove(path);
+
+    CHECK_FALSE(file.reload());
+
+    CHECK_FALSE(std::filesystem::exists(path));
+    REQUIRE(file.save(changedConfig()));
+    CHECK(testing::readFile(path) == encoded(changedConfig()));
+}
+
+TEST_CASE("A file that cannot be read at a reload blocks saving") {
+    const testing::TempDir temp;
+    const std::filesystem::path path = temp.file(u8"config.toml");
+    ConfigFile file(path, std::string(kDownloads));
+    file.load();
+    std::filesystem::remove(path);
+    std::filesystem::create_directory(path);
+
+    CHECK_FALSE(file.reload());
+
+    CHECK(file.error());
+}
+
+TEST_CASE("A reload adds a default folder to a file without one and saves it") {
+    const testing::TempDir temp;
+    const std::filesystem::path path = temp.file(u8"config.toml");
+    ConfigFile file(path, std::string(kDownloads));
+    file.load();
+    REQUIRE(writeAtomic(path, "[folders.a]\nname = \"videos\"\n"));
+
+    const auto reloaded = file.reload();
+
+    REQUIRE(reloaded);
+    CHECK(reloaded->folders.size() == 2);
+    CHECK(testing::readFile(path) == encoded(*reloaded));
+}
+
 TEST_CASE("An invalid configuration is not written") {
     const testing::TempDir temp;
     const std::filesystem::path path = temp.file(u8"config.toml");

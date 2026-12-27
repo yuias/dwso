@@ -333,7 +333,30 @@ asio::awaitable<std::expected<void, ConfigError>> Downloads::updateConfig(
     thread_.check();
     std::expected<Config, ConfigError> updated = co_await store_.updateConfig(std::move(change));
     if (!updated) co_return std::unexpected(std::move(updated.error()));
-    const Config before = std::exchange(config_, std::move(*updated));
+    makeCurrent(std::move(*updated));
+    co_return std::expected<void, ConfigError>{};
+}
+
+asio::awaitable<std::expected<void, ConfigError>> Downloads::reloadConfig() {
+    thread_.check();
+    if (hasRuns()) {
+        co_return std::unexpected(
+                ConfigError{.kind = ConfigError::Kind::Busy, .message = "downloads are running; pause them first"});
+    }
+    std::expected<ReloadedConfig, ConfigError> reloaded = co_await store_.reloadConfig();
+    if (!reloaded) co_return std::unexpected(std::move(reloaded.error()));
+    if (reloaded->save_error) {
+        report(LogLevel::Error, std::format("cannot save the folder added to config.toml: {}", *reloaded->save_error));
+    }
+    for (const std::string& problem : lookProblems(reloaded->config.gui)) {
+        report(LogLevel::Warn, "config.toml: " + problem);
+    }
+    makeCurrent(std::move(reloaded->config));
+    co_return std::expected<void, ConfigError>{};
+}
+
+void Downloads::makeCurrent(Config next) {
+    const Config before = std::exchange(config_, std::move(next));
 
     // A part is only where it was written. Looked for in another directory, an unrelated file of its name would be
     // taken as the part.
@@ -352,7 +375,6 @@ asio::awaitable<std::expected<void, ConfigError>> Downloads::updateConfig(
     begin(slots_.setLimits(limitsOf(config_)));
     scheduleSave();
     emit({.kind = DownloadEvent::Kind::Changed});
-    co_return std::expected<void, ConfigError>{};
 }
 
 void Downloads::scheduleSweep() {

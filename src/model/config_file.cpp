@@ -584,6 +584,32 @@ Config ConfigFile::load(const std::function<void()>& before_create) {
     return unusable(std::format("read {}: the file exists but cannot be opened", pathText(path_)));
 }
 
+std::expected<Config, Error> ConfigFile::reload() {
+    save_error_.reset();
+    const auto content = readFile(path_);
+    if (!content) {
+        if (content.error().not_found) {
+            error_.reset();
+        } else {
+            error_ = content.error().message;
+        }
+        return std::unexpected(Error{content.error().message});
+    }
+    auto config = decodeConfig(*content, pathText(path_), default_directory_);
+    if (!config) {
+        error_ = config.error().message;
+        return config;
+    }
+    error_.reset();
+    const size_t folders = config->folders.size();
+    addDefaultFolder(*config);
+    if (config->folders.size() != folders) {
+        const auto saved = save(*config);
+        if (!saved) save_error_ = saved.error().message;
+    }
+    return config;
+}
+
 std::expected<void, Error> ConfigFile::save(const Config& config) {
     if (error_) {
         return std::unexpected(

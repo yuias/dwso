@@ -128,7 +128,23 @@ struct Config {
 // The defaults, without any folder.
 Config defaultConfig(std::string default_directory);
 
+// A rule between settings that a configuration breaks.
+struct ConfigProblem {
+    enum class Kind {
+        Concurrency,    // per folder times active folders is above the total
+        HeapLimit,      // scripts.heap_limit_factor is out of range
+        FolderScripts,  // a folder enables scripts that the application has off
+        FolderLimit     // the limit of a folder is above the total
+    };
+
+    Kind kind = Kind::Concurrency;
+    std::string folder{};  // the key, of a problem of a folder
+    std::string text{};
+};
+
 // Every problem of the configuration; none if it is valid.
+std::vector<ConfigProblem> configProblems(const Config& config);
+// The texts of configProblems.
 std::vector<std::string> validateConfig(const Config& config);
 
 // What differs from what the accessors of `gui` give, one line for each setting, for the log.
