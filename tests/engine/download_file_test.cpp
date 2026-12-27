@@ -85,6 +85,17 @@ TEST_CASE("A name is taken with an empty file, and a taken one gets the time and
     CHECK(names(path).size() == 4);
 }
 
+TEST_CASE("A reserved name is left out, compared without case, although no file has it") {
+    const Directory directory(false);
+    const std::vector<std::string> reserved{"A.TXT", "a[1768053096643].txt"};
+
+    const auto name = settleName(directory.path(), "a.txt", kNow, reserved);
+
+    REQUIRE(name);
+    CHECK(*name == "a[1768053096643](1).txt");
+    CHECK(names(directory.path()) == std::vector<std::string>{*name});
+}
+
 TEST_CASE("A file and a directory that have the name are left alone") {
     const Directory directory(GENERATE(false, true));
     const fs::path& path = directory.path();

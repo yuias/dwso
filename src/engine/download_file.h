@@ -3,6 +3,7 @@
 
 #include <expected>
 #include <filesystem>
+#include <span>
 #include <string>
 #include <string_view>
 
@@ -14,11 +15,15 @@
 
 namespace dwso {
 
+// Whether the name is one of these, compared without case, as NTFS compares names.
+bool isReserved(std::span<const std::string> reserved, std::string_view name);
+
 // Takes a name for a download by creating the empty file, so that no other download and no other program can take it
 // too: `name`, or else the next free one of candidateName. Missing directories are created. Returns the name of the
-// file that was created. A name that sanitizeFilename would change is refused.
+// file that was created. A name that sanitizeFilename would change is refused. A name in `reserved` is left out also
+// when nothing has it: it is that of another download, whose file is missing.
 std::expected<std::string, Error> settleName(const std::filesystem::path& directory, std::string_view name,
-                                             Timestamp now);
+                                             Timestamp now, std::span<const std::string> reserved = {});
 
 // Deletes the file if it is empty. True when it did; false, with nothing changed, when the file has content or there
 // is none.

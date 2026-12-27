@@ -1,4 +1,5 @@
 add_library(dwso_engine STATIC
+    attempt.cpp
     download_file.cpp
     downloads.cpp
     downloads_commands.cpp

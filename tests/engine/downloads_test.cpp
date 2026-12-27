@@ -950,6 +950,29 @@ TEST_CASE("A listener may subscribe and end subscriptions while it is called") {
     CHECK(second == 1);
 }
 
+TEST_CASE("The reserved names of a directory are those of the other tasks that have created a file in it") {
+    const testing::TempDir temp;
+    const auto settled = [&](std::string name, const std::filesystem::path& directory) {
+        DownloadTask task = makeTask();
+        task.filename = std::move(name);
+        task.save_path = pathText(directory);
+        task.filename_settled = true;
+        task.status = DownloadStatus::Paused;
+        return task;
+    };
+    DownloadTask own = settled("own.bin", temp.path() / "Files");
+    DownloadTask unsettled = settled("unsettled.bin", temp.path() / "Files");
+    unsettled.filename_settled = false;
+    Fixture f({.tasks = {own, settled("one.bin", temp.path() / "Files"), settled("two.bin", temp.path() / "files"),
+                         settled("elsewhere.bin", temp.path() / "other"), unsettled}});
+    f.start(own.id);
+    f.until([&] { return f.attempts.running(own.id) != nullptr; });
+
+    const TaskAccess& access = *f.attempts.running(own.id)->access;
+
+    CHECK(access.reservedNames(own.id, temp.path() / "Files") == std::vector<std::string>{"one.bin", "two.bin"});
+}
+
 TEST_CASE("Progress is announced with the speed of this attempt, without what the file had before") {
     Fixture f;
     const Uuid id = f.add();

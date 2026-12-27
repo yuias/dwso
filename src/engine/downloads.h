@@ -49,6 +49,9 @@ public:
     virtual DownloadTask& task(Uuid id) = 0;
     virtual const Config& config() const = 0;
     virtual bool stopping(Uuid id) const = 0;
+    // The names that the records of other downloads have taken in this directory. Such a name is not free although
+    // its file may be missing, and a file of such a name belongs to that download.
+    virtual std::vector<std::string> reservedNames(Uuid id, const std::filesystem::path& directory) const = 0;
     virtual void requestSave() = 0;
     // The size of the file so far. Before the first call of an attempt, `downloaded` of the record is what the file
     // had before the attempt, which is where the speed is counted from.
@@ -290,6 +293,7 @@ private:
         DownloadTask& task(Uuid id) override;
         const Config& config() const override;
         bool stopping(Uuid id) const override;
+        std::vector<std::string> reservedNames(Uuid id, const std::filesystem::path& directory) const override;
         void requestSave() override;
         void progress(Uuid id, uint64_t downloaded) override;
 

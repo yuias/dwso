@@ -16,6 +16,7 @@
 #include <cstdint>
 #include <exception>
 #include <expected>
+#include <filesystem>
 #include <format>
 #include <memory>
 #include <optional>
@@ -26,6 +27,8 @@
 #include <vector>
 
 #include "base/error.h"
+#include "base/file.h"
+#include "base/lowercase.h"
 #include "base/paths.h"
 #include "base/time.h"
 #include "base/uuid.h"
@@ -547,6 +550,21 @@ bool Downloads::Access::stopping(Uuid id) const {
     owner_.thread_.check();
     const auto run = owner_.runs_.find(id);
     return run != owner_.runs_.end() && run->second.stop;
+}
+
+std::vector<std::string> Downloads::Access::reservedNames(Uuid id, const std::filesystem::path& directory) const {
+    owner_.thread_.check();
+    // NTFS does not tell directories apart by case. Reserving too much only gives a name with a suffix.
+    const auto folded = [](const std::filesystem::path& path) { return pathFromText(toLowercase(pathText(path))); };
+    const std::filesystem::path wanted = folded(directory);
+    std::vector<std::string> names;
+    for (const DownloadTask& other : owner_.queue_.all()) {
+        if (other.id != id && other.filename_settled &&
+            samePath(folded(saveDirectory(owner_.config_, other)), wanted)) {
+            names.push_back(other.filename);
+        }
+    }
+    return names;
 }
 
 void Downloads::Access::requestSave() {

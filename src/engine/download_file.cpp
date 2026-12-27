@@ -1,16 +1,19 @@
 #include "engine/download_file.h"
 
+#include <algorithm>
 #include <chrono>
 #include <cstdint>
 #include <expected>
 #include <filesystem>
 #include <format>
 #include <optional>
+#include <span>
 #include <string>
 #include <string_view>
 
 #include "base/error.h"
 #include "base/file.h"
+#include "base/lowercase.h"
 #include "base/paths.h"
 #include "base/time.h"
 #include "base/utf.h"
@@ -28,8 +31,13 @@ bool hasNul(const std::filesystem::path& path) { return path.native().contains(L
 
 }  // namespace
 
+bool isReserved(std::span<const std::string> reserved, std::string_view name) {
+    const std::string lower = toLowercase(name);
+    return std::ranges::any_of(reserved, [&](const std::string& each) { return toLowercase(each) == lower; });
+}
+
 std::expected<std::string, Error> settleName(const std::filesystem::path& directory, std::string_view name,
-                                             Timestamp now) {
+                                             Timestamp now, std::span<const std::string> reserved) {
     if (sanitizeFilename(name) != name) return std::unexpected(Error{std::format("not a file name: {}", name)});
     if (hasNul(directory)) return std::unexpected(Error{"the path of the directory has a NUL character"});
     if (const auto created = createDirectories(directory); !created) {
@@ -43,6 +51,7 @@ std::expected<std::string, Error> settleName(const std::filesystem::path& direct
         if (!candidate) {
             return std::unexpected(Error{std::format("no free name for {} in {}", name, pathText(directory))});
         }
+        if (isReserved(reserved, *candidate)) continue;
         const auto taken = createEmptyFile(directory / pathFromText(*candidate));
         if (!taken) return std::unexpected(taken.error());
         if (*taken) return std::move(*candidate);
