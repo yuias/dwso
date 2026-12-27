@@ -9,6 +9,7 @@
 #include <format>
 #include <fstream>
 #include <string>
+#include <string_view>
 #include <system_error>
 #include <vector>
 
@@ -20,10 +21,25 @@ namespace {
 
 namespace fs = std::filesystem;
 using testing::DaemonSetup;
+using testing::DwsoRun;
 using testing::PipeServer;
 using testing::Resource;
 using testing::TestServer;
 using testing::waitUntil;
+
+void writeScript(const DaemonSetup& setup, std::string_view name, std::string_view source) {
+    fs::create_directory(setup.config / "scripts");
+    std::ofstream(setup.config / "scripts" / name) << source;
+}
+
+// As the key Ctrl+C or Ctrl+Break in the console of the daemon.
+void pressControl(const DaemonSetup& setup, uint32_t pid, const std::wstring& key) {
+    testing::Process sender({.program = fs::path(u8"" DWSO_SEND_CTRL),
+                             .arguments = {std::to_wstring(pid), key},
+                             .working_directory = setup.work.path(),
+                             .environment = testing::currentEnvironment()});
+    REQUIRE(sender.wait() == 0u);
+}
 
 TEST_CASE("The daemon downloads what it is given, and the queue is on the disk when its name is free") {
     TestServer server;
@@ -110,6 +126,104 @@ TEST_CASE("The daemon runs a script that sets a header, and script list lists it
     CHECK(daemon->wait() == 0u);
 }
 
+TEST_CASE("script reload and script disable change what the running daemon does with the next download") {
+    TestServer server;
+    for (const char* path : {"/first.bin", "/second.bin", "/third.bin"}) server.serve(path, Resource{.size = 100});
+    const DaemonSetup setup;
+    fs::create_directory(setup.config / "scripts");
+    // The examples of the documentation run beside the script of the test.
+    for (const auto& example : fs::directory_iterator(fs::path(u8"" DWSO_TEST_DATA_DIR) / "scripts")) {
+        fs::copy_file(example.path(), setup.config / "scripts" / example.path().filename());
+    }
+    // With a const at its top level, which cannot be declared twice in one JavaScript realm.
+    const auto write = [&setup](std::string_view value) {
+        writeScript(setup, "own.js",
+                    std::format("const value = '{}';\n"
+                                "dwso.on('beforeRequest', e => {{ e.headers['X-Script'] = value; }});\n"
+                                "dwso.on('completed', e => {{ e.moveToPath = 'moved'; }});\n",
+                                value));
+    };
+    write("first");
+    const auto daemon = setup.startDaemon();
+    const auto download = [&](const std::string& path) {
+        const Uuid id = setup.add(server.url(path), "auto");
+        CHECK(setup.ask<response::Waited>(request::Wait{.id = id}).outcome == WaitOutcome::Completed);
+    };
+
+    download("/first.bin");
+    write("second");
+    const DwsoRun reload = setup.run({L"script", L"reload"});
+    download("/second.bin");
+    const DwsoRun disable = setup.run({L"script", L"disable", L"own.js"});
+    download("/third.bin");
+    setup.ask<response::Ok>(request::Shutdown{});
+    CHECK(daemon->wait() == 0u);
+
+    const std::string log = setup.logged();
+    INFO(log);
+    INFO(reload.errors << disable.errors);
+    CHECK(reload.code == 0u);
+    CHECK(disable.code == 0u);
+    // A HEAD and a GET for each download.
+    const auto requests = server.requests();
+    REQUIRE(requests.size() == 6);
+    CHECK(requests[0].header("X-Script") == "first");
+    CHECK(requests[1].header("X-Script") == "first");
+    CHECK(requests[2].header("X-Script") == "second");
+    CHECK(requests[3].header("X-Script") == "second");
+    CHECK_FALSE(requests[4].header("X-Script"));
+    CHECK_FALSE(requests[5].header("X-Script"));
+    CHECK(testing::readFile(setup.downloads / "moved" / "first.bin") == TestServer::content(0, 100));
+    CHECK(testing::readFile(setup.downloads / "moved" / "second.bin") == TestServer::content(0, 100));
+    CHECK(testing::readFile(setup.downloads / "third.bin") == TestServer::content(0, 100));
+    CHECK_FALSE(log.contains("Failed to load script"));
+    CHECK_FALSE(log.contains("Script execution error"));
+}
+
+TEST_CASE("A script that loops past timeout_secs is logged as stopped, and the download completes") {
+    TestServer server;
+    server.serve("/file.bin", Resource{.size = 100});
+    const DaemonSetup setup;
+    setup.writeConfig("[scripts]\ntimeout_secs = 1\n");
+    writeScript(setup, "loop.js", "dwso.on('beforeRequest', () => { while (true) {} });");
+    const auto daemon = setup.startDaemon();
+
+    const Uuid id = setup.add(server.url("/file.bin"), "auto");
+    CHECK(setup.ask<response::Waited>(request::Wait{.id = id}).outcome == WaitOutcome::Completed);
+    setup.ask<response::Ok>(request::Shutdown{});
+    CHECK(daemon->wait() == 0u);
+
+    const std::string log = setup.logged();
+    INFO(log);
+    CHECK(log.contains("Script execution error in loop.js: ran longer than 1 s"));
+    CHECK(testing::readFile(setup.downloads / "file.bin") == TestServer::content(0, 100));
+}
+
+TEST_CASE("Ctrl+C while a script loops ends the daemon with 0 after its last save") {
+    const DaemonSetup setup;
+    // Without a time limit, so that only the end of the daemon can end the loop.
+    setup.writeConfig("[scripts]\ntimeout_secs = 0\n");
+    // What a handler logs is written when it returns, so a first one tells that the looping one is next.
+    writeScript(setup, "loop.js",
+                "dwso.on('beforeRequest', () => { dwso.log('looping'); });\n"
+                "dwso.on('beforeRequest', () => { while (true) {} });\n");
+    const auto daemon = setup.startDaemon();
+    const auto pong = setup.ask<response::Pong>(request::Ping{});
+    const Uuid id = setup.add("http://127.0.0.1:9/file.bin", "auto");
+    REQUIRE(waitUntil([&setup] { return setup.logged().contains("[Script] loop.js: looping"); }));
+
+    pressControl(setup, pong.pid, L"c");
+
+    const auto code = daemon->wait();
+    INFO(daemon->errorOutput());
+    INFO(setup.logged());
+    CHECK(code == 0u);
+    const std::vector<DownloadTask> queue = setup.queue();
+    REQUIRE(queue.size() == 1);
+    CHECK(queue.front().id == id);
+    CHECK(queue.front().status == DownloadStatus::Downloading);
+}
+
 TEST_CASE("The log of the daemon tells of the start, a download and the stop, and holds no credential") {
     TestServer server;
     server.serve("/file.bin", Resource{.size = 100});
@@ -161,11 +275,7 @@ TEST_CASE("Ctrl+C and Ctrl+Break end the daemon with 0 after its last save") {
     // The number of bytes is written every 30 s and at the end, so the file has it only after a last save.
     REQUIRE(waitUntil([&setup, id] { return setup.received(id) == 100; }));
 
-    testing::Process sender({.program = fs::path(u8"" DWSO_SEND_CTRL),
-                             .arguments = {std::to_wstring(pong.pid), key},
-                             .working_directory = setup.work.path(),
-                             .environment = testing::currentEnvironment()});
-    REQUIRE(sender.wait() == 0u);
+    pressControl(setup, pong.pid, key);
 
     CHECK(daemon->wait() == 0u);
     const std::vector<DownloadTask> queue = setup.queue();

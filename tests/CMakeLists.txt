@@ -146,6 +146,7 @@ if(WIN32)
             "DWSO_PROGRAM=\"$<TARGET_FILE:dwso>\""
             "DWSO_RECORD_ARGUMENTS=\"$<TARGET_FILE:dwso_record_arguments>\""
             "DWSO_SEND_CTRL=\"$<TARGET_FILE:dwso_send_ctrl>\""
+            "DWSO_TEST_DATA_DIR=\"${CMAKE_CURRENT_SOURCE_DIR}/data\""
     )
     target_link_libraries(dwso_app_tests
         PRIVATE dwso_model dwso_platform dwso_test_process dwso_test_server Catch2::Catch2WithMain
