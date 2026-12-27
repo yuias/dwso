@@ -29,11 +29,13 @@ UINT itemOf(TrayCommand command) { return static_cast<UINT>(command) + 1; }
 }  // namespace
 
 struct Tray::State : std::enable_shared_from_this<State> {
-    State(NotifyIcon notify_icon, std::function<void(TrayCommand)> post_command)
-        : notify(std::move(notify_icon)), post(std::move(post_command)) {}
+    State(NotifyIcon notify_icon, std::function<void(TrayCommand)> post_command, TrayIcon draw_icon)
+        : notify(std::move(notify_icon)), post(std::move(post_command)), draw(std::move(draw_icon)) {}
 
     NotifyIcon notify;
     std::function<void(TrayCommand)> post;
+    TrayIcon draw;
+    wil::unique_hicon icon;  // none: that of Windows
     HWND window = nullptr;
     TrayContent content{};
     bool used = false;   // the area was asked for the icon, so it may have one even when `added` is false
@@ -47,8 +49,8 @@ struct Tray::State : std::enable_shared_from_this<State> {
         data.uID = kIconId;
         data.uFlags = flags;
         data.uCallbackMessage = kCallbackMessage;
-        // The icon of Windows for a program, which is shared and not destroyed.
-        data.hIcon = ::LoadIconW(nullptr, IDI_APPLICATION);
+        // The one of Windows for a program is shared and not destroyed.
+        data.hIcon = icon ? icon.get() : ::LoadIconW(nullptr, IDI_APPLICATION);
         const std::u16string tip = toUtf16(content.tip);
         size_t length = std::min(tip.size(), std::size(data.szTip) - 1);
         // Not between the two halves of a character.
@@ -56,6 +58,15 @@ struct Tray::State : std::enable_shared_from_this<State> {
         std::copy_n(tip.begin(), length, data.szTip);
         data.uVersion = NOTIFYICON_VERSION_4;
         return notify(message, data);
+    }
+
+    // Draws the icon anew for the theme of the content and a scaling. The one in use goes to `before`, which has to
+    // live until the area has been told. False leaves the one in use.
+    bool drawIcon(UINT dpi, wil::unique_hicon& before) {
+        wil::unique_hicon made = draw(content.dark, ::GetSystemMetricsForDpi(SM_CXSMICON, dpi));
+        if (!made) return false;
+        before = std::exchange(icon, std::move(made));
+        return true;
     }
 
     bool add() {
@@ -126,7 +137,14 @@ struct Tray::State : std::enable_shared_from_this<State> {
         }
         // Also sent when the scaling of the primary monitor changes, and the icon is still there then.
         if (message == taskbarCreatedMessage()) {
+            wil::unique_hicon before;
+            drawIcon(::GetDpiForWindow(hwnd), before);
             restore();
+            return 0;
+        }
+        if (message == WM_DPICHANGED) {
+            wil::unique_hicon before;
+            if (drawIcon(HIWORD(wparam), before) && added && !send(NIM_MODIFY, NIF_ICON | NIF_SHOWTIP)) restore();
             return 0;
         }
         // DefWindowProcW would destroy the window, and with it the way back to a hidden one.
@@ -159,8 +177,8 @@ LRESULT CALLBACK Tray::procedure(HWND window, UINT message, WPARAM wparam, LPARA
     return 0;
 }
 
-Tray::Tray(NotifyIcon notify, std::function<void(TrayCommand)> post)
-    : state_(std::make_shared<State>(std::move(notify), std::move(post))) {
+Tray::Tray(NotifyIcon notify, std::function<void(TrayCommand)> post, TrayIcon icon)
+    : state_(std::make_shared<State>(std::move(notify), std::move(post), std::move(icon))) {
     static const ATOM window_class = [] {
         WNDCLASSEXW description{};
         description.cbSize = sizeof(description);
@@ -191,12 +209,21 @@ HWND Tray::hwnd() const { return state_->window; }
 void Tray::show(const TrayContent& content) {
     State& state = *state_;
     const bool same_tip = content.tip == state.content.tip;
+    const bool same_dark = content.dark == state.content.dark;
     state.content = content;
+    wil::unique_hicon before;  // lives until the area has the new one
+    const bool drawn = (!state.icon || !same_dark) && state.drawIcon(::GetDpiForWindow(state.window), before);
+    const UINT changed = (same_tip ? 0U : NIF_TIP) | (drawn ? NIF_ICON : 0U);
     if (!state.used) {
         if (!state.add()) state.post(TrayCommand::IconGone);
-    } else if (!state.added || (!same_tip && !state.send(NIM_MODIFY, NIF_TIP | NIF_SHOWTIP))) {
+    } else if (!state.added || (changed != 0 && !state.send(NIM_MODIFY, changed | NIF_SHOWTIP))) {
         state.restore();
     }
+}
+
+void Tray::completeIcon() {
+    // A copy, because show() writes what is kept.
+    if (!state_->icon) show(TrayContent(state_->content));
 }
 
 bool Tray::ready() {

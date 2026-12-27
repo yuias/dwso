@@ -23,7 +23,9 @@
 
 #include "fake_area.h"
 #include "fake_data.h"
+#include "icon_picture.h"
 #include "support/fields_screen.h"
+#include "ui/look_tokens.h"
 
 namespace dwso {
 namespace {
@@ -858,6 +860,51 @@ TEST_CASE("The icon is removed with the window") {
     Fixture::pump();
 
     CHECK_FALSE(f.tray_area.has);
+}
+
+// The window is drawn after its scaling became this one.
+void drawAt(Fixture& f, WORD dpi) {
+    RECT area{};
+    ::GetWindowRect(f.window.hwnd(), &area);
+    f.send(WM_DPICHANGED, MAKEWPARAM(dpi, dpi), reinterpret_cast<LPARAM>(&area));
+    f.window.drawNow();
+}
+
+IconPicture iconOfWindow(const Fixture& f, WPARAM which) {
+    return pictureOf(reinterpret_cast<HICON>(::SendMessageW(f.window.hwnd(), WM_GETICON, which, 0)));
+}
+
+TEST_CASE("The small icon of a window at 144 DPI has 24 pixels and the accent colour") {
+    Fixture f;
+
+    drawAt(f, 144);
+
+    const IconPicture icon = iconOfWindow(f, ICON_SMALL);
+    CHECK(icon.width == 24);
+    CHECK(icon.centre == opaque(tokens::kDark.accent));
+}
+
+TEST_CASE("The icons of a window are made again for another theme and scaling") {
+    Fixture f;
+    drawAt(f, 144);
+
+    f.system_dark = false;
+    f.send(WM_SETTINGCHANGE, 0, reinterpret_cast<LPARAM>(L"ImmersiveColorSet"));
+    drawAt(f, 96);
+
+    const IconPicture icon = iconOfWindow(f, ICON_BIG);
+    CHECK(icon.width == 32);
+    CHECK(icon.centre == opaque(tokens::kLight.accent));
+}
+
+TEST_CASE("The icon of the notification area is drawn with the first frame") {
+    Fixture f(Caption::Windows, true);
+    f.window.setTray(TrayContent{.tip = "dwso"});
+    const HICON of_windows = f.tray_area.icon;
+
+    f.window.drawNow();
+
+    CHECK(f.tray_area.icon != of_windows);
 }
 
 TEST_CASE("A way of drawing that is set before the first frame makes no device until that frame") {

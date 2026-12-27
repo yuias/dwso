@@ -4,6 +4,7 @@
 
 #include <catch2/catch_test_macros.hpp>
 
+#include <utility>
 #include <vector>
 
 #include "fake_area.h"
@@ -14,7 +15,15 @@ namespace {
 struct Icon {
     FakeArea area;
     std::vector<TrayCommand> posted;
-    Tray tray{area.notify(), [this](TrayCommand command) { posted.push_back(command); }};
+    bool drawable = true;
+    std::vector<std::pair<bool, int>> drawn;  // the theme and size that each icon was asked for in
+    Tray tray{area.notify(), [this](TrayCommand command) { posted.push_back(command); },
+              [this](bool dark, int pixels) {
+                  if (!drawable) return wil::unique_hicon();
+                  drawn.emplace_back(dark, pixels);
+                  // Any icon that is one of its own.
+                  return wil::unique_hicon(::CopyIcon(::LoadIconW(nullptr, IDI_APPLICATION)));
+              }};
 
     // Explorer restarted: its area is empty, and it says that there is a taskbar again.
     void restartExplorer() {
@@ -43,6 +52,7 @@ TEST_CASE("A restart of Explorer adds the icon again") {
 
     CHECK(icon.area.has);
     CHECK(icon.posted.empty());
+    CHECK(icon.drawn.size() == 2);  // for a scaling that may be another one now
 }
 
 TEST_CASE("An icon that cannot be added again after a restart of Explorer is told as gone") {
@@ -53,6 +63,40 @@ TEST_CASE("An icon that cannot be added again after a restart of Explorer is tol
     icon.restartExplorer();
 
     CHECK(icon.posted == std::vector{TrayCommand::IconGone});
+}
+
+TEST_CASE("A new scaling draws the icon again in its size") {
+    Icon icon;
+    icon.tray.show({.tip = "dwso"});
+    const HICON before = icon.area.icon;
+
+    ::SendMessageW(icon.tray.hwnd(), WM_DPICHANGED, MAKEWPARAM(144, 144), 0);
+
+    CHECK(icon.drawn.back().second == 24);
+    CHECK(icon.area.icon != before);
+}
+
+TEST_CASE("Another theme draws the icon again") {
+    Icon icon;
+    icon.tray.show({.tip = "dwso", .dark = false});
+    const HICON before = icon.area.icon;
+
+    icon.tray.show({.tip = "dwso", .dark = true});
+
+    CHECK(icon.drawn.back().first);
+    CHECK(icon.area.icon != before);
+}
+
+TEST_CASE("An icon that could not be drawn at first takes the place of that of Windows later") {
+    Icon icon;
+    icon.drawable = false;
+    icon.tray.show({.tip = "dwso"});
+    const HICON of_windows = icon.area.icon;
+    icon.drawable = true;
+
+    icon.tray.completeIcon();
+
+    CHECK(icon.area.icon != of_windows);
 }
 
 TEST_CASE("A click on the icon asks to open the window") {

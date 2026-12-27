@@ -4,6 +4,7 @@
 #include <windows.h>
 
 #include <ole2.h>
+#include <wil/resource.h>
 
 #include <chrono>
 #include <deque>
@@ -14,6 +15,7 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <utility>
 
 #include "contract/event.h"
 #include "contract/intent.h"
@@ -153,6 +155,8 @@ private:
     // The size of the window around a client area, both in pixels.
     SIZE windowSize(SIZE client, UINT dpi) const;
     void paint();
+    // Gives the window the icons for the theme and the scaling of now. They stay as they are when that fails.
+    void updateIcons();
     void bringToFront();
     // The error is why the device cannot be made.
     std::expected<std::unique_ptr<D2DCanvas>, std::string> makeCanvas(Renderer renderer) const;
@@ -179,6 +183,11 @@ private:
     Renderer renderer_;
     Caption caption_;
     std::optional<bool> dark_border_;  // what Windows was last told
+    // For which theme and scaling the icons were made last. The window object outlives its window, so they are
+    // destroyed only when nothing shows them.
+    std::optional<std::pair<bool, UINT>> icons_for_;
+    wil::unique_hicon small_icon_;
+    wil::unique_hicon big_icon_;
     HWND window_ = nullptr;
     UINT dpi_ = USER_DEFAULT_SCREEN_DPI;
     std::unique_ptr<InputContext> input_;

@@ -310,6 +310,7 @@ if(WIN32)
         shell/drop_data_test.cpp
         shell/drop_target_test.cpp
         shell/dwrite_text_test.cpp
+        shell/icon_test.cpp
         shell/input_method_test.cpp
         shell/title_bar_test.cpp
         shell/tray_test.cpp

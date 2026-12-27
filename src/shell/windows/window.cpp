@@ -18,6 +18,7 @@
 
 #include "base/utf.h"
 #include "shell/windows/drop_target.h"
+#include "shell/windows/icon.h"
 #include "shell/windows/system_look.h"
 #include "shell/windows/title_bar.h"
 #include "ui/look_tokens.h"
@@ -99,6 +100,11 @@ std::string reasonOf(HRESULT code) {
     while (!text.empty() && std::u16string_view(u" \r\n.\u3002").contains(text.back())) text.pop_back();
     const std::string number = std::format("0x{:08X}", static_cast<uint32_t>(code));
     return text.empty() ? "error " + number : std::format("{} ({})", toUtf8(text), number);
+}
+
+// The icon of the program: the symbol of a download, as the title bar of the screen has it, in the accent colour.
+wil::unique_hicon programIcon(D2DCanvas& canvas, bool dark, int pixels) {
+    return makeIcon(canvas, IconName::Downloading, (dark ? tokens::kDark : tokens::kLight).accent, pixels);
 }
 
 // Of the hit test of a message of the frame.
@@ -377,9 +383,15 @@ void Window::setTray(std::optional<TrayContent> content) {
     }
     if (!tray_) {
         // Posted, because the screen can be in the middle of the call that leads here.
-        tray_ = std::make_unique<Tray>(services_.notify_icon, [window = window_](TrayCommand command) {
-            ::PostMessageW(window, kTrayMessage, static_cast<WPARAM>(command), 0);
-        });
+        tray_ = std::make_unique<Tray>(
+                services_.notify_icon,
+                [window = window_](TrayCommand command) {
+                    ::PostMessageW(window, kTrayMessage, static_cast<WPARAM>(command), 0);
+                },
+                // Before the first frame there is no canvas; the icon is made with that frame.
+                [this](bool dark, int pixels) {
+                    return canvas_ ? programIcon(*canvas_, dark, pixels) : wil::unique_hicon();
+                });
     }
     tray_->show(*content);
 }
@@ -864,6 +876,8 @@ void Window::drawNow() {
         dark_border_ = screen_->isDark();
         setDarkBorder(window_, *dark_border_);
     }
+    // After the frame is shown, which they do not delay.
+    updateIcons();
 
     const TextField* const field = focusedField();
     if (has_focus_ && field != nullptr) {
@@ -879,6 +893,23 @@ void Window::drawNow() {
     std::optional<std::chrono::milliseconds> next = screen_->untilNextFrame();
     if (next && before) next = std::min(*next, *before);
     scheduleFrame(next);
+}
+
+void Window::updateIcons() {
+    const std::pair<bool, UINT> wanted(screen_->isDark(), dpi_);
+    if (icons_for_ == wanted) return;
+    // Noted also when they cannot be made, so that this is not tried again with every frame.
+    icons_for_ = wanted;
+    const auto give = [this](WPARAM which, int metric, wil::unique_hicon& kept) {
+        wil::unique_hicon made = programIcon(*canvas_, screen_->isDark(), ::GetSystemMetricsForDpi(metric, dpi_));
+        if (!made) return;
+        ::SendMessageW(window_, WM_SETICON, which, reinterpret_cast<LPARAM>(made.get()));
+        // The one before is destroyed only now that the window no longer has it.
+        kept = std::move(made);
+    };
+    give(ICON_SMALL, SM_CXSMICON, small_icon_);
+    give(ICON_BIG, SM_CXICON, big_icon_);
+    if (tray_) tray_->completeIcon();
 }
 
 FrameResult Window::renderTo(UINT width, UINT height) {
