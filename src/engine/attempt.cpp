@@ -2,6 +2,7 @@
 
 #include <asio/awaitable.hpp>
 #include <asio/this_coro.hpp>
+#include <chrono>
 #include <cstdint>
 #include <expected>
 #include <filesystem>
@@ -17,6 +18,7 @@
 #include "base/time.h"
 #include "base/uuid.h"
 #include "engine/download_file.h"
+#include "engine/hooks.h"
 #include "engine/http_thread.h"
 #include "engine/part_plan.h"
 #include "engine/response.h"
@@ -25,6 +27,7 @@
 #include "model/settings.h"
 #include "model/task.h"
 #include "model/task_edit.h"
+#include "script/events.h"
 
 namespace dwso {
 namespace {
@@ -59,6 +62,19 @@ std::string wantedName(DownloadTask& task, const ServerInfo& head, const Request
         }
     }
     return sanitizeFilename(task.filename);
+}
+
+// A script that fails to rename or move leaves the download as completed as it was, so this is all that happens.
+void reportScriptFailure(TaskAccess& access, Uuid id, LogLevel level, const std::string& message) {
+    addLog(access.task(id), LogLevel::Warn, message, now());
+    access.report(level, std::format("download {}: {}", id.text(), message));
+}
+
+// The record follows the file that a script has put elsewhere. That file is complete, and the task gives up its claim
+// on it: an attempt that comes after a crash then takes a new file and does not write into this one.
+void followFile(DownloadTask& task, const std::filesystem::path& file) {
+    task.filename = pathText(file.filename());
+    task.filename_settled = false;
 }
 
 // The record gets what describes the bytes that the file is about to hold.
@@ -106,13 +122,19 @@ asio::awaitable<AttemptResult> DownloadAttempts::run(Uuid id, TaskAccess& access
 asio::awaitable<AttemptResult> DownloadAttempts::transfer(Uuid id, TaskAccess& access,
                                                           const std::filesystem::path& directory) {
     const std::string url = access.task(id).url;
-    const auto headers = requestHeaders(access.task(id), access.config());
-    if (!headers) co_return AttemptResult{.error = headers.error().message};
+    auto asked = requestHeaders(access.task(id), access.config());
+    if (!asked) co_return AttemptResult{.error = asked.error().message};
+    std::vector<Header> headers = std::move(*asked);
 
     // Always of the URL of the task, so that a redirect target that has expired since is not used again.
-    const RequestResult head = co_await requests_.head(url, *headers);
+    RequestResult head = co_await requests_.head(url, headers);
     if (access.stopping(id)) co_return AttemptResult{};
     if (head.http.end != HttpEnd::Answered) co_return AttemptResult{.error = head.http.error};
+
+    if (head.http.status == 401 || head.http.status == 407) {
+        access.task(id).last_status_code = static_cast<uint16_t>(head.http.status);
+        if (auto failed = co_await logIn(id, access, url, headers, head)) co_return std::move(*failed);
+    }
 
     const long status = head.http.status;
     // A refused HEAD says nothing about the resource: its length and validators would be those of an error page.
@@ -126,9 +148,23 @@ asio::awaitable<AttemptResult> DownloadAttempts::transfer(Uuid id, TaskAccess& a
         addLog(task, LogLevel::Info, std::format("Server info: size={}, resume={}", size, info.resume_supported),
                now());
     }
-    if (status == 401 || status == 407) {
-        co_return AttemptResult{
-                .error = std::format("Authentication required (HTTP {}) but scripting is disabled", status)};
+    if (hooks_) {
+        if (auto switches = scriptSwitches(access.config(), access.task(id).folder_id)) {
+            // Also of a HEAD that was refused, whose length and validators are not used otherwise.
+            ServerInfo answered = readResponse(status, head.http.headers);
+            const auto answer = co_await hooks_->headersReceived({.url = url,
+                                                                  .status = status,
+                                                                  .headers = std::move(answered.headers),
+                                                                  .content_length = answered.size,
+                                                                  .etag = std::move(answered.etag),
+                                                                  .last_modified = std::move(answered.last_modified),
+                                                                  .content_type = std::move(answered.content_type)},
+                                                                 std::move(*switches));
+            if (!answer || access.stopping(id)) co_return AttemptResult{};
+            if (answer->handlers > 0) {
+                addLog(access.task(id), LogLevel::Info, "headersReceived hook executed", now());
+            }
+        }
     }
 
     std::optional<uint64_t> file_size;
@@ -196,9 +232,13 @@ asio::awaitable<AttemptResult> DownloadAttempts::transfer(Uuid id, TaskAccess& a
                                   acceptBody(access.task(id), readResponse(code, response), action, offset);
                               },
                       .on_progress = [&access, id](uint64_t size) { access.progress(id, size); }};
-    const RequestResult got = co_await requests_.get(url, *headers, file, plan, std::move(events));
+    const RequestResult got = co_await requests_.get(url, headers, file, plan, std::move(events));
     // The error is empty for a transfer that was cancelled.
-    if (got.http.end != HttpEnd::Answered) co_return AttemptResult{.error = got.http.error};
+    if (got.http.end != HttpEnd::Answered) {
+        AttemptResult failed{.error = got.http.error};
+        if (got.refused) failed.status = got.http.status;
+        co_return failed;
+    }
 
     // Nothing undoes a complete file, so a stop is not looked at any more.
     if (got.http.file_size != access.task(id).downloaded) access.progress(id, got.http.file_size);
@@ -207,7 +247,122 @@ asio::awaitable<AttemptResult> DownloadAttempts::transfer(Uuid id, TaskAccess& a
         // The download is complete also when the time cannot be set.
         static_cast<void>(co_await files_.run([file, time = *modified] { return setModifiedTime(file, time); }));
     }
+    co_await completed(id, access, url, directory, got.http.file_size);
     co_return AttemptResult{.complete = true};
+}
+
+asio::awaitable<std::optional<AttemptResult>> DownloadAttempts::logIn(Uuid id, TaskAccess& access,
+                                                                      const std::string& url,
+                                                                      std::vector<Header>& headers,
+                                                                      RequestResult& head) {
+    const long status = head.http.status;
+    const auto refused = [status](std::string error) {
+        return AttemptResult{.error = std::move(error), .status = status};
+    };
+    std::optional<ScriptSwitches> switches;
+    if (hooks_) switches = scriptSwitches(access.config(), access.task(id).folder_id);
+    if (!switches) {
+        co_return refused(std::format("Authentication required (HTTP {}) but scripting is disabled", status));
+    }
+
+    std::optional<std::string> realm = readResponse(status, head.http.headers).auth_realm;
+    addLog(access.task(id), LogLevel::Info,
+           std::format("Authentication required (HTTP {}): realm={}", status, realm.value_or("unknown")), now());
+    // What the task or its URL has as a login is not shown to the script here.
+    const auto answer = co_await hooks_->authRequired({.url = url, .realm = std::move(realm)}, std::move(*switches));
+    if (!answer || access.stopping(id)) co_return AttemptResult{};
+    const AuthRequiredEvent& login = answer->event;
+    if (!login.username || !login.password) {
+        co_return refused(std::format("Authentication required (HTTP {}) but no credentials provided", status));
+    }
+    addLog(access.task(id), LogLevel::Info, "Authentication credentials provided by script", now());
+
+    auto with_login =
+            requestHeaders(access.task(id), access.config(), basicAuthorization(*login.username, *login.password));
+    if (!with_login) co_return AttemptResult{.error = with_login.error().message};
+    headers = std::move(*with_login);
+    head = co_await requests_.head(url, headers);
+    if (access.stopping(id)) co_return AttemptResult{};
+    if (head.http.end != HttpEnd::Answered) co_return AttemptResult{.error = head.http.error};
+    if (head.http.status == 401 || head.http.status == 407) {
+        access.task(id).last_status_code = static_cast<uint16_t>(head.http.status);
+        co_return AttemptResult{.error = "Authentication failed: Invalid credentials", .status = head.http.status};
+    }
+    addLog(access.task(id), LogLevel::Info, "Authentication successful", now());
+    co_return std::nullopt;
+}
+
+asio::awaitable<void> DownloadAttempts::completed(Uuid id, TaskAccess& access, const std::string& url,
+                                                  const std::filesystem::path& directory, uint64_t size) {
+    if (!hooks_) co_return;
+    std::optional<ScriptSwitches> switches = scriptSwitches(access.config(), access.task(id).folder_id);
+    if (!switches) co_return;
+
+    std::filesystem::path file;
+    CompletedEvent event{.url = url, .save_path = pathText(directory), .size = size};
+    {
+        const DownloadTask& task = access.task(id);
+        file = directory / pathFromText(task.filename);
+        event.filename = task.filename;
+        if (task.started_at) {
+            const auto took = std::chrono::floor<std::chrono::milliseconds>(now() - *task.started_at);
+            event.duration = std::chrono::duration<double>(took).count();
+        }
+    }
+    // Not given up for a stop, because the file is complete.
+    const HookAnswer<CompletedEvent> answer = co_await hooks_->completed(std::move(event), std::move(*switches));
+
+    if (const std::optional<std::string>& name = answer.event.new_filename) {
+        if (access.task(id).user_filename) {
+            addLog(access.task(id), LogLevel::Info,
+                   std::format("Script newFilename '{}' ignored: file name chosen by user", *name), now());
+        } else if (name->find_first_not_of(" .") == std::string::npos) {
+            // sanitizeFilename would make `_` of it.
+            addLog(access.task(id), LogLevel::Warn, std::format("Script newFilename '{}' rejected (empty)", *name),
+                   now());
+        } else {
+            const auto renamed = co_await files_.run([file, wanted = sanitizeFilename(*name), time = now(),
+                                                      reserved = access.reservedNames(id, directory)] {
+                return renameDownload(file, wanted, time, reserved);
+            });
+            if (!renamed) {
+                reportScriptFailure(access, id, LogLevel::Error,
+                                    std::format("Script newFilename '{}' failed: {}", *name, renamed.error().message));
+            } else if (renamed->native() != file.native()) {
+                file = *renamed;
+                DownloadTask& task = access.task(id);
+                followFile(task, file);
+                addLog(task, LogLevel::Info, "File renamed by script", now());
+            }
+        }
+    }
+
+    if (const std::optional<std::string>& target = answer.event.move_to_path) {
+        const auto rejected = [&](const std::string& reason) {
+            reportScriptFailure(access, id, LogLevel::Warn,
+                                std::format("Script moveToPath '{}' rejected: {}", *target, reason));
+        };
+        const auto wanted = moveTarget(file, *target);
+        if (!wanted) {
+            rejected(wanted.error().message);
+        } else {
+            const auto moved = co_await files_.run(
+                    [file, into = *wanted, time = now(), reserved = access.reservedNames(id, *wanted)] {
+                        return moveIntoDirectory(file, into, time, reserved);
+                    });
+            if (!moved) {
+                rejected(moved.error().message);
+            } else if (moved->native() != file.native()) {
+                file = *moved;
+                DownloadTask& task = access.task(id);
+                followFile(task, file);
+                task.save_path = pathText(file.parent_path());
+                addLog(task, LogLevel::Info, "File moved by script", now());
+            }
+        }
+    }
+
+    if (answer.handlers > 0) addLog(access.task(id), LogLevel::Info, "completed hook executed", now());
 }
 
 asio::awaitable<void> DownloadAttempts::leaveFile(Uuid id, TaskAccess& access, const std::filesystem::path& directory) {

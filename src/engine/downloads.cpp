@@ -663,6 +663,11 @@ void Downloads::Access::requestSave() {
     owner_.emit({.kind = DownloadEvent::Kind::Changed});
 }
 
+void Downloads::Access::report(LogLevel level, std::string message) {
+    owner_.thread_.check();
+    owner_.report(level, std::move(message));
+}
+
 void Downloads::Access::progress(Uuid id, uint64_t downloaded) {
     owner_.thread_.check();
     Run& run = owner_.runs_.at(id);

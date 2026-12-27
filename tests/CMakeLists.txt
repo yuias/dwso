@@ -171,6 +171,7 @@ dwso_configure_target(dwso_ui_tests)
 catch_discover_tests(dwso_ui_tests)
 
 add_executable(dwso_engine_tests
+    engine/attempt_hooks_test.cpp
     engine/attempt_test.cpp
     engine/download_file_test.cpp
     engine/downloads_commands_test.cpp

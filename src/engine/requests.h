@@ -45,6 +45,8 @@ struct RequestResult {
     HttpResult http{};  // of the last exchange
     std::string url{};  // that was asked last, without user and password
     bool redirected = false;
+    // Of a GET: the answer was there and its body was refused, so that its status is why the request failed.
+    bool refused = false;
 };
 
 // Used on the engine thread. It must outlive the coroutines that it returns.

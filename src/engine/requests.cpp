@@ -128,6 +128,7 @@ asio::awaitable<RequestResult> Requests::get(std::string url, std::vector<Header
 
     HttpResult& http = result.http;
     if (http.end == HttpEnd::Answered && http.body == BodyAction::Refuse) {
+        result.refused = true;
         http.end = HttpEnd::Failed;
         http.error = statusText(http.status);
         if (http.status == 401 || http.status == 407) {

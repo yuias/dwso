@@ -60,6 +60,8 @@ public:
     // The size of the file so far. Before the first call of an attempt, `downloaded` of the record is what the file
     // had before the attempt, which is where the speed is counted from.
     virtual void progress(Uuid id, uint64_t downloaded) = 0;
+    // A line of the application log.
+    virtual void report(LogLevel level, std::string message) = 0;
 };
 
 class Attempts {
@@ -312,6 +314,7 @@ private:
         std::vector<std::string> reservedNames(Uuid id, const std::filesystem::path& directory) const override;
         void requestSave() override;
         void progress(Uuid id, uint64_t downloaded) override;
+        void report(LogLevel level, std::string message) override;
 
     private:
         Downloads& owner_;
