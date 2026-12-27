@@ -3,6 +3,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <map>
 #include <memory>
 #include <optional>
 #include <string>
@@ -66,7 +67,8 @@ struct Snapshot {
     bool skip_preview = false;
     std::optional<FocusedTask> focused{};  // the only one with its log
     Gui gui{};
-    std::shared_ptr<const Translator> translator{};  // compared by pointer
+    std::map<std::string, std::vector<std::string>> keybindings{};  // as config.toml has them
+    std::shared_ptr<const Translator> translator{};                 // compared by pointer
 
     bool operator==(const Snapshot&) const = default;
 };

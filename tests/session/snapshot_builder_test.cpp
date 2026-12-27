@@ -2,7 +2,9 @@
 
 #include <catch2/catch_test_macros.hpp>
 #include <chrono>
+#include <map>
 #include <string>
+#include <vector>
 
 #include "base/file.h"
 #include "base/time.h"
@@ -97,6 +99,15 @@ TEST_CASE("only the focused download is copied, with its log and the directory o
     CHECK(snapshot.focused->directory.starts_with(folder));
     CHECK(counts.builds == 1);
     CHECK(counts.task_copies == 1);
+}
+
+TEST_CASE("a snapshot has the keybindings of the configuration") {
+    Fixture fixture({.configure = [](Config& config) { config.keybindings = {{"quit", {"x"}}, {"undo", {}}}; }});
+    BuildCounts counts;
+
+    const Snapshot snapshot = buildSnapshot(*fixture.downloads, {}, counts);
+
+    CHECK(snapshot.keybindings == std::map<std::string, std::vector<std::string>>{{"quit", {"x"}}, {"undo", {}}});
 }
 
 }  // namespace

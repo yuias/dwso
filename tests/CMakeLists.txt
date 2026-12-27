@@ -201,6 +201,13 @@ target_link_libraries(dwso_front_tests PRIVATE dwso_front Catch2::Catch2WithMain
 dwso_configure_target(dwso_front_tests)
 catch_discover_tests(dwso_front_tests)
 
+add_executable(dwso_tui_tests
+    tui/keys_test.cpp
+)
+target_link_libraries(dwso_tui_tests PRIVATE dwso_tui Catch2::Catch2WithMain)
+dwso_configure_target(dwso_tui_tests)
+catch_discover_tests(dwso_tui_tests)
+
 # The made-up data of the mock of the window.
 add_library(dwso_mock_data STATIC support/mock_data.cpp)
 target_include_directories(dwso_mock_data PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")

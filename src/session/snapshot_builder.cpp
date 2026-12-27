@@ -66,6 +66,7 @@ Snapshot buildSnapshot(const Downloads& downloads, const SnapshotInput& input, B
                       .undo_batches = input.undo_batches,
                       .skip_preview = config.general.skip_download_preview,
                       .gui = config.gui,
+                      .keybindings = config.keybindings,
                       .translator = input.translator};
 
     for (const auto& [id, folder] : config.folders) {
