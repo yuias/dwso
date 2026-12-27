@@ -9,6 +9,7 @@
 #include <string>
 #include <string_view>
 #include <utility>
+#include <vector>
 
 #include "base/error.h"
 #include "base/time.h"
@@ -26,9 +27,13 @@ struct FileError {
     std::string message;
 };
 
-// The bytes of the file. Others may replace or delete the file while it is read. While another process replaces a
-// file, it can be missing for a moment, so a missing file is looked for a few more times, some milliseconds apart.
-std::expected<std::string, FileError> readFile(const std::filesystem::path& path);
+// The bytes of the file from `offset` on, none when it is not longer than that. Others may replace or delete the file
+// while it is read. While another process replaces a file, it can be missing for a moment, so a missing file is looked
+// for a few more times, some milliseconds apart.
+std::expected<std::string, FileError> readFile(const std::filesystem::path& path, uint64_t offset = 0);
+
+// The names of the files in the directory, without those of its directories, in no particular order.
+std::expected<std::vector<std::filesystem::path>, FileError> fileNames(const std::filesystem::path& directory);
 
 // Replaces the content of the file so that a crash leaves either the old or the new content: the data goes to a
 // temporary file in the same directory, which is flushed to the disk and renamed over the target. The directory must
@@ -68,6 +73,31 @@ std::expected<void, Error> setModifiedTime(const std::filesystem::path& path, Ti
 // Appends the line and a line feed with one write, creating the file if it is missing, and flushes it to the disk.
 std::expected<void, Error> appendLine(const std::filesystem::path& path, std::string_view line);
 
+// Closes the handle of a file, which the classes below own.
+struct FileCloser {
+    void operator()(void* handle) const;
+};
+
+// A file that data is added to at its end, by several processes at once. It stays open, and others may read, write,
+// rename and delete it meanwhile.
+class AppendFile {
+public:
+    // The file is created if it is missing. Its directory must exist.
+    static std::expected<AppendFile, Error> open(const std::filesystem::path& path);
+
+    // One write, so that it is not mixed with that of another writer. What it does not write is not written again. The
+    // data is not flushed to the disk.
+    std::expected<void, Error> append(std::string_view data);
+
+private:
+    using Handle = std::unique_ptr<void, FileCloser>;
+
+    AppendFile(Handle handle, std::filesystem::path path) : handle_(std::move(handle)), path_(std::move(path)) {}
+
+    Handle handle_;
+    std::filesystem::path path_;
+};
+
 // A file that is being written, without a buffer of its own. It has one writer: while it is open, the system refuses
 // to open the file for writing again, here and in another program, and open() fails when another has it open for
 // writing. Others may read, rename and delete it meanwhile.
@@ -81,10 +111,7 @@ public:
     std::expected<void, Error> close();
 
 private:
-    struct Closer {
-        void operator()(void* handle) const;
-    };
-    using Handle = std::unique_ptr<void, Closer>;
+    using Handle = std::unique_ptr<void, FileCloser>;
 
     OutputFile(Handle handle, std::filesystem::path path) : handle_(std::move(handle)), path_(std::move(path)) {}
 

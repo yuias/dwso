@@ -143,7 +143,7 @@ std::filesystem::path pathFromText(std::string_view text) {
     return std::wstring(wide.begin(), wide.end());
 }
 
-std::expected<std::string, FileError> readFile(const std::filesystem::path& path) {
+std::expected<std::string, FileError> readFile(const std::filesystem::path& path, uint64_t offset) {
     const auto read_failure = [&path](const std::error_code& code) {
         return std::unexpected(
                 FileError{isNotFound(code), std::format("read {}: {}", pathText(path), errorText(code))});
@@ -161,6 +161,11 @@ std::expected<std::string, FileError> readFile(const std::filesystem::path& path
         std::this_thread::sleep_for(kRetryPause);
     }
 
+    if (offset > 0) {
+        const LARGE_INTEGER position{.QuadPart = static_cast<LONGLONG>(offset)};
+        if (!SetFilePointerEx(file.get(), position, nullptr, FILE_BEGIN)) return read_failure(lastError());
+    }
+
     std::string content;
     std::array<char, 16384> buffer{};
     while (true) {
@@ -171,6 +176,25 @@ std::expected<std::string, FileError> readFile(const std::filesystem::path& path
         if (count == 0) return content;
         content.append(buffer.data(), count);
     }
+}
+
+std::expected<std::vector<std::filesystem::path>, FileError> fileNames(const std::filesystem::path& directory) {
+    const auto list_failure = [&directory](const std::error_code& code) {
+        return std::unexpected(
+                FileError{isNotFound(code), std::format("list {}: {}", pathText(directory), errorText(code))});
+    };
+
+    WIN32_FIND_DATAW entry{};
+    const HANDLE found = FindFirstFileW((longPath(directory) + LR"(\*)").c_str(), &entry);
+    if (found == INVALID_HANDLE_VALUE) return list_failure(lastError());
+    const std::unique_ptr<void, decltype(&FindClose)> search(found, &FindClose);
+
+    std::vector<std::filesystem::path> names;
+    do {
+        if ((entry.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) == 0) names.emplace_back(entry.cFileName);
+    } while (FindNextFileW(search.get(), &entry));
+    if (GetLastError() != ERROR_NO_MORE_FILES) return list_failure(lastError());
+    return names;
 }
 
 std::expected<void, Error> writeAtomic(const std::filesystem::path& path, std::string_view data) {
@@ -291,7 +315,23 @@ std::expected<void, Error> appendLine(const std::filesystem::path& path, std::st
     return {};
 }
 
-void OutputFile::Closer::operator()(void* handle) const { CloseHandle(handle); }
+void FileCloser::operator()(void* handle) const { CloseHandle(handle); }
+
+std::expected<AppendFile, Error> AppendFile::open(const std::filesystem::path& path) {
+    // Without the right to write anywhere but at the end.
+    FileHandle opened = openFile(longPath(path), FILE_APPEND_DATA, OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL);
+    if (!opened) return failure("open", path, lastError());
+    return AppendFile(Handle(opened.release()), path);
+}
+
+std::expected<void, Error> AppendFile::append(std::string_view data) {
+    DWORD written = 0;
+    if (!WriteFile(handle_.get(), data.data(), static_cast<DWORD>(data.size()), &written, nullptr)) {
+        return writeFailure(path_, lastError());
+    }
+    if (written != data.size()) return writeFailure(path_, {ERROR_WRITE_FAULT, std::system_category()});
+    return {};
+}
 
 std::expected<OutputFile, Error> OutputFile::open(const std::filesystem::path& path, uint64_t offset) {
     // Without write sharing, so that the system refuses a second writer. That happens before the file is emptied.

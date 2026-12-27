@@ -5,6 +5,7 @@
 #include <catch2/catch_test_macros.hpp>
 #include <chrono>
 #include <format>
+#include <string>
 #include <string_view>
 
 namespace dwso {
@@ -136,6 +137,7 @@ TEST_CASE("The local date is the one that Windows gives") {
                     std::chrono::year(local.wYear) / std::chrono::month(local.wMonth) / std::chrono::day(local.wDay);
             CHECK(localDate(time) == expected);
             CHECK(windowsLocalDate(time) == expected);
+            CHECK(std::chrono::floor<std::chrono::days>(time + localOffset(time)) == std::chrono::sys_days(expected));
         }
     }
 }
@@ -155,8 +157,12 @@ TEST_CASE("A time is written in the local time that Windows gives") {
                              .wMilliseconds = 0};
         SYSTEMTIME local{};
         REQUIRE(SystemTimeToTzSpecificLocalTimeEx(nullptr, &utc, &local));
-        CHECK(localTimeText(time) == std::format("{:04}-{:02}-{:02} {:02}:{:02}:{:02}", local.wYear, local.wMonth,
-                                                 local.wDay, local.wHour, local.wMinute, local.wSecond));
+        const std::string expected = std::format("{:04}-{:02}-{:02}T{:02}:{:02}:{:02}", local.wYear, local.wMonth,
+                                                 local.wDay, local.wHour, local.wMinute, local.wSecond);
+        CHECK(formatTimestamp(time + localOffset(time)) == expected + "Z");
+        std::string shown = expected;
+        shown[10] = ' ';
+        CHECK(localTimeText(time) == shown);
     }
 }
 

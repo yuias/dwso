@@ -4,6 +4,7 @@
 #include <share.h>
 #include <stdio.h>
 
+#include <algorithm>
 #include <array>
 #include <atomic>
 #include <catch2/catch_test_macros.hpp>
@@ -18,6 +19,7 @@
 #include <string>
 #include <system_error>
 #include <thread>
+#include <vector>
 
 #include "base/time.h"
 #include "support/temp_dir.h"
@@ -54,6 +56,50 @@ TEST_CASE("A file is written and then replaced, with its bytes unchanged") {
     const std::string large(100'000, 'x');
     REQUIRE(writeAtomic(path, large));
     CHECK(readFile(path) == large);
+}
+
+TEST_CASE("A file is read from an offset on") {
+    const testing::TempDir temp;
+    const std::filesystem::path path = japaneseDirectory(temp) / u8"記録";
+    REQUIRE(writeAtomic(path, "0123456789"));
+    CHECK(readFile(path, 4) == "456789");
+    CHECK(readFile(path, 10) == "");
+    CHECK(readFile(path, 11) == "");
+}
+
+TEST_CASE("The files of a directory are listed without its directories") {
+    const testing::TempDir temp;
+    const std::filesystem::path directory = japaneseDirectory(temp);
+    const auto names = [&directory] {
+        auto found = fileNames(directory);
+        REQUIRE(found);
+        std::ranges::sort(*found);
+        return *found;
+    };
+    CHECK(names().empty());
+    REQUIRE(writeAtomic(directory / u8"記録", "x"));
+    REQUIRE(writeAtomic(directory / "a", ""));
+    std::filesystem::create_directory(directory / "b");
+    CHECK(names() == std::vector<std::filesystem::path>{"a", u8"記録"});
+
+    const auto missing = fileNames(directory / "missing");
+    REQUIRE_FALSE(missing);
+    CHECK(missing.error().not_found);
+}
+
+TEST_CASE("Data is added at the end of a file, which is created when it is missing") {
+    const testing::TempDir temp;
+    const std::filesystem::path path = japaneseDirectory(temp) / u8"記録";
+    auto first = AppendFile::open(path);
+    REQUIRE(first);
+    REQUIRE(first->append("one\n"));
+    auto second = AppendFile::open(path);
+    REQUIRE(second);
+    REQUIRE(second->append("two\n"));
+    REQUIRE(first->append("three\n"));
+    CHECK(readFile(path) == "one\ntwo\nthree\n");
+    // Neither of them keeps others from deleting it.
+    CHECK(removeFile(path));
 }
 
 TEST_CASE("A target that is a directory is an error and leaves no temporary file") {

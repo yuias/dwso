@@ -42,4 +42,14 @@ std::string localTimeText(Timestamp time) {
                        local->wMinute, local->wSecond);
 }
 
+std::chrono::seconds localOffset(Timestamp time) {
+    const auto local = localTime(time);
+    if (!local) return {};
+    const std::chrono::sys_days date =
+            std::chrono::year(local->wYear) / std::chrono::month(local->wMonth) / std::chrono::day(local->wDay);
+    const std::chrono::sys_seconds shown = date + std::chrono::hours(local->wHour) +
+                                           std::chrono::minutes(local->wMinute) + std::chrono::seconds(local->wSecond);
+    return shown - std::chrono::floor<std::chrono::seconds>(time);
+}
+
 }  // namespace dwso

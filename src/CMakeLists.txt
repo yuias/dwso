@@ -1,5 +1,6 @@
 add_subdirectory(base)
 add_subdirectory(model)
+add_subdirectory(log)
 add_subdirectory(ui)
 add_subdirectory(engine)
 if(WIN32)

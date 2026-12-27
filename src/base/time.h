@@ -32,6 +32,9 @@ std::optional<std::chrono::year_month_day> windowsLocalDate(Timestamp time);
 // in UTC, as formatTimestamp writes it, when Windows cannot tell.
 std::string localTimeText(Timestamp time);
 
+// How far local time is ahead of UTC at this moment, by the same rules. 0 when Windows cannot tell.
+std::chrono::seconds localOffset(Timestamp time);
+
 }  // namespace dwso
 
 #endif  // DWSO_BASE_TIME_H_
