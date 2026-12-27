@@ -17,10 +17,12 @@ add_library(dwso_ui STATIC
     main_window.cpp
     parts.cpp
     scroll.cpp
+    selection.cpp
     text_cache.cpp
     text_field.cpp
     view_state.cpp
     view/bars.cpp
+    view/list.cpp
     view/title.cpp
     view/tree.cpp
     "${look_tokens}"

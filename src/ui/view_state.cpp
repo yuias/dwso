@@ -6,6 +6,17 @@
 
 namespace dwso {
 
+void ViewState::showFolder(const std::string& id) {
+    if (history || folder != id) selection.reset();
+    history = false;
+    folder = id;
+}
+
+void ViewState::showHistory() {
+    if (!history) selection.reset();
+    history = true;
+}
+
 std::vector<const Row*> shownRows(const Snapshot& snapshot, const ViewState& state) {
     const std::vector<Row>* rows = nullptr;
     if (state.history) {

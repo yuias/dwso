@@ -197,10 +197,12 @@ add_executable(dwso_ui_tests
     ui/bars_test.cpp
     ui/frame_test.cpp
     ui/layout_test.cpp
+    ui/list_test.cpp
     ui/look_test.cpp
     ui/main_window_test.cpp
     ui/parts_test.cpp
     ui/scroll_test.cpp
+    ui/selection_test.cpp
     ui/text_cache_test.cpp
     ui/text_field_test.cpp
     ui/tree_test.cpp

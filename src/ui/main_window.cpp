@@ -11,6 +11,7 @@
 #include "ui/parts.h"
 #include "ui/text_field.h"
 #include "ui/view/bars.h"
+#include "ui/view/list.h"
 #include "ui/view/title.h"
 #include "ui/view/tree.h"
 
@@ -26,6 +27,11 @@ constexpr float kCursorHeight = 20;
 
 MainWindow::MainWindow(WindowHost& host, bool system_dark)
     : host_(host), system_dark_(system_dark), text_(host.textSystem()), state_(host) {
+    // Rows that the search hides leave the selection.
+    state_.search.setOnChange([this] {
+        reconcileSelection();
+        reportFocus();
+    });
     makeCurrentLook(false);
 }
 
@@ -54,9 +60,25 @@ void MainWindow::takeSnapshot(std::shared_ptr<const Snapshot> snapshot) {
     const std::vector<FolderEntry>& folders = snapshot_->folders;
     if (!folders.empty() && std::ranges::find(folders, state_.folder, &FolderEntry::id) == folders.end()) {
         const auto preferred = std::ranges::find_if(folders, &FolderEntry::is_default);
-        state_.folder = preferred == folders.end() ? folders.front().id : preferred->id;
-        host_.send(intent::SelectFolder{.folder = state_.folder});
+        const std::string& next = preferred == folders.end() ? folders.front().id : preferred->id;
+        // History stays; only what is added from outside goes elsewhere.
+        if (state_.history) {
+            state_.folder = next;
+        } else {
+            state_.showFolder(next);
+        }
+        host_.send(intent::SelectFolder{.folder = next});
     }
+    reconcileSelection();
+    reportFocus();
+}
+
+void MainWindow::reconcileSelection() {
+    if (snapshot_) state_.selection.reconcile(shownIds(*snapshot_, state_));
+}
+
+void MainWindow::reportFocus() {
+    if (const auto focus = state_.selection.takeFocusChange()) host_.send(intent::Focus{.id = *focus});
 }
 
 void MainWindow::makeCurrentLook(bool fonts_changed) {
@@ -120,11 +142,11 @@ void MainWindow::draw(Canvas& canvas, Rect window) {
                          .width = regions_.toolbar.width,
                          .height = look_.sizes.hairline},
                         p.line);
-        canvas.fillRect(regions_.list, p.field);
         if (regions_.details) canvas.fillRect(*regions_.details, p.surface);
         if (regions_.log) canvas.fillRect(*regions_.log, p.field);
 
         drawTree(frame, regions_.tree, state_);
+        drawList(frame, regions_.list, state_);
         if (state_.drop && !state_.drop->on_row) parts::dropOutline(frame, regions_.list);
         drawSummary(frame, regions_.summary, state_);
         drawStatus(frame, regions_.status_bar, state_);
@@ -246,7 +268,13 @@ void MainWindow::pointerDown(Button button, const PointerEvent& event) {
             }
         }
     }
-    if (button != Button::Left) return;
+    if (button == Button::Right) {
+        right_pressed_.reset();
+        if (element != nullptr) right_pressed_ = element->id;
+        return;
+    }
+    shift_ = event.shift;
+    ctrl_ = event.ctrl;
 
     pointer_.press(elements_, at);
     if (element == nullptr) return;
@@ -268,6 +296,11 @@ void MainWindow::startDrag(const Element& element, Point at) {
         }
         return;
     }
+    if (element.id.kind == "column") {
+        const auto column = static_cast<size_t>(element.id.key.front() - '0');
+        drag_ = Drag{.id = element.id, .grip = at.x, .width = state_.column_widths[column]};
+        return;
+    }
     // Where the line was taken, so that it does not jump to the pointer.
     float grip = 0;
     if (element.id.key == "tree") {
@@ -285,6 +318,9 @@ void MainWindow::drag(Point at) {
     if (const std::optional<ScrollBarOf> of = scrollOfBar(scrolls_, drag_->id)) {
         const float start = (of->axis == ScrollAxis::X ? at.x : at.y) - drag_->grip;
         dragThumb(*of->area, of->axis, start, look_.sizes.scrollbar_width);
+    } else if (drag_->id.kind == "column") {
+        const auto column = static_cast<size_t>(drag_->id.key.front() - '0');
+        dragColumn(state_, column, drag_->width + at.x - drag_->grip);
     } else if (drag_->id.key == "tree") {
         state_.panes.tree_width = at.x - drag_->grip - regions_.tree.x;
     } else if (drag_->id.key == "lower" && regions_.lower) {
@@ -298,21 +334,32 @@ void MainWindow::drag(Point at) {
 
 void MainWindow::pointerUp(Button button, Point at) {
     host_.requestRedraw();
-    if (button != Button::Left) return;
+    if (button == Button::Right) {
+        const Element* const element = elementAt(elements_, at);
+        if (snapshot_ && element != nullptr && right_pressed_ == element->id) {
+            onListRight(element->id, state_, *snapshot_);
+            reportFocus();
+        }
+        right_pressed_.reset();
+        return;
+    }
     drag_.reset();
     if (field_ != nullptr) field_->pointerUp();
     const std::optional<ElementId> clicked = pointer_.release(elements_, at);
     if (!clicked || !snapshot_) return;
 
     onTree(*clicked, state_, *snapshot_, host_);
+    onList(*clicked, state_, *snapshot_, shift_, ctrl_);
     onStatus(*clicked, state_, host_);
     // The search field is only shown in History.
     if (!state_.history && field_ == &state_.search) focusField(nullptr);
     if (!state_.history && pane_ == Pane::Search) pane_ = Pane::List;
+    reportFocus();
 }
 
 void MainWindow::captureLost() {
     pointer_.cancel();
+    right_pressed_.reset();
     drag_.reset();
     tooltip_.reset();
     if (field_ != nullptr) field_->pointerUp();

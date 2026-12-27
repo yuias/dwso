@@ -7,6 +7,7 @@
 #include <span>
 #include <vector>
 
+#include "base/uuid.h"
 #include "contract/event.h"
 #include "contract/snapshot.h"
 #include "ui/frame.h"
@@ -59,7 +60,8 @@ private:
     // A splitter or a thumb that is held, with what its new place is computed from.
     struct Drag {
         ElementId id;
-        float grip = 0;  // from where the pointer is to the edge that it moves
+        float grip = 0;   // from the edge that it moves to the pointer; of a column, where the pointer was
+        float width = 0;  // of a column, when it was taken
     };
 
     struct Tooltip {
@@ -74,6 +76,10 @@ private:
     // Raises the heights that hold a line of text to the line of the installed fonts.
     void fitLines();
     void takeSnapshot(std::shared_ptr<const Snapshot> snapshot);
+    // Takes the rows that are no longer shown out of the selection.
+    void reconcileSelection();
+    // Tells the core which row has the focus, when that changed.
+    void reportFocus();
     void focusField(TextField* field);
     void moveFocus(bool back);
     void startDrag(const Element& element, Point at);
@@ -99,6 +105,9 @@ private:
     std::vector<ScrollArea> scrolls_;
 
     Pointer pointer_;
+    std::optional<ElementId> right_pressed_;  // what the right button was pressed on
+    bool shift_ = false;                      // held when the left button was pressed
+    bool ctrl_ = false;
     std::optional<Point> pointer_at_;  // nothing while the pointer is outside the window
     std::optional<Drag> drag_;
     std::optional<Tooltip> tooltip_;

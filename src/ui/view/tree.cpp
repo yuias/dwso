@@ -107,14 +107,13 @@ void drawTree(Frame& frame, const Rect& area, ViewState& state) {
 
 void onTree(const ElementId& id, ViewState& state, const Snapshot& snapshot, WindowHost& host) {
     if (id.kind == "history") {
-        state.history = true;
+        state.showHistory();
         return;
     }
     if (id.kind != "folder" || (!state.history && state.folder == id.key)) return;
     // The snapshot can have changed since the frame that was clicked.
     if (std::ranges::find(snapshot.folders, id.key, &FolderEntry::id) == snapshot.folders.end()) return;
-    state.history = false;
-    state.folder = id.key;
+    state.showFolder(id.key);
     host.send(intent::SelectFolder{.folder = id.key});
 }
 
