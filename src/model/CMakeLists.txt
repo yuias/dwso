@@ -3,6 +3,7 @@ add_library(dwso_model STATIC
     config.cpp
     config_file.cpp
     message_json.cpp
+    naming.cpp
     pipe_name.cpp
     queue_file.cpp
 )

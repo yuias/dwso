@@ -42,6 +42,10 @@ struct ConfigDirLookup {
 // separator.
 std::expected<std::filesystem::path, Error> cleanAbsolutePath(const std::filesystem::path& path);
 
+// Whether two paths have the same parts: `/` equals `\`, trailing and repeated separators do
+// not count, and `.` counts only at the start of a relative path. Case counts, except that of a drive letter.
+bool samePath(const std::filesystem::path& left, const std::filesystem::path& right);
+
 // The first of: `override_dir`; `environment` if it is an existing directory; `config` beside the program;
 // `.config/dwso` in the home; `dwso` in the user's configuration directory; and `.config/dwso` in the home, when there
 // is none. The directory is created.

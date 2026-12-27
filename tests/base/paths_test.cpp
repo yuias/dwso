@@ -1,6 +1,7 @@
 #include "base/paths.h"
 
 #include <catch2/catch_test_macros.hpp>
+#include <cwctype>
 #include <filesystem>
 #include <fstream>
 #include <string>
@@ -144,6 +145,35 @@ TEST_CASE("A config directory with a long path is created and found") {
     REQUIRE(found);
     CHECK(found->path().native() == deep.native());
     CHECK_FALSE(fs::exists(temp.path() / "home"));
+}
+
+TEST_CASE("Paths are compared by their parts") {
+    const auto same = [](const std::wstring& left, const std::wstring& right) {
+        return samePath(fs::path(left), fs::path(right)) && samePath(fs::path(right), fs::path(left));
+    };
+    const std::wstring drive = fs::temp_directory_path().root_name().native();  // a letter and its colon
+    REQUIRE(drive.size() == 2);
+    const std::wstring lower{static_cast<wchar_t>(std::towlower(drive[0])), L':'};
+    const std::wstring upper{static_cast<wchar_t>(std::towupper(drive[0])), L':'};
+    const std::wstring other{upper[0] == L'Z' ? L'Y' : L'Z', L':'};
+    const std::wstring path = upper + L"\\a\\b";
+
+    CHECK(same(path, upper + L"/a/b"));
+    CHECK(same(path, upper + L"\\a\\b\\"));
+    CHECK(same(path, upper + L"\\a\\\\.\\b\\."));
+    CHECK(same(path, lower + L"\\a\\b"));
+    CHECK(same(LR"(\\server\share\a)", L"//server/share/a/"));
+    CHECK(same(L"a/b", L"a/./b"));
+    CHECK(same(L"", L""));
+    CHECK_FALSE(same(path, upper + L"\\a\\B"));
+    CHECK_FALSE(same(path, upper + L"\\a"));
+    CHECK_FALSE(same(path, other + L"\\a\\b"));
+    CHECK_FALSE(same(upper + L"\\a", upper + L"a"));
+    CHECK_FALSE(same(upper + L"\\a", L"\\a"));
+    CHECK_FALSE(same(L"\\a", L"a"));
+    CHECK_FALSE(same(upper + L"\\a\\x\\..", upper + L"\\a"));
+    CHECK_FALSE(same(L"./a", L"a"));
+    CHECK_FALSE(same(L"", L"."));
 }
 
 TEST_CASE("The files are in the config directory") {

@@ -137,6 +137,11 @@ std::string pathText(const std::filesystem::path& path) {
     return toUtf8(std::u16string(native.begin(), native.end()));
 }
 
+std::filesystem::path pathFromText(std::string_view text) {
+    const std::u16string wide = toUtf16(text);
+    return std::wstring(wide.begin(), wide.end());
+}
+
 std::expected<std::string, FileError> readFile(const std::filesystem::path& path) {
     const auto read_failure = [&path](const std::error_code& code) {
         return std::unexpected(

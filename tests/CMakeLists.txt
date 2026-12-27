@@ -22,6 +22,7 @@ add_executable(dwso_model_tests
     model/config_file_test.cpp
     model/config_test.cpp
     model/message_json_test.cpp
+    model/naming_test.cpp
     model/pipe_name_test.cpp
     model/queue_file_test.cpp
 )
@@ -83,7 +84,12 @@ target_link_libraries(dwso_ui_tests PRIVATE dwso_ui Catch2::Catch2WithMain)
 dwso_configure_target(dwso_ui_tests)
 catch_discover_tests(dwso_ui_tests)
 
-add_executable(dwso_engine_tests engine/http_thread_test.cpp engine/task_runner_test.cpp engine/test_server.cpp)
+add_executable(dwso_engine_tests
+    engine/download_file_test.cpp
+    engine/http_thread_test.cpp
+    engine/task_runner_test.cpp
+    engine/test_server.cpp
+)
 target_include_directories(dwso_engine_tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
 target_link_libraries(dwso_engine_tests PRIVATE dwso_engine CURL::libcurl Catch2::Catch2WithMain)
 dwso_configure_target(dwso_engine_tests)

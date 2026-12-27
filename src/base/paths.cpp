@@ -9,6 +9,7 @@
 #include <string>
 #include <string_view>
 #include <system_error>
+#include <utility>
 #include <vector>
 
 #include "base/error.h"
@@ -29,7 +30,27 @@ size_t prefixLength(std::wstring_view path) {
     return std::min<size_t>(2, path.size());  // the drive letter and its colon
 }
 
+// What samePath compares.
+std::vector<std::wstring> comparedParts(const std::filesystem::path& path) {
+    std::wstring root = path.root_name().native();
+    std::ranges::replace(root, L'/', L'\\');
+    if (root.size() == 2 && root[1] == L':' && root[0] >= L'a' && root[0] <= L'z') {
+        root[0] = static_cast<wchar_t>(root[0] - L'a' + L'A');
+    }
+    std::vector<std::wstring> parts{std::move(root), path.has_root_directory() ? L"\\" : L""};
+    for (const std::filesystem::path& element : path.relative_path()) {
+        const std::wstring& name = element.native();
+        if (name.empty() || (name == L"." && (path.has_root_directory() || parts.size() > 2))) continue;
+        parts.push_back(name);
+    }
+    return parts;
+}
+
 }  // namespace
+
+bool samePath(const std::filesystem::path& left, const std::filesystem::path& right) {
+    return comparedParts(left) == comparedParts(right);
+}
 
 std::expected<std::filesystem::path, Error> cleanAbsolutePath(const std::filesystem::path& path) {
     if (path.empty()) return std::unexpected(Error{"cannot make an empty path absolute"});

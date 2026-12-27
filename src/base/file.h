@@ -18,6 +18,9 @@ namespace dwso {
 // The path as UTF-8 for messages and keys. An unpaired surrogate becomes U+FFFD.
 std::string pathText(const std::filesystem::path& path);
 
+// The path of a UTF-8 text. An ill-formed part becomes U+FFFD.
+std::filesystem::path pathFromText(std::string_view text);
+
 struct FileError {
     bool not_found = false;
     std::string message;
