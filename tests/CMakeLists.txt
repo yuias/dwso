@@ -188,7 +188,7 @@ add_executable(dwso_contract_tests
     contract/snapshot_test.cpp
     contract/translator_test.cpp
 )
-target_link_libraries(dwso_contract_tests PRIVATE dwso_contract Catch2::Catch2WithMain)
+target_link_libraries(dwso_contract_tests PRIVATE dwso_contract tomlplusplus::tomlplusplus Catch2::Catch2WithMain)
 dwso_configure_target(dwso_contract_tests)
 catch_discover_tests(dwso_contract_tests)
 

@@ -1,3 +1,7 @@
+# The Japanese messages of dwso. To change some of them, copy their lines into locales/ja.toml in the config
+# directory and edit them there; every other message stays as it is here. That file may have no [tables], and in a
+# message {{.name}} stands for a value.
+
 # --- commands ---
 # Command response messages
 
@@ -487,3 +491,25 @@ gui-quit-note-single = "1件をダウンロード中です。終了すると停�
 gui-quit-note-multiple = "{{.count}}件をダウンロード中です。終了すると停止し、次回の起動時は一時停止の状態になります。"
 gui-tray-open = "dwso を開く"
 gui-tray-tip = "dwso: {{.count}}件をダウンロード中"
+gui-notice-clipboard-busy = "クリップボードが他のプログラムで使用中です。再試行してください"
+gui-notice-clipboard-too-large = "クリップボードのテキストが大きすぎます"
+gui-notice-folder-busy = "{{.count}}件のダウンロードが停止処理中のため、フォルダを残しました。少し待ってからもう一度削除してください"
+gui-edit-other-headers = "その他のヘッダー"
+gui-edit-path-empty = "保存先を入力してください"
+gui-referrer-by-policy = "リファラーポリシーに従う"
+gui-drawing = "描画"
+gui-drawing-software = "ソフトウェア"
+gui-drawing-gpu = "グラフィックカード"
+gui-drawing-failed = "グラフィックカードを使用できません: {{.error}}"
+gui-limit-invalid = "1以上の整数を入力してください"
+gui-limit-invalid-optional = "1以上の整数を入力するか、空欄にしてください"
+
+# --- tui ---
+# Further messages of the terminal interface
+tui-help = "ヘルプ"
+tui-help-next-pane = "次のペイン"
+tui-help-prev-pane = "前のペイン"
+tui-help-reload-config = "config.toml を再読み込み"
+tui-moves-to-history = "履歴に移動します。"
+tui-delete-all-note = "{{.count}}件を履歴に移動します。実行中のダウンロードは停止します。"
+tui-undo-key = "{{.key}} で元に戻せます。"

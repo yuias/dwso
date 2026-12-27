@@ -1,3 +1,7 @@
+# The English messages of dwso. To change some of them, copy their lines into locales/en.toml in the config
+# directory and edit them there; every other message stays as it is here. That file may have no [tables], and in a
+# message {{.name}} stands for a value.
+
 # --- commands ---
 # Command response messages
 
@@ -487,3 +491,25 @@ gui-quit-note-single = "1 download is running. It stops, and is paused at the ne
 gui-quit-note-multiple = "{{.count}} downloads are running. They stop, and are paused at the next start."
 gui-tray-open = "Open dwso"
 gui-tray-tip = "dwso: {{.count}} downloading"
+gui-notice-clipboard-busy = "The clipboard is in use by another program, try again"
+gui-notice-clipboard-too-large = "The text in the clipboard is too large"
+gui-notice-folder-busy = "The folder was kept: {{.count}} download(s) are still stopping. Delete it again in a moment"
+gui-edit-other-headers = "Other headers"
+gui-edit-path-empty = "Enter a save path"
+gui-referrer-by-policy = "From the referrer policy"
+gui-drawing = "Drawing"
+gui-drawing-software = "Software"
+gui-drawing-gpu = "Graphics card"
+gui-drawing-failed = "The graphics card cannot be used: {{.error}}"
+gui-limit-invalid = "Enter a whole number from 1."
+gui-limit-invalid-optional = "Enter a whole number from 1, or leave empty."
+
+# --- tui ---
+# Further messages of the terminal interface
+tui-help = "Help"
+tui-help-next-pane = "Next pane"
+tui-help-prev-pane = "Previous pane"
+tui-help-reload-config = "Reload config.toml"
+tui-moves-to-history = "Moves to History."
+tui-delete-all-note = "{{.count}} items move to History. Running downloads are stopped."
+tui-undo-key = "{{.key}} restores them."

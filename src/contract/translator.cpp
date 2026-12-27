@@ -28,10 +28,6 @@ constexpr unsigned char kEnglish[] = {
 constexpr unsigned char kJapanese[] = {
 #embed "../../locales/ja.toml"
 };
-// What the two files do not have: a table `[en]` and a table `[ja]`.
-constexpr unsigned char kWindow[] = {
-#embed "../../locales/window.toml"
-};
 #pragma clang diagnostic pop
 
 template <size_t N>
@@ -91,9 +87,6 @@ Translator::Translator(std::string_view language, const LocaleOverrides& overrid
     // The embedded files are part of the program; value() ends it when one cannot be read.
     addTable(parsed(textOf(kEnglish)).value(), english_).value();
     if (japanese) addTable(parsed(textOf(kJapanese)).value(), primary_).value();
-    const toml::table window = parsed(textOf(kWindow)).value();
-    addTable(*window["en"].as_table(), english_).value();
-    if (japanese) addTable(*window["ja"].as_table(), primary_).value();
 
     // After the embedded ones, so that each override wins.
     addOverride("en.toml", overrides.en, english_);
