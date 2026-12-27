@@ -627,7 +627,7 @@ DrawCall underline(float x, float width, float thickness) {
 
 std::vector<DrawCall> drawn(const TextField& field) {
     FakeCanvas canvas;
-    field.draw(canvas);
+    field.draw(canvas, makeLook(Gui{}, true));
     return canvas.calls;
 }
 
@@ -1033,6 +1033,48 @@ TEST_CASE("The selection is shown only in a focused field") {
                                         textAt("abc", kText), caretAt(30), popClip()});
     f.field.setFocused(false);
     CHECK(drawn(f.field).size() == 5);
+}
+
+TEST_CASE("A field that is aligned to the right ends its text before the right edge") {
+    Fixture f;
+    f.field.setAlignRight(true);
+    f.field.setText("12");
+    f.field.select(2, 2);
+    // 200 of room, 20 of text and 1 for the caret.
+    CHECK(f.caretLeft() == 199);
+    f.field.pointerDown(pointer(179));
+    CHECK(f.field.caret() == 0);
+}
+
+TEST_CASE("An invalid field has the error colour on its border unless it has the focus") {
+    Fixture f;
+    f.field.setInvalid(true);
+    CHECK(drawn(f.field).at(1) == stroke(kFocusLine, 2));
+    f.field.setFocused(false);
+    CHECK(drawn(f.field).at(1) == stroke(tokens::kDark.error, 1));
+}
+
+TEST_CASE("An inset leaves room for an icon at the start of a field") {
+    Fixture f;
+    f.field.setInset(20);
+    CHECK(f.caretLeft() == 20);
+    CHECK(drawn(f.field).at(2) == pushClip({kTextLeft + 20, 50, 180, 28}));
+}
+
+TEST_CASE("The style of a field is that of its text and placeholder") {
+    Fixture f;
+    f.field.setPlaceholder("search");
+    const TextStyle style{.size = 14};
+    f.field.setStyle(style);
+    const auto styleOf = [&](std::string_view text) {
+        for (const DrawCall& call : drawn(f.field)) {
+            if (call.text == text) return call.style;
+        }
+        return TextStyle{};
+    };
+    CHECK(styleOf("search") == style);
+    f.field.setText("abc");
+    CHECK(styleOf("abc") == style);
 }
 
 TEST_CASE("The look of a disabled field") {

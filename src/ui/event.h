@@ -42,7 +42,7 @@ struct Composition {
 
 enum class CompositionEnd { Complete, Cancel };
 
-enum class CursorKind { Arrow, IBeam };
+enum class CursorKind { Arrow, IBeam, ResizeHorizontal, ResizeVertical };
 
 }  // namespace dwso
 

@@ -168,6 +168,7 @@ struct DrawCall {
     std::string text{};
     const dwso::Icon* icon = nullptr;
     std::optional<Color> prefix{};  // of text with a prefix colour
+    TextStyle style{};              // of text
 
     bool operator==(const DrawCall&) const = default;
 };
@@ -205,7 +206,8 @@ public:
                          .rect = {.x = top_left.x, .y = top_left.y},
                          .color = color,
                          .text = static_cast<const FakeLayout&>(layout).text(),
-                         .prefix = prefix});
+                         .prefix = prefix,
+                         .style = static_cast<const FakeLayout&>(layout).style()});
     }
 };
 

@@ -257,6 +257,24 @@ TEST_CASE("The strong prefix of a text has its own colour") {
     CHECK(count(plain, kRedPixel, 0, kWidth) == 0);
 }
 
+TEST_CASE("The digits of the log are in the middle of their line") {
+    D2DCanvas canvas(Renderer::Software);
+    DWriteTextSystem text;
+    // Consolas has a line gap, with which its digits lie above the middle.
+    const std::unique_ptr<TextLayout> layout = text.createLayout("0", {.font = FontRole::Log, .size = 40});
+    const Picture picture = drawPicture(canvas, 96, [&] { canvas.drawText(*layout, {.x = 4, .y = 4}, kWhite); });
+    int top = static_cast<int>(kHeight);
+    int bottom = 0;
+    for (int y = 0; y < static_cast<int>(kHeight); ++y) {
+        for (int x = 0; x < static_cast<int>(kWidth); ++x) {
+            if (picture.at(x, y) == kBlackPixel) continue;
+            top = std::min(top, y);
+            bottom = std::max(bottom, y + 1);
+        }
+    }
+    CHECK(std::abs(static_cast<float>(top + bottom) / 2 - (4 + layout->height() / 2)) <= 1);
+}
+
 TEST_CASE("Text in a family that is not installed is still drawn") {
     D2DCanvas canvas(Renderer::Software);
     DWriteTextSystem text;

@@ -205,6 +205,19 @@ DWriteTextSystem::Face DWriteTextSystem::makeFace(std::wstring family, const wch
     THROW_IF_FAILED(builder->AddMappings(system.get()));
     Face face{.family = std::move(family), .fallback = nullptr};
     THROW_IF_FAILED(builder->CreateFontFallback(face.fallback.put()));
+
+    UINT32 index = 0;
+    BOOL found = FALSE;
+    THROW_IF_FAILED(collection_->FindFamilyName(face.family.c_str(), &index, &found));
+    wil::com_ptr<IDWriteFontFamily> fonts;
+    THROW_IF_FAILED(collection_->GetFontFamily(index, fonts.put()));
+    wil::com_ptr<IDWriteFont> font;
+    THROW_IF_FAILED(fonts->GetFirstMatchingFont(DWRITE_FONT_WEIGHT_NORMAL, DWRITE_FONT_STRETCH_NORMAL,
+                                                DWRITE_FONT_STYLE_NORMAL, font.put()));
+    DWRITE_FONT_METRICS metrics{};
+    font->GetMetrics(&metrics);
+    // Lining digits are about as high as capital letters.
+    face.digit_height = static_cast<float>(metrics.capHeight) / static_cast<float>(metrics.designUnitsPerEm);
     return face;
 }
 
@@ -226,7 +239,11 @@ std::unique_ptr<TextLayout> DWriteTextSystem::createLayout(std::string_view text
     DWRITE_LINE_METRICS line{};
     UINT32 line_count = 0;
     THROW_IF_FAILED(empty->GetLineMetrics(&line, 1, &line_count));
-    THROW_IF_FAILED(format->SetLineSpacing(DWRITE_LINE_SPACING_METHOD_UNIFORM, line.height, line.baseline));
+    // A font with a line gap, as Consolas has one, has its glyphs in the upper part of its line. The log has digits at
+    // the start of every line, so they are put in the middle of it.
+    const float baseline =
+            style.font == FontRole::Log ? (line.height + face.digit_height * style.size) / 2 : line.baseline;
+    THROW_IF_FAILED(format->SetLineSpacing(DWRITE_LINE_SPACING_METHOD_UNIFORM, line.height, baseline));
 
     const std::wstring wide = toWide(text);
     const auto length = static_cast<UINT32>(wide.size());

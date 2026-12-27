@@ -187,7 +187,14 @@ target_link_libraries(dwso_contract_tests PRIVATE dwso_contract Catch2::Catch2Wi
 dwso_configure_target(dwso_contract_tests)
 catch_discover_tests(dwso_contract_tests)
 
-add_executable(dwso_ui_tests ui/text_field_test.cpp)
+add_executable(dwso_ui_tests
+    ui/frame_test.cpp
+    ui/look_test.cpp
+    ui/parts_test.cpp
+    ui/scroll_test.cpp
+    ui/text_cache_test.cpp
+    ui/text_field_test.cpp
+)
 target_link_libraries(dwso_ui_tests PRIVATE dwso_ui Catch2::Catch2WithMain)
 dwso_configure_target(dwso_ui_tests)
 catch_discover_tests(dwso_ui_tests)

@@ -13,6 +13,7 @@
 #include <utility>
 
 #include "base/utf.h"
+#include "ui/look.h"
 
 namespace dwso {
 namespace {
@@ -311,7 +312,8 @@ void Window::paint() {
     // Asked before drawing: if the caret changes while the fields are drawn, the timer then fires at once.
     const std::optional<std::chrono::milliseconds> blink = focus_ != nullptr ? focus_->untilBlink() : std::nullopt;
     canvas_->beginDraw(chain_->backBuffer(), static_cast<float>(dpi_), kBackgroundColor);
-    for (const TextField& field : fields_) field.draw(*canvas_);
+    const Look look = makeLook(Gui{}, true);
+    for (const TextField& field : fields_) field.draw(*canvas_, look);
     canvas_->endDraw();
     chain_->present();
 

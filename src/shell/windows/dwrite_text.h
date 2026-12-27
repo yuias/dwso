@@ -50,7 +50,7 @@ private:
 
 // DirectWrite, with character and word boundaries from the ICU of Windows. Use it from one thread: the break iterators
 // are reused. A character that the chosen font lacks comes from Yu Gothic UI, or MS Gothic for the log, and after those
-// from the font that Windows would take. Digits have one width.
+// from the font that Windows would take. Digits have one width, and a line of the log has them in its middle.
 class DWriteTextSystem final : public TextSystem {
 public:
     DWriteTextSystem();
@@ -67,6 +67,7 @@ private:
     struct Face {
         std::wstring family;
         wil::com_ptr<IDWriteFontFallback> fallback;
+        float digit_height = 0;  // for text of size 1
     };
 
     bool installed(const std::wstring& family) const;

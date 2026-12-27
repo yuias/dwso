@@ -26,6 +26,7 @@
 #include "shell/windows/input_method.h"
 #include "shell/windows/window.h"
 #include "ui/field_host.h"
+#include "ui/look.h"
 #include "ui/text_field.h"
 
 namespace dwso {
@@ -164,11 +165,12 @@ void writeSheet(const Options& options) {
     D2DCanvas canvas(options.renderer);
     const wil::com_ptr<ID2D1Bitmap1> bitmap = canvas.createBitmap(pixels(width), pixels(height));
     canvas.beginDraw(bitmap.get(), options.dpi, kSheetColor);
+    const Look look = makeLook(Gui{}, true);
     float y = kMargin;
     for (const auto& [label, field] : rows) {
         const std::unique_ptr<TextLayout> layout = text.createLayout(label, TextStyle{});
         canvas.drawText(*layout, {.x = kMargin, .y = y + (kFieldHeight - layout->height()) / 2}, kLabelColor);
-        field.draw(canvas);
+        field.draw(canvas, look);
         y += kRowHeight;
     }
     canvas.endDraw();

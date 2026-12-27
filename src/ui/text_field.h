@@ -15,6 +15,7 @@
 #include "ui/event.h"
 #include "ui/field_host.h"
 #include "ui/geometry.h"
+#include "ui/look.h"
 #include "ui/text_layout.h"
 
 namespace dwso {
@@ -29,6 +30,14 @@ public:
     // Forgets the undo history and does not call the change callback.
     void setText(std::string_view text);
     void setPlaceholder(std::string_view text);
+    // Of the text and the placeholder. Also after a change of the fonts.
+    void setStyle(const TextStyle& style);
+    // The text ends at the right edge, as a number does.
+    void setAlignRight(bool right);
+    // The border says that the text cannot be taken.
+    void setInvalid(bool invalid);
+    // Room at the left, for an icon that the caller draws.
+    void setInset(float inset);
     void setEnabled(bool enabled);
     bool enabled() const { return enabled_; }
     void setBounds(const Rect& bounds);
@@ -62,7 +71,7 @@ public:
     // coordinates, after scrolling, and kept inside the area of the text.
     Rect compositionRect() const;
     std::optional<std::chrono::milliseconds> untilBlink() const;
-    void draw(Canvas& canvas) const;
+    void draw(Canvas& canvas, const Look& look) const;
 
 private:
     // Only consecutive edits of the same kind share an undo step. None is a step of its own.
@@ -88,6 +97,9 @@ private:
     void finishComposing(CompositionEnd how);
     std::optional<std::chrono::milliseconds> blinkInterval() const;
     float viewWidth() const;
+    // Where the area of the text begins, and where the text itself does.
+    float viewLeft() const;
+    float textLeft() const;
     // Of the displayed text.
     const TextLayout& layout() const;
     // The first grapheme boundary at or after the offset.
@@ -103,8 +115,12 @@ private:
 
     FieldHost& host_;
     std::string text_;
-    std::unique_ptr<TextLayout> placeholder_;  // null without a placeholder
-    std::optional<Composition> composition_;   // has a value while composing
+    std::string placeholder_;
+    TextStyle style_{};
+    bool align_right_ = false;
+    bool invalid_ = false;
+    float inset_ = 0;
+    std::optional<Composition> composition_;  // has a value while composing
     size_t anchor_ = 0;
     size_t caret_ = 0;
     bool enabled_ = true;
@@ -124,6 +140,7 @@ private:
 
     // Created on first use and dropped whenever the displayed text changes.
     mutable std::unique_ptr<TextLayout> layout_;
+    mutable std::unique_ptr<TextLayout> placeholder_layout_;
 };
 
 }  // namespace dwso

@@ -13,29 +13,9 @@ namespace {
 constexpr float kSidePadding = 6;
 constexpr float kCaretWidth = 1;
 constexpr size_t kMaxUndoStates = 100;
-constexpr float kRadius = 4;
-constexpr float kBorderWidth = 1;
-constexpr float kFocusWidth = 2;
 constexpr float kUnderlineWidth = 1;
 constexpr float kTargetUnderlineWidth = 2;
 constexpr float kClauseGap = 1;
-
-constexpr Color rgb(uint32_t value) {
-    return {.r = static_cast<float>((value >> 16) & 0xFF) / 255,
-            .g = static_cast<float>((value >> 8) & 0xFF) / 255,
-            .b = static_cast<float>(value & 0xFF) / 255};
-}
-
-constexpr Color kTextColor = rgb(0xE8E8E8);
-constexpr Color kPlaceholderColor = rgb(0xABABAB);
-constexpr Color kDisabledTextColor = rgb(0x7A7A7A);
-constexpr Color kBackgroundColor = rgb(0x141414);
-constexpr Color kBorderColor = rgb(0x868686);
-constexpr Color kDisabledBorderColor = rgb(0x2B2B2B);
-constexpr Color kHoverBorderColor = rgb(0xABABAB);
-constexpr Color kHoverTint{.r = 1, .g = 1, .b = 1, .a = 0.07F};
-constexpr Color kFocusColor = rgb(0x64A1EE);
-constexpr Color kSelectionColor = rgb(0x203550);
 
 bool isTarget(const CompositionRun& run) {
     return run.kind == RunKind::TargetConverted || run.kind == RunKind::TargetNotConverted;
@@ -77,9 +57,35 @@ void TextField::setText(std::string_view text) {
 }
 
 void TextField::setPlaceholder(std::string_view text) {
-    const std::string clean = sanitize(text);
-    placeholder_ = clean.empty() ? nullptr : host_.textSystem().createLayout(clean, TextStyle{});
+    placeholder_ = sanitize(text);
+    placeholder_layout_.reset();
     host_.requestRedraw();
+}
+
+void TextField::setStyle(const TextStyle& style) {
+    style_ = style;
+    layout_.reset();
+    placeholder_layout_.reset();
+    revealCaret();
+}
+
+// A view may set these three while it draws, so an unchanged value must not request another redraw.
+void TextField::setAlignRight(bool right) {
+    if (right == align_right_) return;
+    align_right_ = right;
+    host_.requestRedraw();
+}
+
+void TextField::setInvalid(bool invalid) {
+    if (invalid == invalid_) return;
+    invalid_ = invalid;
+    host_.requestRedraw();
+}
+
+void TextField::setInset(float inset) {
+    if (inset == inset_) return;
+    inset_ = inset;
+    revealCaret();
 }
 
 void TextField::setEnabled(bool enabled) {
@@ -285,7 +291,7 @@ void TextField::endComposition() {
 
 Rect TextField::caretRect() const {
     const TextLayout& shaped = layout();
-    return Rect{.x = bounds_.x + kSidePadding - scroll_ + shaped.caretX(displayedCaret()),
+    return Rect{.x = textLeft() + shaped.caretX(displayedCaret()),
                 .y = bounds_.y + (bounds_.height - shaped.height()) / 2,
                 .width = kCaretWidth,
                 .height = shaped.height()};
@@ -311,10 +317,10 @@ Rect TextField::compositionRect() const {
         right = std::max(right, span.right);
     }
     // A clause can be scrolled partly out of the field, and the candidate window belongs at the field.
-    const float view_left = bounds_.x + kSidePadding;
+    const float view_left = viewLeft();
     const float view_right = view_left + viewWidth();
-    rect.x = std::clamp(view_left - scroll_ + left, view_left, view_right);
-    rect.width = std::clamp(view_left - scroll_ + right, view_left, view_right) - rect.x;
+    rect.x = std::clamp(textLeft() + left, view_left, view_right);
+    rect.width = std::clamp(textLeft() + right, view_left, view_right) - rect.x;
     return rect;
 }
 
@@ -326,41 +332,49 @@ std::optional<std::chrono::milliseconds> TextField::untilBlink() const {
     return *interval - elapsed % *interval;
 }
 
-void TextField::draw(Canvas& canvas) const {
+void TextField::draw(Canvas& canvas, const Look& look) const {
+    const tokens::Palette& palette = look.palette;
+    const float radius = look.sizes.radius_md;
+    const float hairline = look.sizes.hairline;
     if (enabled_) {
-        canvas.fillRect(bounds_, kBackgroundColor, kRadius);
-        if (hovered_) canvas.fillRect(bounds_, kHoverTint, kRadius);
+        canvas.fillRect(bounds_, palette.field, radius);
+        if (hovered_) canvas.fillRect(bounds_, palette.hover, radius);
     }
     if (!enabled_) {
-        canvas.strokeRect(bounds_, kDisabledBorderColor, kBorderWidth, kRadius);
+        canvas.strokeRect(bounds_, palette.line, hairline, radius);
     } else if (focused_) {
-        canvas.strokeRect(bounds_, kFocusColor, kFocusWidth, kRadius);
+        // The ring of the focus also covers the border of an invalid field.
+        canvas.strokeRect(bounds_, palette.accent, look.sizes.focus_ring, radius);
+    } else if (invalid_) {
+        canvas.strokeRect(bounds_, palette.error, hairline, radius);
     } else {
-        canvas.strokeRect(bounds_, hovered_ ? kHoverBorderColor : kBorderColor, kBorderWidth, kRadius);
+        canvas.strokeRect(bounds_, hovered_ ? palette.muted : palette.input_border, hairline, radius);
     }
 
     const TextLayout& shaped = layout();
     // The caret rectangle also gives the top and the height of the line.
     const Rect caret = caretRect();
-    const float origin = bounds_.x + kSidePadding - scroll_;
+    const float origin = textLeft();
     const size_t start = std::min(anchor_, caret_);
-    canvas.pushClip({.x = bounds_.x + kSidePadding, .y = bounds_.y, .width = viewWidth(), .height = bounds_.height});
+    canvas.pushClip({.x = viewLeft(), .y = bounds_.y, .width = viewWidth(), .height = bounds_.height});
 
     if (enabled_ && focused_ && anchor_ != caret_ && !showsComposition()) {
         for (const TextSpan& span : shaped.spans(start, std::max(anchor_, caret_))) {
             canvas.fillRect(
                     {.x = origin + span.left, .y = caret.y, .width = span.right - span.left, .height = caret.height},
-                    kSelectionColor);
+                    palette.selected);
         }
     }
 
     if (text_.empty() && !showsComposition()) {
-        if (placeholder_) {
-            canvas.drawText(*placeholder_, {.x = origin, .y = caret.y},
-                            enabled_ ? kPlaceholderColor : kDisabledTextColor);
+        if (!placeholder_.empty()) {
+            if (!placeholder_layout_) placeholder_layout_ = host_.textSystem().createLayout(placeholder_, style_);
+            const float x =
+                    align_right_ ? viewLeft() + std::max(0.0F, viewWidth() - placeholder_layout_->width()) : viewLeft();
+            canvas.drawText(*placeholder_layout_, {.x = x, .y = caret.y}, enabled_ ? palette.muted : palette.faint);
         }
     } else {
-        canvas.drawText(shaped, {.x = origin, .y = caret.y}, enabled_ ? kTextColor : kDisabledTextColor);
+        canvas.drawText(shaped, {.x = origin, .y = caret.y}, enabled_ ? palette.text : palette.faint);
     }
 
     if (showsComposition()) {
@@ -374,14 +388,14 @@ void TextField::draw(Canvas& canvas) const {
                                  .y = caret.y + caret.height - thickness,
                                  .width = span.right - span.left - gap,
                                  .height = thickness},
-                                kTextColor);
+                                palette.text);
             }
         }
     }
 
     if (enabled_ && focused_) {
         const std::optional<std::chrono::milliseconds> interval = blinkInterval();
-        if (!interval || (host_.now() - blink_start_) / *interval % 2 == 0) canvas.fillRect(caret, kTextColor);
+        if (!interval || (host_.now() - blink_start_) / *interval % 2 == 0) canvas.fillRect(caret, palette.text);
     }
     canvas.popClip();
 }
@@ -406,7 +420,15 @@ std::optional<std::chrono::milliseconds> TextField::blinkInterval() const {
     return interval;
 }
 
-float TextField::viewWidth() const { return std::max(0.0F, bounds_.width - 2 * kSidePadding); }
+float TextField::viewWidth() const { return std::max(0.0F, bounds_.width - 2 * kSidePadding - inset_); }
+
+float TextField::viewLeft() const { return bounds_.x + kSidePadding + inset_; }
+
+float TextField::textLeft() const {
+    // A text that fits ends one caret before the right edge, where a scrolled text does.
+    const float free = align_right_ ? std::max(0.0F, viewWidth() - (layout().width() + kCaretWidth)) : 0;
+    return viewLeft() + free - scroll_;
+}
 
 const TextLayout& TextField::layout() const {
     if (!layout_) {
@@ -415,7 +437,7 @@ const TextLayout& TextField::layout() const {
             const size_t start = std::min(anchor_, caret_);
             shown.replace(start, std::max(anchor_, caret_) - start, composition_->text);
         }
-        layout_ = host_.textSystem().createLayout(shown, TextStyle{});
+        layout_ = host_.textSystem().createLayout(shown, style_);
     }
     return *layout_;
 }
@@ -461,9 +483,7 @@ TextField::Segment TextField::segmentAt(size_t offset) const {
     return {.begin = *std::prev(it), .end = *it};
 }
 
-TextHit TextField::hitTest(Point position) const {
-    return layout().hitTest(position.x - bounds_.x - kSidePadding + scroll_);
-}
+TextHit TextField::hitTest(Point position) const { return layout().hitTest(position.x - textLeft()); }
 
 void TextField::replace(size_t begin, size_t end, std::string_view inserted, Step step) {
     if (begin == end && inserted.empty()) {

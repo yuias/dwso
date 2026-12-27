@@ -11,10 +11,15 @@ add_custom_command(
 )
 
 add_library(dwso_ui STATIC
+    frame.cpp
+    look.cpp
+    parts.cpp
+    scroll.cpp
+    text_cache.cpp
     text_field.cpp
     "${look_tokens}"
     "${look_icons}"
 )
 target_include_directories(dwso_ui PUBLIC "${CMAKE_BINARY_DIR}/generated")
-target_link_libraries(dwso_ui PUBLIC dwso_base)
+target_link_libraries(dwso_ui PUBLIC dwso_base dwso_contract)
 dwso_configure_target(dwso_ui)
