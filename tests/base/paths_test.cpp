@@ -4,6 +4,7 @@
 #include <filesystem>
 #include <fstream>
 #include <string>
+#include <system_error>
 
 #include "base/file.h"
 #include "support/temp_dir.h"
@@ -118,6 +119,31 @@ TEST_CASE("An empty override and a directory that cannot be created are errors")
     const auto dir = resolveConfigDir({.override_dir = file});
     REQUIRE_FALSE(dir);
     CHECK(dir.error().message.starts_with("create config directory " + pathText(file) + ": "));
+}
+
+TEST_CASE("A config directory with a long path is created and found") {
+    const testing::TempDir temp;
+    const fs::path top = temp.path() / u8"設定";
+    const fs::path deep = top / std::wstring(100, L'x') / std::wstring(100, L'y') / std::wstring(100, L'z');
+    REQUIRE(deep.native().size() > 300);
+    // TempDir cannot remove paths of this length.
+    struct Remove {
+        std::wstring path;
+        ~Remove() {
+            std::error_code ignored;
+            fs::remove_all(path, ignored);
+        }
+    } const remove{LR"(\\?\)" + top.native()};
+
+    const auto created = resolveConfigDir({.override_dir = deep});
+    REQUIRE(created);
+    CHECK(created->path().native() == deep.native());
+    CHECK(fs::is_directory(LR"(\\?\)" + deep.native()));
+    // Found, not created: the home has no directory of its own.
+    const auto found = resolveConfigDir({.environment = deep, .home = temp.path() / "home"});
+    REQUIRE(found);
+    CHECK(found->path().native() == deep.native());
+    CHECK_FALSE(fs::exists(temp.path() / "home"));
 }
 
 TEST_CASE("The files are in the config directory") {

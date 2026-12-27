@@ -19,11 +19,6 @@ namespace {
 
 constexpr std::wstring_view kVerbatimPrefix = LR"(\\?\)";
 
-bool isDirectory(const std::filesystem::path& path) {
-    std::error_code ignored;
-    return std::filesystem::is_directory(path, ignored);
-}
-
 // The length of the part of an absolute path that `..` cannot remove: the drive, the share or the device, without the
 // separator that follows it.
 size_t prefixLength(std::wstring_view path) {
@@ -95,12 +90,9 @@ std::expected<ConfigDir, Error> resolveConfigDir(const ConfigDirLookup& lookup) 
 
     const auto directory = cleanAbsolutePath(*chosen);
     if (!directory) return std::unexpected(directory.error());
-    std::error_code code;
-    std::filesystem::create_directories(*directory, code);
-    // After `\\?\`, the root of a drive reports an error although it is there.
-    if (code && !isDirectory(*directory)) {
+    if (const auto created = createDirectories(*directory); !created) {
         return std::unexpected(
-                Error{std::format("create config directory {}: {}", pathText(*directory), errorText(code))});
+                Error{std::format("create config directory {}: {}", pathText(*directory), created.error().message)});
     }
     return ConfigDir(*directory);
 }

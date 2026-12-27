@@ -6,18 +6,23 @@
 #include <array>
 #include <chrono>
 #include <cstddef>
+#include <cstdint>
 #include <cstring>
 #include <expected>
 #include <filesystem>
 #include <format>
 #include <memory>
+#include <optional>
+#include <ratio>
 #include <string>
 #include <string_view>
 #include <system_error>
 #include <thread>
+#include <utility>
 #include <vector>
 
 #include "base/error.h"
+#include "base/time.h"
 #include "base/utf.h"
 #include "base/uuid.h"
 
@@ -84,8 +89,26 @@ std::error_code replaceFile(const std::wstring& source, const std::wstring& targ
     return GetLastError() == ERROR_DIR_NOT_EMPTY ? lastError() : error;
 }
 
+// The codes for a file or a part of its path that does not exist.
+bool isNotFound(const std::error_code& code) {
+    const int value = code.value();
+    return value == ERROR_FILE_NOT_FOUND || value == ERROR_PATH_NOT_FOUND || value == ERROR_INVALID_DRIVE ||
+           value == ERROR_BAD_NETPATH || value == ERROR_BAD_NET_NAME;
+}
+
+std::unexpected<Error> failure(std::string_view action, const std::filesystem::path& path,
+                               const std::error_code& code) {
+    return std::unexpected(Error{std::format("{} {}: {}", action, pathText(path), errorText(code))});
+}
+
+std::unexpected<Error> failure(std::string_view action, const std::filesystem::path& from,
+                               const std::filesystem::path& to, const std::error_code& code) {
+    return std::unexpected(
+            Error{std::format("{} {} to {}: {}", action, pathText(from), pathText(to), errorText(code))});
+}
+
 std::unexpected<Error> writeFailure(const std::filesystem::path& path, const std::error_code& code) {
-    return std::unexpected(Error{std::format("write {}: {}", pathText(path), errorText(code))});
+    return failure("write", path, code);
 }
 
 // Writes `data` to a new file beside `path`, flushes it to the disk and returns its name.
@@ -115,13 +138,9 @@ std::string pathText(const std::filesystem::path& path) {
 }
 
 std::expected<std::string, FileError> readFile(const std::filesystem::path& path) {
-    const auto failure = [&path](const std::error_code& code) {
-        // The codes for a file or a part of its path that does not exist.
-        const int value = code.value();
-        const bool not_found = value == ERROR_FILE_NOT_FOUND || value == ERROR_PATH_NOT_FOUND ||
-                               value == ERROR_INVALID_DRIVE || value == ERROR_BAD_NETPATH ||
-                               value == ERROR_BAD_NET_NAME;
-        return std::unexpected(FileError{not_found, std::format("read {}: {}", pathText(path), errorText(code))});
+    const auto read_failure = [&path](const std::error_code& code) {
+        return std::unexpected(
+                FileError{isNotFound(code), std::format("read {}: {}", pathText(path), errorText(code))});
     };
 
     constexpr int kRetries = 5;
@@ -131,7 +150,7 @@ std::expected<std::string, FileError> readFile(const std::filesystem::path& path
     for (int attempt = 0;; ++attempt) {
         file = openFile(name, GENERIC_READ, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL);
         if (file) break;
-        const auto result = failure(lastError());
+        const auto result = read_failure(lastError());
         if (!result.error().not_found || attempt == kRetries) return result;
         std::this_thread::sleep_for(kRetryPause);
     }
@@ -141,7 +160,7 @@ std::expected<std::string, FileError> readFile(const std::filesystem::path& path
     while (true) {
         DWORD count = 0;
         if (!ReadFile(file.get(), buffer.data(), static_cast<DWORD>(buffer.size()), &count, nullptr)) {
-            return failure(lastError());
+            return read_failure(lastError());
         }
         if (count == 0) return content;
         content.append(buffer.data(), count);
@@ -165,6 +184,140 @@ std::expected<bool, Error> createAtomic(const std::filesystem::path& path, std::
     DeleteFileW(temporary->c_str());
     if (error.value() == ERROR_ALREADY_EXISTS || error.value() == ERROR_FILE_EXISTS) return false;
     return writeFailure(path, error);
+}
+
+bool isDirectory(const std::filesystem::path& path) {
+    if (path.empty()) return false;
+    const std::wstring name = longPath(path);
+    // Opening the path follows a link, which asking for the attributes of the name does not.
+    const FileHandle file = openFile(name, 0, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS);
+    if (file) {
+        BY_HANDLE_FILE_INFORMATION info{};
+        return GetFileInformationByHandle(file.get(), &info) != 0 &&
+               (info.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) != 0;
+    }
+    if (GetLastError() != ERROR_ACCESS_DENIED) return false;
+    const DWORD attributes = GetFileAttributesW(name.c_str());
+    return attributes != INVALID_FILE_ATTRIBUTES && (attributes & FILE_ATTRIBUTE_DIRECTORY) != 0;
+}
+
+std::expected<void, Error> createDirectories(const std::filesystem::path& path) {
+    if (path.empty()) return {};
+    const std::wstring name = longPath(path);
+    if (CreateDirectoryW(name.c_str(), nullptr)) return {};
+    std::error_code error = lastError();
+    if (const std::filesystem::path parent = path.parent_path();
+        error.value() == ERROR_PATH_NOT_FOUND && parent != path) {
+        if (const auto made = createDirectories(parent); !made) return made;
+        if (CreateDirectoryW(name.c_str(), nullptr)) return {};
+        error = lastError();
+    }
+    // Also after another error: the root of a drive reports one although it is there.
+    if (isDirectory(path)) return {};
+    return std::unexpected(Error{errorText(error)});
+}
+
+std::expected<bool, Error> createEmptyFile(const std::filesystem::path& path) {
+    const std::wstring name = longPath(path);
+    // Without the flag, a link at the name is followed, and the file that it points to is created.
+    const FileHandle file =
+            openFile(name, GENERIC_WRITE, CREATE_NEW, FILE_ATTRIBUTE_NORMAL | FILE_FLAG_OPEN_REPARSE_POINT);
+    // The name of a device opens the device, whatever directory it is in.
+    if (file) return GetFileType(file.get()) == FILE_TYPE_DISK;
+    const std::error_code error = lastError();
+    if (error.value() == ERROR_ALREADY_EXISTS || error.value() == ERROR_FILE_EXISTS ||
+        GetFileAttributesW(name.c_str()) != INVALID_FILE_ATTRIBUTES) {
+        return false;
+    }
+    return failure("create", path, error);
+}
+
+std::optional<uint64_t> fileSize(const std::filesystem::path& path) {
+    if (path.empty()) return std::nullopt;
+    const FileHandle file = openFile(longPath(path), 0, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS);
+    BY_HANDLE_FILE_INFORMATION info{};
+    if (!file || GetFileType(file.get()) != FILE_TYPE_DISK || !GetFileInformationByHandle(file.get(), &info) ||
+        (info.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) != 0) {
+        return std::nullopt;
+    }
+    return (uint64_t{info.nFileSizeHigh} << 32) | info.nFileSizeLow;
+}
+
+std::expected<void, Error> removeFile(const std::filesystem::path& path) {
+    if (DeleteFileW(longPath(path).c_str())) return {};
+    const std::error_code error = lastError();
+    if (isNotFound(error)) return {};
+    return failure("delete", path, error);
+}
+
+std::expected<void, Error> renameFile(const std::filesystem::path& from, const std::filesystem::path& to) {
+    if (MoveFileExW(longPath(from).c_str(), longPath(to).c_str(), 0)) return {};
+    return failure("rename", from, to, lastError());
+}
+
+std::expected<void, Error> copyFile(const std::filesystem::path& from, const std::filesystem::path& to) {
+    // CopyFileW deletes what it has written when it fails.
+    if (CopyFileW(longPath(from).c_str(), longPath(to).c_str(), TRUE)) return {};
+    return failure("copy", from, to, lastError());
+}
+
+std::expected<void, Error> setModifiedTime(const std::filesystem::path& path, Timestamp time) {
+    // FILETIME counts units of 100 ns from the year 1601.
+    using Ticks = std::chrono::duration<int64_t, std::ratio<1, 10'000'000>>;
+    constexpr std::chrono::seconds kFrom1601To1970(11'644'473'600);
+    const auto ticks = static_cast<uint64_t>(
+            (std::chrono::floor<Ticks>(time.time_since_epoch()) + Ticks(kFrom1601To1970)).count());
+    const FILETIME modified{.dwLowDateTime = static_cast<DWORD>(ticks),
+                            .dwHighDateTime = static_cast<DWORD>(ticks >> 32)};
+
+    const FileHandle file = openFile(longPath(path), FILE_WRITE_ATTRIBUTES, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL);
+    if (!file || !SetFileTime(file.get(), nullptr, nullptr, &modified)) {
+        return failure("set the time of", path, lastError());
+    }
+    return {};
+}
+
+std::expected<void, Error> appendLine(const std::filesystem::path& path, std::string_view line) {
+    std::string text(line);
+    text += '\n';
+    const FileHandle file = openFile(longPath(path), FILE_APPEND_DATA, OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL);
+    if (!file || !writeAll(file.get(), text) || !FlushFileBuffers(file.get())) return writeFailure(path, lastError());
+    return {};
+}
+
+void OutputFile::Closer::operator()(void* handle) const { CloseHandle(handle); }
+
+std::expected<OutputFile, Error> OutputFile::open(const std::filesystem::path& path, uint64_t offset) {
+    FileHandle opened = openFile(longPath(path), GENERIC_WRITE, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL);
+    if (!opened) return failure("open", path, lastError());
+    Handle handle(opened.release());
+    if (GetFileType(handle.get()) != FILE_TYPE_DISK) {
+        return std::unexpected(Error{std::format("open {}: not a file", pathText(path))});
+    }
+    if (offset > 0) {
+        LARGE_INTEGER size{};
+        if (!GetFileSizeEx(handle.get(), &size)) return failure("open", path, lastError());
+        if (static_cast<uint64_t>(size.QuadPart) != offset) {
+            return std::unexpected(Error{
+                    std::format("open {}: the file has {} bytes, not {}", pathText(path), size.QuadPart, offset)});
+        }
+    }
+    const LARGE_INTEGER position{.QuadPart = static_cast<LONGLONG>(offset)};
+    if (!SetFilePointerEx(handle.get(), position, nullptr, FILE_BEGIN) ||
+        (offset == 0 && !SetEndOfFile(handle.get()))) {
+        return failure("open", path, lastError());
+    }
+    return OutputFile(std::move(handle), path);
+}
+
+std::expected<void, Error> OutputFile::write(std::string_view data) {
+    if (!writeAll(handle_.get(), data)) return writeFailure(path_, lastError());
+    return {};
+}
+
+std::expected<void, Error> OutputFile::close() {
+    if (handle_ && !CloseHandle(handle_.release())) return writeFailure(path_, lastError());
+    return {};
 }
 
 }  // namespace dwso
