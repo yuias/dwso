@@ -249,6 +249,16 @@ target_link_libraries(dwso_engine_tests PRIVATE dwso_engine dwso_test_server CUR
 dwso_configure_target(dwso_engine_tests)
 catch_discover_tests(dwso_engine_tests)
 
+add_executable(dwso_session_tests
+    session/controller_test.cpp
+    session/publish_rule_test.cpp
+    session/snapshot_builder_test.cpp
+)
+target_include_directories(dwso_session_tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
+target_link_libraries(dwso_session_tests PRIVATE dwso_session Catch2::Catch2WithMain)
+dwso_configure_target(dwso_session_tests)
+catch_discover_tests(dwso_session_tests)
+
 # Libraries that no part of the program uses yet.
 add_executable(dwso_library_tests
     libraries/ada_test.cpp

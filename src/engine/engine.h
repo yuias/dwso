@@ -23,6 +23,7 @@
 #include "engine/downloads.h"
 #include "engine/hooks.h"
 #include "engine/requests.h"
+#include "engine/worker_thread.h"
 #include "model/config.h"
 #include "model/proxy_sources.h"
 #include "model/task.h"
@@ -86,6 +87,9 @@ public:
     Downloads& downloads();
     // The scripts; null when none run. On the engine thread only, and good until shutdown().
     Hooks* hooks() const;
+    // The thread for the files of downloads, on which a host also runs what may wait for a disk. On the engine thread
+    // only, and good until shutdown().
+    WorkerThread& files() const;
     // From any thread, and without waiting: runs the command on the engine thread. False once a shutdown has begun; the
     // command is never called then. An accepted command has begun before the shutdown does, and nothing of it runs
     // after the shutdown. One that still waits at the end is destroyed, with what it has captured, so a result has to
@@ -117,6 +121,7 @@ private:
     // Used on the engine thread only.
     Downloads* downloads_ = nullptr;
     Hooks* hooks_ = nullptr;
+    WorkerThread* files_ = nullptr;
     asio::steady_timer* period_ = nullptr;
     bool stopping_ = false;
     ThreadCheck engine_thread_;

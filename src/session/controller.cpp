@@ -1,0 +1,246 @@
+#include "session/controller.h"
+
+#include <asio/as_tuple.hpp>
+#include <asio/awaitable.hpp>
+#include <asio/co_spawn.hpp>
+#include <asio/steady_timer.hpp>
+#include <asio/use_awaitable.hpp>
+#include <chrono>
+#include <cstddef>
+#include <deque>
+#include <exception>
+#include <format>
+#include <future>
+#include <memory>
+#include <optional>
+#include <string>
+#include <utility>
+#include <variant>
+#include <vector>
+
+#include "base/file.h"
+#include "base/uuid.h"
+#include "contract/snapshot.h"
+#include "contract/translator.h"
+#include "engine/downloads.h"
+#include "model/settings.h"
+#include "session/publish_rule.h"
+#include "session/snapshot_builder.h"
+#include "session/stop_flag.h"
+
+namespace dwso {
+namespace {
+
+void rethrow(const std::exception_ptr& error) {
+    if (error) std::rethrow_exception(error);
+}
+
+struct OverrideFiles {
+    LocaleOverrides texts{};
+    std::vector<std::string> problems{};
+};
+
+OverrideFiles readOverrides(const std::filesystem::path& directory) {
+    OverrideFiles files;
+    const auto read = [&](const char* name, std::string& into) {
+        std::expected<std::string, FileError> content = readFile(directory / name);
+        if (content) {
+            into = std::move(*content);
+        } else if (!content.error().not_found) {
+            files.problems.push_back(std::format("ignoring locale override {}: {}", name, content.error().message));
+        }
+    };
+    read("en.toml", files.texts.en);
+    read("ja.toml", files.texts.ja);
+    return files;
+}
+
+}  // namespace
+
+// Everything here belongs to the engine thread. Each coroutine holds a reference to it.
+class Controller::Core : public std::enable_shared_from_this<Core> {
+public:
+    Core(Engine& engine, ControllerOptions options) : engine_(engine), options_(std::move(options)) {}
+
+    // The first command of the controller, so it runs before any intent.
+    void start(Downloads& downloads);
+    // Runs the intent after those that came before it.
+    asio::awaitable<void> accept(Intent intent);
+    // Ends what runs, and leaves nothing that would use the engine afterwards.
+    asio::awaitable<void> close();
+
+private:
+    asio::awaitable<void> handle(const Intent& intent);
+    // Something that a snapshot shows may be different now.
+    void changed(bool urgent);
+    // The parameter keeps the object for as long as the coroutine exists.
+    asio::awaitable<void> publish(std::shared_ptr<Core> self);
+    asio::awaitable<void> build();
+    asio::awaitable<void> loadTranslator(std::string language);
+
+    Engine& engine_;
+    const ControllerOptions options_;
+    Downloads* downloads_ = nullptr;
+    Subscription subscription_{};
+    StopFlag stopped_{};
+    bool closing_ = false;
+
+    std::deque<Intent> queue_{};
+    bool draining_ = false;                  // a coroutine is running the intents of the queue
+    asio::steady_timer* drained_ = nullptr;  // of close(), cancelled when the queue is empty
+
+    PublishState state_{};
+    asio::steady_timer* publisher_ = nullptr;  // cancelled when the next build may be due earlier
+    std::optional<Uuid> focus_{};
+    std::shared_ptr<const Translator> translator_{};
+    std::string language_{};  // of `translator_`, as the configuration has it
+    std::shared_ptr<const Snapshot> last_{};
+    BuildCounts counts_{};
+    ThreadCheck thread_;
+};
+
+void Controller::Core::start(Downloads& downloads) {
+    // The object was made on the window thread.
+    thread_.bind();
+    downloads_ = &downloads;
+    subscription_ = downloads.subscribe([this](const DownloadEvent& /*event*/) { changed(false); });
+    options_.select_folder(defaultFolderId(downloads.config()));
+    asio::co_spawn(engine_.executor(), publish(shared_from_this()), rethrow);
+}
+
+asio::awaitable<void> Controller::Core::accept(Intent intent) {
+    thread_.check();
+    queue_.push_back(std::move(intent));
+    if (std::exchange(draining_, true)) co_return;
+    try {
+        while (!queue_.empty()) {
+            const Intent next = std::move(queue_.front());
+            queue_.pop_front();
+            if (options_.before_intent) co_await stopped_.after(options_.before_intent(next));
+            co_await handle(next);
+            changed(false);
+        }
+    } catch (const Stopped&) {
+        co_return;
+    }
+    draining_ = false;
+    if (drained_) drained_->cancel();
+}
+
+asio::awaitable<void> Controller::Core::handle(const Intent& intent) {
+    if (const auto* focus = std::get_if<intent::Focus>(&intent)) {
+        if (focus_ != focus->id) {
+            focus_ = focus->id;
+            changed(true);
+        }
+    } else if (const auto* selected = std::get_if<intent::SelectFolder>(&intent)) {
+        options_.select_folder(selected->folder);
+    }
+    co_return;
+}
+
+asio::awaitable<void> Controller::Core::close() {
+    thread_.check();
+    closing_ = true;
+    subscription_.reset();
+    if (publisher_) publisher_->cancel();
+    if (draining_) {
+        asio::steady_timer drained(engine_.executor(), options_.stop_limit);
+        drained_ = &drained;
+        co_await drained.async_wait(asio::as_tuple(asio::use_awaitable));
+        drained_ = nullptr;
+    }
+    // Without a further wait: from here on an intent that resumes ends at once.
+    stopped_.set();
+    if (!draining_) co_return;
+    const size_t left = queue_.size() + 1;
+    queue_.clear();
+    options_.log(LogLevel::Warn, std::format("{} request(s) of the window were not run to the end", left));
+}
+
+void Controller::Core::changed(bool urgent) {
+    const bool wake = urgent || !state_.dirty;
+    state_.dirty = true;
+    state_.urgent = state_.urgent || urgent;
+    if (wake && publisher_) publisher_->cancel();
+}
+
+asio::awaitable<void> Controller::Core::publish(std::shared_ptr<Core> /*self*/) {
+    asio::steady_timer timer(engine_.executor());
+    publisher_ = &timer;
+    try {
+        while (!closing_) {
+            const TimePoint time = std::chrono::steady_clock::now();
+            const std::optional<TimePoint> due = nextBuild(state_, time);
+            if (due && *due <= time) {
+                co_await build();
+                continue;
+            }
+            // No change can come between the look above and the wait, so none is missed.
+            timer.expires_at(due.value_or(TimePoint::max()));
+            co_await timer.async_wait(asio::as_tuple(asio::use_awaitable));
+        }
+    } catch (const Stopped&) {
+        // The timer goes with this frame, and close() has used the pointer for the last time.
+    }
+    publisher_ = nullptr;
+}
+
+asio::awaitable<void> Controller::Core::build() {
+    // Before the wait below, so that a change during it causes another build.
+    state_.dirty = false;
+    state_.urgent = false;
+    const std::string language = downloads_->config().general.language;
+    if (!translator_ || language != language_) {
+        co_await loadTranslator(language);
+        if (closing_) co_return;
+    }
+    Snapshot snapshot =
+            buildSnapshot(*downloads_, {.focus = focus_, .translator = translator_, .now = options_.now()}, counts_);
+    state_.active = snapshot.active;
+    state_.last_end = std::chrono::steady_clock::now();
+    if (last_ && *last_ == snapshot) co_return;
+    last_ = std::make_shared<const Snapshot>(std::move(snapshot));
+    options_.sink(ui_event::SnapshotChanged{.snapshot = last_});
+}
+
+asio::awaitable<void> Controller::Core::loadTranslator(std::string language) {
+    const OverrideFiles files = co_await stopped_.after(engine_.files().run(
+            [directory = options_.config_dir.path() / "locales"] { return readOverrides(directory); }));
+    translator_ = std::make_shared<const Translator>(language, files.texts);
+    language_ = std::move(language);
+    for (const std::string& problem : files.problems) options_.log(LogLevel::Warn, problem);
+    for (const std::string& problem : translator_->problems()) options_.log(LogLevel::Warn, problem);
+}
+
+Controller::Controller(Engine& engine, ControllerOptions options)
+    : engine_(engine), core_(std::make_shared<Core>(engine, std::move(options))) {
+    engine_.run([core = core_](Downloads& downloads) -> asio::awaitable<void> {
+        core->start(downloads);
+        co_return;
+    });
+}
+
+Controller::~Controller() { stop(); }
+
+void Controller::send(Intent intent) {
+    window_thread_.check();
+    if (stopped_) return;
+    engine_.run([core = core_, intent = std::move(intent)](Downloads& /*downloads*/) { return core->accept(intent); });
+}
+
+void Controller::stop() {
+    window_thread_.check();
+    if (std::exchange(stopped_, true)) return;
+    const auto done = std::make_shared<std::promise<void>>();
+    const std::future<void> closed = done->get_future();
+    const bool accepted = engine_.run([core = core_, done](Downloads& /*downloads*/) -> asio::awaitable<void> {
+        co_await core->close();
+        done->set_value();
+    });
+    // Refused only once the engine shuts down, after which it runs nothing. wait() and not get(): a command that the
+    // engine destroys without running it breaks the promise, which ends the wait as well.
+    if (accepted) closed.wait();
+}
+
+}  // namespace dwso

@@ -83,6 +83,11 @@ Hooks* Engine::hooks() const {
     return hooks_;
 }
 
+WorkerThread& Engine::files() const {
+    engine_thread_.check();
+    return *files_;
+}
+
 bool Engine::run(std::function<asio::awaitable<void>(Downloads&)> command) {
     // Posted under the lock: a command that is accepted is queued before the shutdown is.
     const MutexLock lock(mutex_);
@@ -155,6 +160,7 @@ void Engine::serve() {
         asio::steady_timer period(context);
         downloads_ = &downloads;
         hooks_ = hooks.get();
+        files_ = &files;
         period_ = &period;
         Subscription observer;
         if (options_.on_event) {
@@ -181,6 +187,7 @@ void Engine::serve() {
         if (!report_.queue_error) save_error_ = downloads.saveError();
         downloads_ = nullptr;
         hooks_ = nullptr;
+        files_ = nullptr;
     }
     // Destroys the coroutines that have not ended. Nothing of them runs any more.
     context_.reset();
