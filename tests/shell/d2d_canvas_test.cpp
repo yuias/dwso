@@ -9,11 +9,13 @@
 #include <cstdint>
 #include <cstdlib>
 #include <memory>
+#include <string>
 #include <string_view>
 #include <utility>
 #include <vector>
 
 #include "shell/windows/dwrite_text.h"
+#include "ui/look_icons.h"
 
 namespace dwso {
 namespace {
@@ -178,6 +180,90 @@ TEST_CASE("A keycap is drawn as the emoji") {
         return high - low > 60;
     };
     CHECK(std::ranges::count_if(picture.pixels, coloured) > 50);
+}
+
+TEST_CASE("An icon colours pixels only inside its rectangle") {
+    D2DCanvas canvas(Renderer::Software);
+    constexpr Rect kIcon{.x = 8, .y = 6, .width = 16, .height = 16};
+    const Picture picture = drawPicture(canvas, 144, [&] {
+        canvas.drawIcon(iconOf(IconName::Delete), kIcon, kWhite);
+        canvas.fillRect({.x = 30, .y = 6, .width = 4, .height = 4}, kRed);
+    });
+    int inside = 0;
+    int outside = 0;
+    for (int y = 0; y < static_cast<int>(kHeight); ++y) {
+        // The fill that follows the icon is left out; it shows that the transform of the icon is gone.
+        for (int x = 0; x < 45; ++x) {
+            if (picture.at(x, y) == kBlackPixel) continue;
+            // At 150 % the rectangle covers the pixels 12 to 35 and 9 to 32.
+            (x >= 12 && x < 36 && y >= 9 && y < 33 ? inside : outside) += 1;
+        }
+    }
+    CHECK(inside > 40);
+    CHECK(outside == 0);
+    CHECK(picture.at(45, 9) == kRedPixel);
+}
+
+TEST_CASE("The dashes of an outline are twice as long as its gaps") {
+    D2DCanvas canvas(Renderer::Software);
+    const Picture picture =
+            drawPicture(canvas, 96, [&] { canvas.dashRect({.x = 4, .y = 4, .width = 40, .height = 30}, kRed, 2); });
+    // The line starts in the middle of the left side, at 5, so dashes of 4 and gaps of 2 begin there.
+    std::string row;
+    for (int x = 5; x < 23; ++x) row += picture.at(x, 4) == kRedPixel ? '#' : '.';
+    CHECK(row == "####..####..####..");
+    CHECK(picture.at(20, 7) == kBlackPixel);  // inside the outline
+}
+
+TEST_CASE("A shadow is darkest at the edge of its rectangle and gone at the blur distance") {
+    D2DCanvas canvas(Renderer::Software);
+    const Picture picture = drawPicture(canvas, 96, [&] {
+        canvas.fillRect({.x = 0, .y = 0, .width = kWidth, .height = kHeight}, kWhite);
+        canvas.dropShadow({.x = 20, .y = 20, .width = 20, .height = 20}, 4,
+                          {.blur = 12, .color = {.r = 0, .g = 0, .b = 0, .a = 0.5F}});
+    });
+    const auto darkness = [&](int x) { return 255 - static_cast<int>(picture.at(x, 30) & 0xFF); };
+    // Outwards from the right edge, which is at 40.
+    for (int x = 41; x < 52; ++x) {
+        CAPTURE(x);
+        CHECK(darkness(x) <= darkness(x - 1));
+    }
+    CHECK(darkness(40) > 40);
+    CHECK(darkness(46) > 0);
+    CHECK(darkness(52) == 0);
+    CHECK(darkness(7) == 0);
+}
+
+TEST_CASE("The strong prefix of a text has its own colour") {
+    D2DCanvas canvas(Renderer::Software);
+    DWriteTextSystem text;
+    canvas.context()->SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE);
+    const std::unique_ptr<TextLayout> layout = text.createLayout("HH", {.size = 32, .strong_prefix = 1});
+    const auto split = static_cast<int>(layout->caretX(1)) + 4;
+    const Picture coloured = drawPicture(canvas, 96, [&] { canvas.drawText(*layout, {.x = 4, .y = 4}, kWhite, kRed); });
+    const Picture plain = drawPicture(canvas, 96, [&] { canvas.drawText(*layout, {.x = 4, .y = 4}, kWhite); });
+    const auto count = [&](const Picture& picture, uint32_t colour, int from, int to) {
+        int found = 0;
+        for (int y = 0; y < static_cast<int>(kHeight); ++y) {
+            for (int x = from; x < to; ++x) found += picture.at(x, y) == colour ? 1 : 0;
+        }
+        return found;
+    };
+    CHECK(count(coloured, kRedPixel, 0, split) > 0);
+    CHECK(count(coloured, 0xFFFFFFFF, 0, split) == 0);
+    CHECK(count(coloured, 0xFFFFFFFF, split, kWidth) > 0);
+    CHECK(count(coloured, kRedPixel, split, kWidth) == 0);
+    // The colour does not stay with the layout.
+    CHECK(count(plain, kRedPixel, 0, kWidth) == 0);
+}
+
+TEST_CASE("Text in a family that is not installed is still drawn") {
+    D2DCanvas canvas(Renderer::Software);
+    DWriteTextSystem text;
+    CHECK(text.setFonts({.interface_family = "dwso no such font"}) == std::vector<std::string>{"dwso no such font"});
+    const std::unique_ptr<TextLayout> layout = text.createLayout("H", {.size = 32});
+    const Picture picture = drawPicture(canvas, 96, [&] { canvas.drawText(*layout, {.x = 4, .y = 4}, kWhite); });
+    CHECK(std::ranges::count(picture.pixels, uint32_t{0xFFFFFFFF}) > 0);
 }
 
 TEST_CASE("A swap chain takes frames") {

@@ -8,6 +8,7 @@
 #include <stdexcept>
 #include <string>
 #include <utility>
+#include <vector>
 
 #include "base/utf.h"
 
@@ -16,6 +17,11 @@ namespace {
 
 constexpr wchar_t kLocale[] = L"ja-jp";
 constexpr char kBreakLocale[] = "ja_JP";
+constexpr wchar_t kInterfaceFamily[] = L"Segoe UI";
+constexpr wchar_t kLogFamily[] = L"Consolas";
+// The Japanese font that comes first after the chosen one.
+constexpr wchar_t kInterfaceJapanese[] = L"Yu Gothic UI";
+constexpr wchar_t kLogJapanese[] = L"MS Gothic";
 
 void checkIcu(UErrorCode status) {
     if (U_FAILURE(status)) throw std::runtime_error(std::string("ICU: ") + u_errorName(status));
@@ -32,15 +38,52 @@ std::vector<size_t> breaksOf(UBreakIterator* iterator, UText* text) {
     return result;
 }
 
+std::wstring toWide(std::string_view text) {
+    const std::u16string utf16 = toUtf16(text);
+    return {utf16.begin(), utf16.end()};
+}
+
+// The family of the font that Windows uses for messages; empty when Windows does not tell.
+std::wstring messageFont() {
+    NONCLIENTMETRICSW metrics{};
+    metrics.cbSize = sizeof(metrics);
+    // The name of the family is the same at every scaling.
+    if (!::SystemParametersInfoForDpi(SPI_GETNONCLIENTMETRICS, sizeof(metrics), &metrics, 0, USER_DEFAULT_SCREEN_DPI)) {
+        return {};
+    }
+    return metrics.lfMessageFont.lfFaceName;
+}
+
+// The name of a family in the given language, else in English, else the first one.
+std::string familyName(IDWriteLocalizedStrings* names, const wchar_t* locale) {
+    UINT32 index = 0;
+    BOOL found = FALSE;
+    THROW_IF_FAILED(names->FindLocaleName(locale, &index, &found));
+    if (!found) THROW_IF_FAILED(names->FindLocaleName(L"en-us", &index, &found));
+    if (!found) index = 0;
+    UINT32 length = 0;
+    THROW_IF_FAILED(names->GetStringLength(index, &length));
+    std::wstring name(size_t{length} + 1, L'\0');
+    THROW_IF_FAILED(names->GetString(index, name.data(), length + 1));
+    name.resize(length);
+    return toUtf8(std::u16string(name.begin(), name.end()));
+}
+
 }  // namespace
 
 DWriteTextLayout::DWriteTextLayout(wil::com_ptr<IDWriteTextLayout> layout, Utf16Offsets offsets,
-                                   std::vector<size_t> boundaries, std::vector<size_t> word_breaks)
+                                   std::vector<size_t> boundaries, std::vector<size_t> word_breaks,
+                                   size_t strong_prefix)
     : layout_(std::move(layout)),
       offsets_(std::move(offsets)),
       boundaries_(std::move(boundaries)),
-      word_breaks_(std::move(word_breaks)) {
+      word_breaks_(std::move(word_breaks)),
+      strong_prefix_(static_cast<UINT32>(offsets_.utf16Offset(strong_prefix))) {
     THROW_IF_FAILED(layout_->GetMetrics(&metrics_));
+    std::vector<DWRITE_LINE_METRICS> lines(metrics_.lineCount);
+    UINT32 count = 0;
+    THROW_IF_FAILED(layout_->GetLineMetrics(lines.data(), metrics_.lineCount, &count));
+    elided_ = std::ranges::any_of(lines, [](const DWRITE_LINE_METRICS& line) { return line.isTrimmed != FALSE; });
 }
 
 float DWriteTextLayout::caretX(size_t offset) const {
@@ -93,20 +136,88 @@ std::vector<TextSpan> DWriteTextLayout::spans(size_t begin, size_t end) const {
 
 DWriteTextSystem::DWriteTextSystem() {
     // __uuidof is a Microsoft extension, which -Wpedantic reports outside system headers.
-    THROW_IF_FAILED(::DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED, __extension__ __uuidof(IDWriteFactory),
+    THROW_IF_FAILED(::DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED, __extension__ __uuidof(IDWriteFactory2),
                                           factory_.put_unknown()));
+    THROW_IF_FAILED(factory_->GetSystemFontCollection(collection_.put()));
+    THROW_IF_FAILED(factory_->CreateTypography(typography_.put()));
+    THROW_IF_FAILED(typography_->AddFontFeature({DWRITE_FONT_FEATURE_TAG_TABULAR_FIGURES, 1}));
+    interface_ = makeFace(kInterfaceFamily, kInterfaceJapanese);
+    log_ = makeFace(kLogFamily, kLogJapanese);
     UErrorCode status = U_ZERO_ERROR;
     characters_.reset(::ubrk_open(UBRK_CHARACTER, kBreakLocale, nullptr, 0, &status));
     words_.reset(::ubrk_open(UBRK_WORD, kBreakLocale, nullptr, 0, &status));
     checkIcu(status);
 }
 
-std::unique_ptr<TextLayout> DWriteTextSystem::createLayout(std::string_view text, const TextStyle& style) {
+std::vector<std::string> DWriteTextSystem::setFonts(const FontChoice& fonts) {
+    std::vector<std::string> missing;
+    const auto choose = [&](const std::string& name, const std::wstring& otherwise) {
+        if (name.empty()) return otherwise;
+        std::wstring wide = toWide(name);
+        if (installed(wide)) return wide;
+        missing.push_back(name);
+        return otherwise;
+    };
+    std::wstring windows_font = messageFont();
+    if (!installed(windows_font)) windows_font = kInterfaceFamily;
+    interface_ = makeFace(choose(fonts.interface_family, windows_font), kInterfaceJapanese);
+    log_ = makeFace(choose(fonts.log_family, kLogFamily), kLogJapanese);
+    return missing;
+}
+
+std::vector<std::string> DWriteTextSystem::families() {
+    wchar_t locale[LOCALE_NAME_MAX_LENGTH] = {};
+    THROW_LAST_ERROR_IF(::GetUserDefaultLocaleName(locale, LOCALE_NAME_MAX_LENGTH) == 0);
+
+    std::vector<std::pair<std::wstring, std::string>> names;
+    for (UINT32 i = 0; i < collection_->GetFontFamilyCount(); ++i) {
+        wil::com_ptr<IDWriteFontFamily> family;
+        THROW_IF_FAILED(collection_->GetFontFamily(i, family.put()));
+        wil::com_ptr<IDWriteLocalizedStrings> strings;
+        THROW_IF_FAILED(family->GetFamilyNames(strings.put()));
+        std::string name = familyName(strings.get(), locale);
+        names.emplace_back(toWide(name), std::move(name));
+    }
+    std::ranges::sort(names, [](const auto& left, const auto& right) {
+        return ::CompareStringOrdinal(left.first.c_str(), -1, right.first.c_str(), -1, TRUE) == CSTR_LESS_THAN;
+    });
+
+    std::vector<std::string> result;
+    result.reserve(names.size());
+    for (auto& [wide, name] : names) result.push_back(std::move(name));
+    return result;
+}
+
+bool DWriteTextSystem::installed(const std::wstring& family) const {
+    UINT32 index = 0;
+    BOOL found = FALSE;
+    THROW_IF_FAILED(collection_->FindFamilyName(family.c_str(), &index, &found));
+    return found != FALSE;
+}
+
+DWriteTextSystem::Face DWriteTextSystem::makeFace(std::wstring family, const wchar_t* japanese) const {
+    wil::com_ptr<IDWriteFontFallbackBuilder> builder;
+    THROW_IF_FAILED(factory_->CreateFontFallbackBuilder(builder.put()));
+    const DWRITE_UNICODE_RANGE all{.first = 0, .last = 0x10FFFF};
+    THROW_IF_FAILED(builder->AddMapping(&all, 1, &japanese, 1));
+    wil::com_ptr<IDWriteFontFallback> system;
+    THROW_IF_FAILED(factory_->GetSystemFontFallback(system.put()));
+    THROW_IF_FAILED(builder->AddMappings(system.get()));
+    Face face{.family = std::move(family), .fallback = nullptr};
+    THROW_IF_FAILED(builder->CreateFontFallback(face.fallback.put()));
+    return face;
+}
+
+std::unique_ptr<TextLayout> DWriteTextSystem::createLayout(std::string_view text, const TextStyle& style,
+                                                           const TextLimit& limit) {
+    const Face& face = style.font == FontRole::Log ? log_ : interface_;
     wil::com_ptr<IDWriteTextFormat> format;
-    THROW_IF_FAILED(factory_->CreateTextFormat(style.monospace ? L"Consolas" : L"Segoe UI", nullptr,
-                                               DWRITE_FONT_WEIGHT_NORMAL, DWRITE_FONT_STYLE_NORMAL,
-                                               DWRITE_FONT_STRETCH_NORMAL, style.size, kLocale, format.put()));
-    THROW_IF_FAILED(format->SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP));
+    THROW_IF_FAILED(factory_->CreateTextFormat(
+            face.family.c_str(), nullptr, style.strong ? DWRITE_FONT_WEIGHT_SEMI_BOLD : DWRITE_FONT_WEIGHT_NORMAL,
+            DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL, style.size, kLocale, format.put()));
+    THROW_IF_FAILED(format.query<IDWriteTextFormat1>()->SetFontFallback(face.fallback.get()));
+    const bool wraps = limit.kind == TextLimit::Kind::Wrap;
+    THROW_IF_FAILED(format->SetWordWrapping(wraps ? DWRITE_WORD_WRAPPING_WRAP : DWRITE_WORD_WRAPPING_NO_WRAP));
 
     // By default the height and the baseline follow the fallback fonts that the text needs, so the text would move
     // up or down while it is typed. An empty line gives the values of the font itself.
@@ -117,11 +228,20 @@ std::unique_ptr<TextLayout> DWriteTextSystem::createLayout(std::string_view text
     THROW_IF_FAILED(empty->GetLineMetrics(&line, 1, &line_count));
     THROW_IF_FAILED(format->SetLineSpacing(DWRITE_LINE_SPACING_METHOD_UNIFORM, line.height, line.baseline));
 
-    const std::u16string utf16 = toUtf16(text);
-    const std::wstring wide(utf16.begin(), utf16.end());
+    const std::wstring wide = toWide(text);
+    const auto length = static_cast<UINT32>(wide.size());
+    const float width = limit.kind == TextLimit::Kind::None ? 0 : std::max(0.0F, limit.width);
     wil::com_ptr<IDWriteTextLayout> layout;
-    THROW_IF_FAILED(factory_->CreateTextLayout(wide.c_str(), static_cast<UINT32>(wide.size()), format.get(), 0, 0,
-                                               layout.put()));
+    THROW_IF_FAILED(factory_->CreateTextLayout(wide.c_str(), length, format.get(), width, 0, layout.put()));
+    THROW_IF_FAILED(layout->SetTypography(typography_.get(), {0, length}));
+    if (limit.kind == TextLimit::Kind::Ellipsis) {
+        wil::com_ptr<IDWriteInlineObject> sign;
+        THROW_IF_FAILED(factory_->CreateEllipsisTrimmingSign(format.get(), sign.put()));
+        const DWRITE_TRIMMING trimming{
+                .granularity = DWRITE_TRIMMING_GRANULARITY_CHARACTER, .delimiter = 0, .delimiterCount = 0};
+        THROW_IF_FAILED(layout->SetTrimming(&trimming, sign.get()));
+    }
+    const size_t strong_prefix = std::min(style.strong_prefix, text.size());
 
     // Over UTF-8, ICU reports byte offsets.
     UErrorCode status = U_ZERO_ERROR;
@@ -146,8 +266,13 @@ std::unique_ptr<TextLayout> DWriteTextSystem::createLayout(std::string_view text
         THROW_IF_FAILED(layout->SetFontFamilyName(L"Segoe UI Emoji", {first, last - first}));
     }
 
-    return std::make_unique<DWriteTextLayout>(std::move(layout), std::move(offsets), boundaries,
-                                              std::move(word_breaks));
+    const auto prefix_length = static_cast<UINT32>(offsets.utf16Offset(strong_prefix));
+    if (prefix_length > 0) {
+        THROW_IF_FAILED(layout->SetFontWeight(DWRITE_FONT_WEIGHT_SEMI_BOLD, {0, prefix_length}));
+    }
+
+    return std::make_unique<DWriteTextLayout>(std::move(layout), std::move(offsets), boundaries, std::move(word_breaks),
+                                              strong_prefix);
 }
 
 }  // namespace dwso

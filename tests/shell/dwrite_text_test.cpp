@@ -4,6 +4,7 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include <algorithm>
+#include <cctype>
 #include <cstddef>
 #include <initializer_list>
 #include <memory>
@@ -71,9 +72,9 @@ TEST_CASE("The quarters of a character give its start and its end") {
             "f",       "f",       "i",     " ",           "\U00020BB7",           " "};
     const std::string text = join(parts);
     const Offsets boundaries = boundariesOf(parts);
-    for (const bool monospace : {false, true}) {
-        CAPTURE(monospace);
-        const std::unique_ptr<TextLayout> layout = system.createLayout(text, {.monospace = monospace});
+    for (const FontRole font : {FontRole::Interface, FontRole::Log}) {
+        CAPTURE(font);
+        const std::unique_ptr<TextLayout> layout = system.createLayout(text, {.font = font});
         REQUIRE(toVector(layout->boundaries()) == boundaries);
         for (size_t i = 0; i + 1 < boundaries.size(); ++i) {
             const size_t begin = boundaries[i];
@@ -186,9 +187,9 @@ TEST_CASE("A point on a text that ends with a line separator gives offsets insid
 
 TEST_CASE("The height of a line does not depend on its characters") {
     DWriteTextSystem system;
-    for (const bool monospace : {false, true}) {
-        CAPTURE(monospace);
-        const TextStyle style{.monospace = monospace};
+    for (const FontRole font : {FontRole::Interface, FontRole::Log}) {
+        CAPTURE(font);
+        const TextStyle style{.font = font};
         const float height = system.createLayout("", style)->height();
         for (const std::string_view text : {"abc", "日本語", "\U0001F600", "\u1780", "\u0F40"}) {
             CAPTURE(text);
@@ -199,9 +200,9 @@ TEST_CASE("The height of a line does not depend on its characters") {
 
 TEST_CASE("The style selects the font and the size") {
     DWriteTextSystem system;
-    const std::unique_ptr<TextLayout> narrow = system.createLayout("iiii", {.monospace = false});
-    const std::unique_ptr<TextLayout> fixed = system.createLayout("iiii", {.monospace = true});
-    CHECK(fixed->width() == Catch::Approx(system.createLayout("WWWW", {.monospace = true})->width()));
+    const std::unique_ptr<TextLayout> narrow = system.createLayout("iiii", {.font = FontRole::Interface});
+    const std::unique_ptr<TextLayout> fixed = system.createLayout("iiii", {.font = FontRole::Log});
+    CHECK(fixed->width() == Catch::Approx(system.createLayout("WWWW", {.font = FontRole::Log})->width()));
     CHECK(narrow->width() < fixed->width());
     CHECK(system.createLayout("iiii", {.size = 24})->width() == Catch::Approx(2 * narrow->width()));
 }
@@ -220,6 +221,87 @@ TEST_CASE("A word break is never inside a character") {
     const std::unique_ptr<TextLayout> layout = system.createLayout("\u0D4E a", TextStyle{});
     CHECK(toVector(layout->boundaries()) == Offsets{0, 4, 5});
     CHECK(toVector(layout->wordBreaks()) == Offsets{0, 4, 5});
+}
+
+constexpr std::string_view kFileName = "a-rather-long-file-name-of-a-download.tar.zst";
+
+TextLimit ellipsisAt(float width) { return {.kind = TextLimit::Kind::Ellipsis, .width = width}; }
+
+TEST_CASE("A text that is wider than its limit is cut with an ellipsis") {
+    DWriteTextSystem system;
+    const std::unique_ptr<TextLayout> cut = system.createLayout(kFileName, {}, ellipsisAt(100));
+    CHECK(cut->elided());
+    CHECK(cut->width() <= 100);
+    CHECK(cut->height() == Catch::Approx(system.createLayout(kFileName, {})->height()));
+}
+
+TEST_CASE("A text that fits its limit is not cut") {
+    DWriteTextSystem system;
+    const std::unique_ptr<TextLayout> whole = system.createLayout(kFileName, {}, ellipsisAt(400));
+    CHECK_FALSE(whole->elided());
+    CHECK(whole->width() == Catch::Approx(system.createLayout(kFileName, {})->width()));
+}
+
+TEST_CASE("A wrapped text takes another line at its limit") {
+    DWriteTextSystem system;
+    const std::string_view text = "The server does not have the file";
+    const std::unique_ptr<TextLayout> one = system.createLayout(text, {});
+    const std::unique_ptr<TextLayout> two =
+            system.createLayout(text, {}, {.kind = TextLimit::Kind::Wrap, .width = one->width() * 2 / 3});
+    CHECK(two->height() == Catch::Approx(2 * one->height()));
+    CHECK(two->width() <= one->width() * 2 / 3);
+    CHECK_FALSE(two->elided());
+}
+
+TEST_CASE("Strong text is wider than normal text") {
+    DWriteTextSystem system;
+    CHECK(system.createLayout("Downloads", {.strong = true})->width() > system.createLayout("Downloads", {})->width());
+}
+
+TEST_CASE("A strong prefix has the weight of strong text and the rest does not") {
+    DWriteTextSystem system;
+    // The prefix is "日WW": 5 bytes and 3 UTF-16 units.
+    const std::string_view text = "日WWMMMM";
+    constexpr size_t kPrefix = 5;
+    const std::unique_ptr<TextLayout> normal = system.createLayout(text, {});
+    const std::unique_ptr<TextLayout> strong = system.createLayout(text, {.strong = true});
+    const std::unique_ptr<TextLayout> mixed = system.createLayout(text, {.strong_prefix = kPrefix});
+    CHECK(mixed->caretX(kPrefix) == Catch::Approx(strong->caretX(kPrefix)));
+    CHECK(mixed->width() - mixed->caretX(kPrefix) == Catch::Approx(normal->width() - normal->caretX(kPrefix)));
+    CHECK(mixed->width() != Catch::Approx(normal->width()));
+}
+
+TEST_CASE("A family that is not installed is named and replaced") {
+    DWriteTextSystem system;
+    CHECK(system.setFonts({.interface_family = "Consolas", .log_family = "dwso no such font"}) ==
+          std::vector<std::string>{"dwso no such font"});
+    // The log is in Consolas again, the interface in the named family.
+    CHECK(system.createLayout("iiii", {.font = FontRole::Log})->width() ==
+          Catch::Approx(system.createLayout("iiii", {})->width()));
+}
+
+TEST_CASE("Japanese that the chosen font lacks comes from the font of its role") {
+    DWriteTextSystem system;
+    // MS Gothic gives kana a whole em, Yu Gothic UI less.
+    const std::string_view kana = "\u3057\u3057\u3057";
+    CHECK(system.createLayout(kana, {.font = FontRole::Log, .size = 20})->width() == Catch::Approx(60));
+    CHECK(system.createLayout(kana, {.size = 20})->width() < 55);
+}
+
+TEST_CASE("Digits have one width, also in a font whose own digits differ") {
+    DWriteTextSystem system;
+    REQUIRE(system.setFonts({.interface_family = "Corbel"}).empty());
+    CHECK(system.createLayout("1111", {})->width() == Catch::Approx(system.createLayout("0000", {})->width()));
+}
+
+TEST_CASE("The installed families are listed by name, without regard to case") {
+    DWriteTextSystem system;
+    const std::vector<std::string> families = system.families();
+    CHECK(std::ranges::find(families, "Consolas") != families.end());
+    CHECK(std::ranges::find(families, "Segoe UI") != families.end());
+    CHECK(std::ranges::is_sorted(families, [](const std::string& left, const std::string& right) {
+        return std::ranges::lexicographical_compare(left, right, {}, ::tolower, ::tolower);
+    }));
 }
 
 }  // namespace

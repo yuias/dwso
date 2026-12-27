@@ -9,6 +9,7 @@
 
 #include <cstdint>
 #include <filesystem>
+#include <optional>
 #include <vector>
 
 #include "ui/canvas.h"
@@ -39,19 +40,39 @@ public:
     void strokeRect(const Rect& rect, const Color& color, float width, float radius = 0) override;
     void pushClip(const Rect& rect) override;
     void popClip() override;
-    void drawText(const TextLayout& layout, Point top_left, const Color& color) override;
+    void drawIcon(const Icon& icon, const Rect& rect, const Color& color) override;
+    void dashRect(const Rect& rect, const Color& color, float width) override;
+    void dropShadow(const Rect& rect, float radius, const Shadow& shadow) override;
+    void drawText(const TextLayout& layout, Point top_left, const Color& color,
+                  std::optional<Color> prefix = {}) override;
 
     ID3D11Device* device() const { return device_.get(); }
     ID2D1DeviceContext* context() const { return context_.get(); }
 
 private:
+    // How opaque a shadow is at each pixel. Lengths are in device pixels, and the bitmap is wider than the rectangle
+    // by the blur on each side.
+    struct ShadowMask {
+        UINT width;
+        UINT height;
+        float radius;
+        float blur;
+        wil::com_ptr<ID2D1Bitmap1> bitmap;
+    };
+
     // The rectangle with each edge on the nearest device pixel, so that rectangles that touch still do.
     D2D1_RECT_F snap(const Rect& rect) const;
+    ID2D1Bitmap1* shadowMask(UINT width, UINT height, float radius, float blur);
 
     wil::com_ptr<ID3D11Device> device_;
+    wil::com_ptr<ID2D1Factory1> factory_;
     wil::com_ptr<ID2D1DeviceContext> context_;
     wil::com_ptr<ID2D1SolidColorBrush> brush_;
-    float scale_ = 1;  // device pixels for one unit of length
+    wil::com_ptr<ID2D1SolidColorBrush> prefix_brush_;
+    wil::com_ptr<ID2D1StrokeStyle> icon_stroke_;
+    wil::com_ptr<ID2D1StrokeStyle> dash_stroke_;
+    std::vector<ShadowMask> shadow_masks_;  // the one used last is at the end
+    float scale_ = 1;                       // device pixels for one unit of length
 };
 
 // A flip-model swap chain for a window. A lost device is not recovered: present throws.

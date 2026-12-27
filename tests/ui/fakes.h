@@ -24,16 +24,29 @@ namespace dwso {
 inline constexpr float kFakeAdvance = 10;
 inline constexpr float kFakeHeight = 16;
 
-// Every grapheme cluster has the same advance.
+// Every grapheme cluster has the same advance, in every style.
 class FakeLayout : public TextLayout {
 public:
-    FakeLayout(std::string text, std::vector<size_t> boundaries, std::vector<size_t> word_breaks)
-        : text_(std::move(text)), boundaries_(std::move(boundaries)), word_breaks_(std::move(word_breaks)) {}
+    FakeLayout(std::string text, std::vector<size_t> boundaries, std::vector<size_t> word_breaks,
+               const TextStyle& style = {}, const TextLimit& limit = {})
+        : text_(std::move(text)),
+          boundaries_(std::move(boundaries)),
+          word_breaks_(std::move(word_breaks)),
+          style_(style),
+          limit_(limit) {}
 
     const std::string& text() const { return text_; }
+    const TextStyle& style() const { return style_; }
+    const TextLimit& limit() const { return limit_; }
 
-    float width() const override { return kFakeAdvance * static_cast<float>(boundaries_.size() - 1); }
-    float height() const override { return kFakeHeight; }
+    // A cut text is as wide as the whole characters that fit, and a wrapped one as its limit, with the lines that the
+    // whole text needs.
+    float width() const override {
+        if (elided()) return kFakeAdvance * std::floor(limit_.width / kFakeAdvance);
+        return lines() > 1 ? limit_.width : natural();
+    }
+    float height() const override { return kFakeHeight * static_cast<float>(lines()); }
+    bool elided() const override { return limit_.kind == TextLimit::Kind::Ellipsis && natural() > limit_.width; }
 
     float caretX(size_t offset) const override {
         const auto it = std::ranges::lower_bound(boundaries_, offset);
@@ -58,9 +71,17 @@ public:
     std::span<const size_t> wordBreaks() const override { return word_breaks_; }
 
 private:
+    float natural() const { return kFakeAdvance * static_cast<float>(boundaries_.size() - 1); }
+    int lines() const {
+        if (limit_.kind != TextLimit::Kind::Wrap || natural() <= limit_.width) return 1;
+        return static_cast<int>(std::ceil(natural() / std::max(limit_.width, kFakeAdvance)));
+    }
+
     std::string text_;
     std::vector<size_t> boundaries_;
     std::vector<size_t> word_breaks_;
+    TextStyle style_;
+    TextLimit limit_;
 };
 
 class FakeTextSystem : public TextSystem {
@@ -71,8 +92,19 @@ public:
     std::map<std::string, std::vector<size_t>, std::less<>> words;
 
     int layouts = 0;
+    std::vector<FontChoice> fonts;     // of the calls to setFonts
+    std::vector<std::string> missing;  // what setFonts answers
+    std::vector<std::string> installed;
 
-    std::unique_ptr<TextLayout> createLayout(std::string_view text, const TextStyle& /*style*/) override {
+    std::vector<std::string> setFonts(const FontChoice& choice) override {
+        fonts.push_back(choice);
+        return missing;
+    }
+
+    std::vector<std::string> families() override { return installed; }
+
+    std::unique_ptr<TextLayout> createLayout(std::string_view text, const TextStyle& style,
+                                             const TextLimit& limit = {}) override {
         ++layouts;
         std::vector<size_t> boundaries;
         if (const auto it = graphemes.find(text); it != graphemes.end()) {
@@ -85,7 +117,8 @@ public:
         }
         const auto word = words.find(text);
         std::vector<size_t> word_breaks = word != words.end() ? word->second : boundaries;
-        return std::make_unique<FakeLayout>(std::string(text), std::move(boundaries), std::move(word_breaks));
+        return std::make_unique<FakeLayout>(std::string(text), std::move(boundaries), std::move(word_breaks), style,
+                                            limit);
     }
 };
 
@@ -125,7 +158,7 @@ public:
 
 // One call to a canvas. Members that the call does not have keep their defaults.
 struct DrawCall {
-    enum class Type { Fill, Stroke, PushClip, PopClip, Text };
+    enum class Type { Fill, Stroke, PushClip, PopClip, Text, Icon, Dash, Shadow };
 
     Type type;
     Rect rect{};  // of text, only the top left corner
@@ -133,6 +166,8 @@ struct DrawCall {
     float width = 0;
     float radius = 0;
     std::string text{};
+    const dwso::Icon* icon = nullptr;
+    std::optional<Color> prefix{};  // of text with a prefix colour
 
     bool operator==(const DrawCall&) const = default;
 };
@@ -153,11 +188,24 @@ public:
     void pushClip(const Rect& rect) override { calls.push_back({.type = DrawCall::Type::PushClip, .rect = rect}); }
     void popClip() override { calls.push_back({.type = DrawCall::Type::PopClip}); }
 
-    void drawText(const TextLayout& layout, Point top_left, const Color& color) override {
+    void drawIcon(const Icon& icon, const Rect& rect, const Color& color) override {
+        calls.push_back({.type = DrawCall::Type::Icon, .rect = rect, .color = color, .icon = &icon});
+    }
+
+    void dashRect(const Rect& rect, const Color& color, float width) override {
+        calls.push_back({.type = DrawCall::Type::Dash, .rect = rect, .color = color, .width = width});
+    }
+
+    void dropShadow(const Rect& rect, float radius, const Shadow& shadow) override {
+        calls.push_back({.type = DrawCall::Type::Shadow, .rect = rect, .color = shadow.color, .radius = radius});
+    }
+
+    void drawText(const TextLayout& layout, Point top_left, const Color& color, std::optional<Color> prefix) override {
         calls.push_back({.type = DrawCall::Type::Text,
                          .rect = {.x = top_left.x, .y = top_left.y},
                          .color = color,
-                         .text = static_cast<const FakeLayout&>(layout).text()});
+                         .text = static_cast<const FakeLayout&>(layout).text(),
+                         .prefix = prefix});
     }
 };
 
