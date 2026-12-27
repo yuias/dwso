@@ -46,6 +46,17 @@ bool removeHeader(DownloadTask& task, std::string_view name) {
            }) > 0;
 }
 
+void replaceHeaders(DownloadTask& task, const std::map<std::string, std::string>& wanted) {
+    // What is new or changed is told before anything is set, which removes other spellings.
+    const std::map<std::string, std::string> before = task.headers;
+    std::erase_if(task.headers, [&](const auto& header) { return !wanted.contains(header.first); });
+    for (const auto& [name, value] : wanted) {
+        const auto found = before.find(name);
+        if (found != before.end() && found->second == value) continue;
+        setHeader(task, name, value);
+    }
+}
+
 void applyHeaderEdit(DownloadTask& task, const HeaderEdit& edit) {
     for (const Header& header : edit.set_headers) setHeader(task, header.name, header.value);
     if (edit.clear_referrer) removeHeader(task, "Referer");

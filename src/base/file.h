@@ -58,6 +58,9 @@ bool isDirectory(const std::filesystem::path& path);
 // the error is that of the system alone, for the caller to say what the directory was for.
 std::expected<void, Error> createDirectories(const std::filesystem::path& path);
 
+// Whether anything has the name: a file, a directory, a link, also one that leads nowhere.
+bool nameTaken(const std::filesystem::path& path);
+
 // Creates an empty file. False, with nothing changed, when the name is taken by anything: a file, a directory, a link,
 // also one that leads nowhere, or a device.
 std::expected<bool, Error> createEmptyFile(const std::filesystem::path& path);

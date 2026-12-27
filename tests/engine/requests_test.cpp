@@ -127,6 +127,22 @@ TEST_CASE("The headers of a download are Accept, User-Agent, Referer, its own an
                                           {"Accept-Encoding", "identity"}});
 }
 
+TEST_CASE("Basic authorization is the user and the password in base64") {
+    CHECK(basicAuthorization("user", "pass") == "Basic dXNlcjpwYXNz");
+    CHECK(basicAuthorization("user", "パスワード") == "Basic dXNlcjrjg5Hjgrnjg6/jg7zjg4k=");
+}
+
+TEST_CASE("A given authorization is sent in place of that of the task") {
+    DownloadTask task{.url = "http://h/"};
+    task.headers = {{"authorization", "Bearer token"}};
+
+    const auto headers = requestHeaders(task, defaultConfig("downloads"), "Basic dXNlcjpwYXNz");
+
+    REQUIRE(headers);
+    CHECK(valueOf(*headers, "Authorization") == "Basic dXNlcjpwYXNz");
+    CHECK(valueOf(*headers, "authorization") == std::nullopt);
+}
+
 TEST_CASE("An Accept-Encoding of the task is the only one") {
     DownloadTask task{.url = "http://h/"};
     task.headers = {{"accept-encoding", "gzip"}};

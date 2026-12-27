@@ -201,8 +201,80 @@ TEST_CASE("Only an empty file is removed") {
     CHECK(content(path / "one") == "x");
 }
 
-std::expected<fs::path, Error> move(const fs::path& file, const fs::path& target) {
-    return moveIntoDirectory(file, pathText(target));
+std::expected<fs::path, Error> move(const fs::path& file, std::string_view target,
+                                    const std::vector<std::string>& reserved = {}) {
+    const auto directory = moveTarget(file, target);
+    if (!directory) return std::unexpected(directory.error());
+    return moveIntoDirectory(file, *directory, kNow, reserved);
+}
+
+TEST_CASE("A finished file gets a name that is free") {
+    const Directory directory(false);
+    const fs::path file = directory.path() / "a.txt";
+    put(file, "content");
+
+    const auto renamed = renameDownload(file, "日本.txt", kNow, {});
+
+    REQUIRE(renamed);
+    CHECK(renamed->native() == (directory.path() / u8"日本.txt").native());
+    CHECK(names(directory.path()) == std::vector<std::string>{"日本.txt"});
+    CHECK(content(*renamed) == "content");
+}
+
+TEST_CASE("A finished file whose new name is taken gets another one, and the other file is left alone") {
+    const Directory directory(false);
+    put(directory.path() / "a.txt", "content");
+    put(directory.path() / "b.txt", "of the user");
+
+    const auto renamed = renameDownload(directory.path() / "a.txt", "b.txt", kNow, {});
+
+    REQUIRE(renamed);
+    CHECK(renamed->filename() == "b[1768053096643].txt");
+    CHECK(content(*renamed) == "content");
+    CHECK(content(directory.path() / "b.txt") == "of the user");
+    CHECK(names(directory.path()).size() == 2);
+}
+
+TEST_CASE("A finished file does not get a name that another download holds without a file") {
+    const Directory directory(false);
+    put(directory.path() / "a.txt", "content");
+    const std::vector<std::string> reserved{"B.TXT"};
+
+    const auto renamed = renameDownload(directory.path() / "a.txt", "b.txt", kNow, reserved);
+
+    REQUIRE(renamed);
+    CHECK(renamed->filename() == "b[1768053096643].txt");
+}
+
+TEST_CASE("A new name that the finished file has already changes nothing") {
+    const Directory directory(false);
+    put(directory.path() / "a.txt", "content");
+
+    const auto renamed = renameDownload(directory.path() / "a.txt", "a.txt", kNow, {});
+
+    REQUIRE(renamed);
+    CHECK(renamed->native() == (directory.path() / "a.txt").native());
+    CHECK(names(directory.path()) == std::vector<std::string>{"a.txt"});
+}
+
+TEST_CASE("A new name that differs only in case is given to the finished file") {
+    const Directory directory(false);
+    put(directory.path() / "a.txt", "content");
+
+    const auto renamed = renameDownload(directory.path() / "a.txt", "A.txt", kNow, {});
+
+    REQUIRE(renamed);
+    CHECK(renamed->filename() == "A.txt");
+    CHECK(names(directory.path()) == std::vector<std::string>{"A.txt"});
+    CHECK(content(*renamed) == "content");
+}
+
+TEST_CASE("A new name that would leave the directory is refused") {
+    const Directory directory(false);
+    put(directory.path() / "a.txt", "content");
+
+    CHECK_FALSE(renameDownload(directory.path() / "a.txt", "..\\b.txt", kNow, {}));
+    CHECK(names(directory.path()) == std::vector<std::string>{"a.txt"});
 }
 
 TEST_CASE("A file is moved into a new directory, given as an absolute or a relative path") {
@@ -212,14 +284,14 @@ TEST_CASE("A file is moved into a new directory, given as an absolute or a relat
 
     const fs::path absolute = directory.path() / "x" / "y" / "z";
     put(source / "a.txt", "hello");
-    const auto moved = move(source / "a.txt", absolute);
+    const auto moved = move(source / "a.txt", pathText(absolute));
     REQUIRE(moved);
     CHECK(moved->native() == (absolute / "a.txt").native());
     CHECK(content(absolute / "a.txt") == "hello");
     CHECK(names(source).empty());
 
     put(source / "a.txt", "again");
-    const auto relative = moveIntoDirectory(source / "a.txt", "./images/sub/");
+    const auto relative = move(source / "a.txt", "./images/sub/");
     REQUIRE(relative);
     CHECK(relative->native() == (source / "images" / "sub" / "a.txt").native());
     CHECK(content(*relative) == "again");
@@ -233,16 +305,16 @@ TEST_CASE("A target with .. and an empty target are refused") {
     put(source / "a.txt", "hello");
 
     for (const std::string_view target : {"../x", "a/../b", "..", "a\\.."}) {
-        const auto moved = moveIntoDirectory(source / "a.txt", target);
+        const auto moved = move(source / "a.txt", target);
         REQUIRE_FALSE(moved);
         CHECK(moved.error().message == "contains '..'");
     }
     for (const std::string_view target : {"", "   "}) {
-        const auto moved = moveIntoDirectory(source / "a.txt", target);
+        const auto moved = move(source / "a.txt", target);
         REQUIRE_FALSE(moved);
         CHECK(moved.error().message == "empty path");
     }
-    CHECK_FALSE(moveIntoDirectory(source / "a.txt", std::string_view("x\0y", 3)));
+    CHECK_FALSE(move(source / "a.txt", std::string_view("x\0y", 3)));
     CHECK(names(directory.path()) == std::vector<std::string>{"src"});
     CHECK(names(source) == std::vector<std::string>{"a.txt"});
 }
@@ -256,13 +328,41 @@ TEST_CASE("A moved file does not replace a file of its name") {
     put(source / "a.txt", "new");
     put(target / "a.txt", "old");
 
-    const auto moved = move(source / "a.txt", target);
+    const auto moved = move(source / "a.txt", pathText(target));
     REQUIRE(moved);
     CHECK(moved->filename() != "a.txt");
     CHECK(moved->parent_path().native() == target.native());
     CHECK(content(target / "a.txt") == "old");
     CHECK(content(*moved) == "new");
     CHECK(names(source).empty());
+}
+
+TEST_CASE("A moved file does not get a name that another download holds in the target") {
+    const Directory directory(false);
+    put(directory.path() / "a.txt", "content");
+
+    const auto moved = move(directory.path() / "a.txt", "sub", {"A.TXT"});
+
+    REQUIRE(moved);
+    CHECK(moved->filename() == "a[1768053096643].txt");
+    CHECK(content(*moved) == "content");
+}
+
+TEST_CASE("A link that leads nowhere at the target of a move is left alone, and nothing is written where it points") {
+    const Directory directory(false);
+    const fs::path target = directory.path() / "dest";
+    REQUIRE(createDirectories(target));
+    put(directory.path() / "a.txt", "content");
+    if (!CreateSymbolicLinkW((target / "a.txt").c_str(), (directory.path() / "elsewhere").c_str(),
+                             SYMBOLIC_LINK_FLAG_ALLOW_UNPRIVILEGED_CREATE)) {
+        SKIP("symbolic links cannot be created");
+    }
+
+    const auto moved = move(directory.path() / "a.txt", "dest");
+
+    REQUIRE(moved);
+    CHECK(moved->filename() == "a[1768053096643].txt");
+    CHECK(names(directory.path()) == std::vector<std::string>{"dest"});
 }
 
 TEST_CASE("A move into the directory of the file does nothing") {
@@ -272,7 +372,7 @@ TEST_CASE("A move into the directory of the file does nothing") {
 
     for (const std::string& target :
          {std::string("."), std::string("./"), pathText(directory.path()), pathText(directory.path()) + "/"}) {
-        const auto moved = moveIntoDirectory(file, target);
+        const auto moved = move(file, target);
         REQUIRE(moved);
         CHECK(moved->native() == file.native());
     }
@@ -284,8 +384,8 @@ TEST_CASE("A directory or a missing file is not moved") {
     const Directory directory(false);
     REQUIRE(createDirectories(directory.path() / "folder"));
 
-    CHECK_FALSE(moveIntoDirectory(directory.path() / "folder", "target"));
-    CHECK_FALSE(moveIntoDirectory(directory.path() / "missing", "target"));
+    CHECK_FALSE(move(directory.path() / "folder", "target"));
+    CHECK_FALSE(move(directory.path() / "missing", "target"));
     CHECK_FALSE(isDirectory(directory.path() / "target"));
     CHECK(isDirectory(directory.path() / "folder"));
 }

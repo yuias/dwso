@@ -69,8 +69,31 @@ std::expected<void, Error> copyThenRemove(const std::filesystem::path& from, con
     return removeFile(from);
 }
 
-std::expected<std::filesystem::path, Error> moveIntoDirectory(const std::filesystem::path& file,
-                                                              std::string_view target) {
+std::expected<std::filesystem::path, Error> renameDownload(const std::filesystem::path& file, std::string_view name,
+                                                           Timestamp now, std::span<const std::string> reserved) {
+    if (sanitizeFilename(name) != name) return std::unexpected(Error{std::format("not a file name: {}", name)});
+    const auto failure = [&](std::string_view cause) {
+        return std::unexpected(Error{std::format("cannot rename '{}' to '{}': {}", pathText(file), name, cause)});
+    };
+    if (!fileSize(file)) return failure("there is no such file");
+    // The search for a free name would give the file another one.
+    if (name == pathText(file.filename())) return file;
+
+    const std::filesystem::path directory = file.parent_path();
+    const int64_t unix_ms = unixMilliseconds(now);
+    for (uint32_t number = 0;; ++number) {
+        const auto candidate = candidateName(name, unix_ms, number);
+        if (!candidate) return failure("no free name");
+        if (isReserved(reserved, *candidate)) continue;
+        std::filesystem::path destination = directory / pathFromText(*candidate);
+        // Replaces no file. A name that differs only in case is that of the file itself, which then gets it.
+        const auto renamed = renameFile(file, destination);
+        if (renamed) return destination;
+        if (!nameTaken(destination)) return failure(renamed.error().message);
+    }
+}
+
+std::expected<std::filesystem::path, Error> moveTarget(const std::filesystem::path& file, std::string_view target) {
     if (trimWhiteSpace(target).empty()) return std::unexpected(Error{"empty path"});
     // A target comes from a script, which is not trusted to leave the place that it names.
     std::filesystem::path wanted;
@@ -80,10 +103,17 @@ std::expected<std::filesystem::path, Error> moveIntoDirectory(const std::filesys
     }
     if (hasNul(wanted)) return std::unexpected(Error{"contains a NUL character"});
 
-    // Moving a file onto itself must not rename it, which the search for a free name would do.
     const std::filesystem::path current = file.parent_path();
-    const std::filesystem::path directory = wanted.is_absolute() ? wanted : current / wanted;
-    if (wanted.empty() || samePath(directory, current)) return file;
+    std::filesystem::path directory = wanted.is_absolute() ? wanted : current / wanted;
+    if (wanted.empty() || samePath(directory, current)) return current;
+    return directory;
+}
+
+std::expected<std::filesystem::path, Error> moveIntoDirectory(const std::filesystem::path& file,
+                                                              const std::filesystem::path& directory, Timestamp now,
+                                                              std::span<const std::string> reserved) {
+    // Moving a file onto itself must not rename it, which the search for a free name would do.
+    if (samePath(directory, file.parent_path())) return file;
 
     const auto failure = [&](std::string_view cause) {
         return std::unexpected(
@@ -96,15 +126,16 @@ std::expected<std::filesystem::path, Error> moveIntoDirectory(const std::filesys
     }
 
     const std::string name = pathText(file.filename());
-    const int64_t unix_ms = unixMilliseconds(now());
-    const auto exists = [](const std::filesystem::path& path) { return isDirectory(path) || fileSize(path); };
+    const int64_t unix_ms = unixMilliseconds(now);
     for (uint32_t number = 0;; ++number) {
         const auto candidate = candidateName(name, unix_ms, number);
         if (!candidate) return failure("no free name");
+        if (isReserved(reserved, *candidate)) continue;
         std::filesystem::path destination = directory / pathFromText(*candidate);
         // Neither call replaces a file, also one that appeared a moment ago.
         if (renameFile(file, destination)) return destination;
-        if (exists(destination)) continue;
+        // Also a link that leads nowhere: a copy to it would be written where it points.
+        if (nameTaken(destination)) continue;
         // Also when the original cannot be deleted: the copy stays then, so another name would make another copy.
         if (const auto moved = copyThenRemove(file, destination); !moved) return failure(moved.error().message);
         return destination;

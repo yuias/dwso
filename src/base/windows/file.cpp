@@ -259,6 +259,10 @@ std::expected<void, Error> createDirectories(const std::filesystem::path& path) 
     return std::unexpected(Error{errorText(error)});
 }
 
+bool nameTaken(const std::filesystem::path& path) {
+    return !path.empty() && GetFileAttributesW(longPath(path).c_str()) != INVALID_FILE_ATTRIBUTES;
+}
+
 std::expected<bool, Error> createEmptyFile(const std::filesystem::path& path) {
     const std::wstring name = longPath(path);
     // Without the flag, a link at the name is followed, and the file that it points to is created.

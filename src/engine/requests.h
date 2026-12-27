@@ -5,7 +5,9 @@
 #include <chrono>
 #include <expected>
 #include <filesystem>
+#include <optional>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -23,8 +25,13 @@
 namespace dwso {
 
 // The headers of the requests for this download, in this order: Accept, User-Agent, Referer, then those of the task,
-// which replace one of the same name, and Accept-Encoding. An error for a header that cannot be sent.
-std::expected<std::vector<Header>, Error> requestHeaders(const DownloadTask& task, const Config& config);
+// which replace one of the same name, and Accept-Encoding. An `authorization` takes the place of an Authorization of
+// the task. An error for a header that cannot be sent.
+std::expected<std::vector<Header>, Error> requestHeaders(
+        const DownloadTask& task, const Config& config, const std::optional<std::string>& authorization = std::nullopt);
+
+// The value of an Authorization header of the scheme Basic.
+std::string basicAuthorization(std::string_view user, std::string_view password);
 
 // 0: no limit.
 struct RequestTimeouts {

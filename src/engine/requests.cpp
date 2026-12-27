@@ -78,7 +78,8 @@ RequestResult failed(std::string url, bool redirected, std::string error) {
 
 }  // namespace
 
-std::expected<std::vector<Header>, Error> requestHeaders(const DownloadTask& task, const Config& config) {
+std::expected<std::vector<Header>, Error> requestHeaders(const DownloadTask& task, const Config& config,
+                                                         const std::optional<std::string>& authorization) {
     std::vector<Header> headers{{.name = "Accept", .value = "*/*"},
                                 {.name = "User-Agent", .value = userAgentFor(config, task)}};
     const bool own_referer =
@@ -89,10 +90,15 @@ std::expected<std::vector<Header>, Error> requestHeaders(const DownloadTask& tas
         }
     }
     for (const auto& [name, value] : task.headers) replaceHeader(headers, name, value);
+    if (authorization) replaceHeader(headers, "Authorization", *authorization);
     // Nothing is decoded, so that the lengths of HEAD, GET and file are those of the same bytes.
     if (!findHeader(headers, "Accept-Encoding")) headers.push_back({.name = "Accept-Encoding", .value = "identity"});
     if (const auto valid = checkHeaders(headers); !valid) return std::unexpected(valid.error());
     return headers;
+}
+
+std::string basicAuthorization(std::string_view user, std::string_view password) {
+    return "Basic " + base64(std::format("{}:{}", user, password));
 }
 
 asio::awaitable<RequestResult> Requests::head(std::string url, std::vector<Header> headers) {

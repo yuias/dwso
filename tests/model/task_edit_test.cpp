@@ -107,6 +107,25 @@ TEST_CASE("Every spelling of a header is replaced or removed") {
     CHECK(task.headers.empty());
 }
 
+TEST_CASE("The headers of a task are replaced: added, changed and removed, and the others stay") {
+    DownloadTask task{.headers = {{"Cookie", "a=1"}, {"X-Old", "1"}, {"X-Same", "s"}}};
+
+    replaceHeaders(task, {{"Cookie", "a=2"}, {"X-New", "n"}, {"X-Same", "s"}});
+
+    CHECK(task.headers == std::map<std::string, std::string>{{"Cookie", "a=2"}, {"X-New", "n"}, {"X-Same", "s"}});
+}
+
+TEST_CASE("A header that is replaced in another spelling leaves the new value only") {
+    // A script adds `referer` to an object that has `Referer`, or the reverse, which sorts before the old name.
+    DownloadTask task{.headers = {{"Referer", "old"}}};
+    replaceHeaders(task, {{"Referer", "old"}, {"referer", "new"}});
+    CHECK(task.headers == std::map<std::string, std::string>{{"referer", "new"}});
+
+    task.headers = {{"referer", "old"}};
+    replaceHeaders(task, {{"Referer", "new"}, {"referer", "old"}});
+    CHECK(task.headers == std::map<std::string, std::string>{{"Referer", "new"}});
+}
+
 TEST_CASE("In an edit of headers the referrer wins over a header, and a removal over both") {
     DownloadTask task = newTask();
     task.headers = {{"Referer", "https://old/"}, {"Kept", "k"}, {"Gone", "g"}};

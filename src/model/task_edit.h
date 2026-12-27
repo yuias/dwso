@@ -1,6 +1,7 @@
 #ifndef DWSO_MODEL_TASK_EDIT_H_
 #define DWSO_MODEL_TASK_EDIT_H_
 
+#include <map>
 #include <string>
 #include <string_view>
 
@@ -23,6 +24,10 @@ void setHeader(DownloadTask& task, std::string_view name, std::string_view value
 // Removes every header of this name, compared without ASCII case. A record can have several spellings of one name after
 // a change of folder, and one that stayed would still be sent. False when there is none.
 bool removeHeader(DownloadTask& task, std::string_view name);
+// Makes the headers of the task those of `wanted`, as a script leaves them: one that is missing there is removed, and
+// one that is new or changed replaces every other spelling of its name, so that the value of the script is the one
+// that is sent.
+void replaceHeaders(DownloadTask& task, const std::map<std::string, std::string>& wanted);
 // The headers to set, then the referrer, then the headers to remove, so that the referrer wins over a `Referer` among
 // the headers, and a removal over everything.
 void applyHeaderEdit(DownloadTask& task, const HeaderEdit& edit);

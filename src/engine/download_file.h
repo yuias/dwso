@@ -33,12 +33,24 @@ std::expected<bool, Error> removeIfEmpty(const std::filesystem::path& file);
 // drive, which a rename cannot do.
 std::expected<void, Error> copyThenRemove(const std::filesystem::path& from, const std::filesystem::path& to);
 
-// Moves the file into `target` and returns its new path. A
-// relative target starts from the directory of the file; a missing one is created. A file of the same name there is
-// kept, and the moved file gets another name. Refuses an empty target and one with `..`. Nothing happens when the
-// target is the directory of the file.
+// Gives the file the name `name`, or else the next free one of candidateName, in its directory, and returns its new
+// path. A name in `reserved` is left out, as by settleName: a later start of its download would take the file for its
+// part. Nothing happens when the file has the name already; a name that differs only in case is given to it. A name
+// that sanitizeFilename would change is refused.
+std::expected<std::filesystem::path, Error> renameDownload(const std::filesystem::path& file, std::string_view name,
+                                                           Timestamp now, std::span<const std::string> reserved);
+
+// The directory that `target` names for the file, without a look at the disk. A relative target starts from the
+// directory of the file. Refuses an empty target and one with `..`.
+std::expected<std::filesystem::path, Error> moveTarget(const std::filesystem::path& file, std::string_view target);
+
+// Moves the file into `directory` and returns its new path. A
+// missing directory is created. A file of the same name there is kept, and the moved file gets another name, as it
+// does when its name is in `reserved`: those of other downloads in that directory. Nothing happens when `directory`
+// is that of the file.
 std::expected<std::filesystem::path, Error> moveIntoDirectory(const std::filesystem::path& file,
-                                                              std::string_view target);
+                                                              const std::filesystem::path& directory, Timestamp now,
+                                                              std::span<const std::string> reserved);
 
 }  // namespace dwso
 
