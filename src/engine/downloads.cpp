@@ -223,7 +223,7 @@ asio::awaitable<void> Downloads::finish(Uuid id) {
 
     // The line of the log comes first, so that a crash between the two writes downloads the file again instead of
     // losing the record. Neither failure makes the download fail.
-    const auto logged = co_await store_.appendCompleted(record(id), now());
+    const auto logged = co_await store_.appendCompleted(record(id));
     if (!logged) report(LogLevel::Error, std::format("cannot write the completion log: {}", logged.error().message));
     const auto saved = co_await save();
     if (!saved) report(LogLevel::Error, std::format("cannot save the queue: {}", saved.error().message));

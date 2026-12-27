@@ -254,28 +254,34 @@ TEST_CASE("A store that is destroyed with its context leaves no coroutine behind
     CHECK(captured.use_count() == 1);
 }
 
-TEST_CASE("Completed downloads are appended to the log of their UTC date") {
+TEST_CASE("Completed downloads are appended to the log of the local date on which they completed") {
     const TempDir temp;
     Engine engine(configDir(temp.path()));
-    DownloadTask completed = task();
-    completed.status = DownloadStatus::Completed;
-    completed.size = 1'024'000;
-    completed.started_at = parseTimestamp("2026-03-04T10:00:00Z").value();
-    completed.completed_at = parseTimestamp("2026-03-04T10:05:00Z").value();
-    const Timestamp late = parseTimestamp("2026-03-04T23:59:59Z").value();
-    const Timestamp after_midnight = parseTimestamp("2026-03-05T00:00:00Z").value();
-    const auto append = [&](Timestamp time) { return engine.complete(engine.store->appendCompleted(completed, time)); };
+    // The moment at which the 5th of March begins here, in whatever zone the machine is.
+    const Timestamp utc_midnight = parseTimestamp("2026-03-05T00:00:00Z").value();
+    const Timestamp midnight = utc_midnight - localOffset(utc_midnight);
+    DownloadTask before = task();
+    before.status = DownloadStatus::Completed;
+    before.size = 1'024'000;
+    before.started_at = midnight - std::chrono::minutes(5);
+    before.completed_at = midnight - std::chrono::seconds(1);
+    DownloadTask after = before;
+    after.completed_at = midnight + std::chrono::seconds(1);
+    const auto append = [&](const DownloadTask& each) { return engine.complete(engine.store->appendCompleted(each)); };
 
-    REQUIRE(append(late));
-    REQUIRE(append(late));
-    REQUIRE(append(after_midnight));
+    REQUIRE(append(before));
+    REQUIRE(append(before));
+    REQUIRE(append(after));
 
     const std::string first = readFile(engine.directory.logsDir() / "completed-20260304.jsonl");
     const std::string second = readFile(engine.directory.logsDir() / "completed-20260305.jsonl");
-    const std::string line = encodeCompleted(completedEntry(completed)) + "\n";
+    const std::string line = encodeCompleted(completedEntry(before)) + "\n";
     CHECK(first == line + line);
-    CHECK(second == line);
-    CHECK(decodeCompleted(line.substr(0, line.size() - 1))->duration_secs == 300.0);
+    CHECK(second == encodeCompleted(completedEntry(after)) + "\n");
+    // The times in an entry stay in UTC.
+    CHECK(decodeCompleted(line.substr(0, line.size() - 1))->completed_at == before.completed_at);
+    CHECK(line.contains(formatTimestamp(*before.completed_at)));
+    CHECK(decodeCompleted(line.substr(0, line.size() - 1))->duration_secs == 299.0);
 }
 
 TEST_CASE("A log that cannot be written is an error") {
@@ -283,7 +289,7 @@ TEST_CASE("A log that cannot be written is an error") {
     Engine engine(configDir(temp.path()));
     writeFile(engine.directory.logsDir(), "in the way");
 
-    const Saved appended = engine.complete(engine.store->appendCompleted(task(), now()));
+    const Saved appended = engine.complete(engine.store->appendCompleted(task()));
 
     REQUIRE_FALSE(appended);
     CHECK(appended.error().message.starts_with("create "));
@@ -382,7 +388,7 @@ TEST_CASE("The files are written in a config directory with a long path") {
     CHECK_FALSE(loaded.config_error);
     CHECK_FALSE(loaded.config_save_error);
     CHECK(engine.save({task()}));
-    CHECK(engine.complete(engine.store->appendCompleted(task(), now())));
+    CHECK(engine.complete(engine.store->appendCompleted(task())));
     CHECK(engine.complete(engine.store->updateConfig(setRetryCount(2))));
     CHECK(fileSize(engine.directory.queueFile()));
 

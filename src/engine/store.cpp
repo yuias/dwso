@@ -62,12 +62,13 @@ struct Store::Files {
         return queue.save(tasks);
     }
 
-    std::expected<void, Error> appendCompleted(const DownloadTask& task, Timestamp time) const {
+    std::expected<void, Error> appendCompleted(const DownloadTask& task) const {
         owner.check();
         if (const auto made = createDirectories(logs); !made) {
             return std::unexpected(Error{std::format("create {}: {}", pathText(logs), made.error().message)});
         }
-        const std::string name = std::format("completed-{:%Y%m%d}.jsonl", std::chrono::floor<std::chrono::days>(time));
+        const std::chrono::sys_days date(localDate(task.completed_at.value_or(now())));
+        const std::string name = std::format("completed-{:%Y%m%d}.jsonl", date);
         return appendLine(logs / name, encodeCompleted(completedEntry(task)));
     }
 
@@ -166,10 +167,10 @@ asio::awaitable<void> Store::write(std::shared_ptr<Saves> saves) {
     saves->writing = false;
 }
 
-asio::awaitable<std::expected<void, Error>> Store::appendCompleted(DownloadTask task, Timestamp now) {
+asio::awaitable<std::expected<void, Error>> Store::appendCompleted(DownloadTask task) {
     owner_.check();
     co_return co_await thread_->run(
-            [files = files_, record = std::move(task), now] { return files->appendCompleted(record, now); });
+            [files = files_, record = std::move(task)] { return files->appendCompleted(record); });
 }
 
 asio::awaitable<std::expected<Config, ConfigError>> Store::updateConfig(

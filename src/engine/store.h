@@ -63,8 +63,9 @@ public:
     // with the records of the last of them; each of them gets its result.
     asio::awaitable<std::expected<void, Error>> saveQueue(std::vector<DownloadTask> tasks);
 
-    // One line in the completion log of the UTC date of `now`.
-    asio::awaitable<std::expected<void, Error>> appendCompleted(DownloadTask task, Timestamp now);
+    // One line in the completion log of the local date on which the task completed, so that an entry lies in the file
+    // of its own day. Today's for a task without that time.
+    asio::awaitable<std::expected<void, Error>> appendCompleted(DownloadTask task);
 
     // Applies `change` to the last saved configuration, validates and saves it, and returns it. After an error,
     // configuration and file are as they were. `change` runs on the Store thread, so it owns what it uses.
