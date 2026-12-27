@@ -7,9 +7,12 @@
 #include <wil/result.h>
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <exception>
 #include <format>
+#include <future>
+#include <memory>
 #include <mutex>
 #include <optional>
 #include <string>
@@ -22,6 +25,7 @@
 #include "cli/window_state.h"
 #include "contract/event.h"
 #include "contract/intent.h"
+#include "engine/downloads.h"
 #include "platform/windows/folders.h"
 #include "session/controller.h"
 #include "shell/windows/clipboard.h"
@@ -33,6 +37,9 @@
 
 namespace dwso {
 namespace {
+
+// How long a log-off waits for the queue. Windows gives a program 5 seconds to answer.
+constexpr std::chrono::seconds kSessionEndWait(4);
 
 // How many frames a window that is not shown draws; nothing without the variable, when the window is shown.
 std::expected<std::optional<uint32_t>, Error> frameLimit() {
@@ -85,6 +92,23 @@ void handleMessages(const Window& window, Done done) {
     }
 }
 
+// Returns when queue.json is written, or after kSessionEndWait. The engine thread does the work meanwhile: it posts to
+// the window and never waits for its thread.
+void saveQueueAtLogOff(Engine& engine, AppLog& log) {
+    const auto promise = std::make_shared<std::promise<std::expected<void, Error>>>();
+    std::future<std::expected<void, Error>> saved = promise->get_future();
+    // The coroutine owns all that it uses, because it goes on when the wait is given up.
+    const bool accepted = engine.run([promise](Downloads& downloads) -> asio::awaitable<void> {
+        promise->set_value(co_await downloads.save());
+    });
+    if (!accepted) return;
+    if (saved.wait_for(kSessionEndWait) != std::future_status::ready) {
+        log.write(LogSeverity::Warn, "the queue was not saved at log-off in time");
+    } else if (const std::expected<void, Error> result = saved.get(); !result) {
+        log.write(LogSeverity::Error, "the queue was not saved at log-off: " + result.error().message);
+    }
+}
+
 struct WindowRun {
     Engine& engine;
     const ConfigDir& config_dir;
@@ -112,6 +136,10 @@ std::optional<std::string> showWindow(const WindowRun& run) {
     services.system_dark = systemUsesDark;
     // A window that is not shown has no icon either.
     services.tray = !run.frames;
+    std::function<void()> save_for_log_off;  // once there is something to save
+    services.session_end = [&save_for_log_off] {
+        if (save_for_log_off) save_for_log_off();
+    };
 
     const std::filesystem::path state_file = run.config_dir.path() / kWindowStateFile;
     const auto warn = [&log = run.log](const std::string& message) { log.write(LogSeverity::Warn, message); };
@@ -132,6 +160,22 @@ std::optional<std::string> showWindow(const WindowRun& run) {
         has_snapshot = has_snapshot || std::holds_alternative<ui_event::SnapshotChanged>(event);
     });
     window.place(SIZE{.cx = std::lround(saved.width), .cy = std::lround(saved.height)}, saved.maximised);
+    const auto write_state = [&window, &screen, &state_file, &warn] {
+        const WindowPlacement& placement = window.placement();
+        const std::expected<void, Error> written =
+                saveWindowState(state_file, {.width = static_cast<float>(placement.size.cx),
+                                             .height = static_cast<float>(placement.size.cy),
+                                             .maximised = placement.maximised,
+                                             .layout = screen.layout()});
+        if (!written) warn(written.error().message);
+    };
+    // The state first: it is written at once, while the queue can take as long as the disk does.
+    save_for_log_off = [&write_state, &run] {
+        write_state();
+        saveQueueAtLogOff(run.engine, run.log);
+    };
+    // Before what it uses is destroyed.
+    const auto forget = wil::scope_exit([&save_for_log_off] { save_for_log_off = nullptr; });
     run.quit.attach(&window);
     const auto leave = wil::scope_exit([&run] { run.quit.attach(nullptr); });
 
@@ -164,13 +208,7 @@ std::optional<std::string> showWindow(const WindowRun& run) {
     handleMessages(window, [] { return false; });
 
     if (!window.failure().empty()) return window.failure();
-    const WindowPlacement& placement = window.placement();
-    const std::expected<void, Error> written =
-            saveWindowState(state_file, {.width = static_cast<float>(placement.size.cx),
-                                         .height = static_cast<float>(placement.size.cy),
-                                         .maximised = placement.maximised,
-                                         .layout = screen.layout()});
-    if (!written) warn(written.error().message);
+    write_state();
     return std::nullopt;
 }
 

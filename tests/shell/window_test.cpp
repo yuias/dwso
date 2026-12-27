@@ -145,6 +145,7 @@ struct Fixture {
     HRESULT card_error = S_OK;              // what Direct3D answers for the card, when it fails
     wil::com_ptr<IDropTarget> drop_target;  // what would have been registered
     int revokes = 0;
+    int session_ends = 0;
     FakeArea tray_area;
     bool has_tray;
     Window window;
@@ -182,6 +183,7 @@ struct Fixture {
             ++revokes;
             return S_OK;
         };
+        given.session_end = [this] { ++session_ends; };
         // No test puts an icon into the notification area of the desktop.
         given.tray = has_tray;
         given.notify_icon = tray_area.notify();
@@ -657,6 +659,28 @@ TEST_CASE("The screen is asked to close, and the window goes once it agrees") {
     CHECK(f.screen.close_requests == 1);
     Fixture::pump();
     CHECK(f.window.hwnd() == nullptr);
+}
+
+TEST_CASE("The question whether the session may end is answered with yes, without asking the screen") {
+    const Fixture f;
+    CHECK(::SendMessageW(f.window.hwnd(), WM_QUERYENDSESSION, 0, ENDSESSION_LOGOFF) == TRUE);
+    CHECK(f.screen.close_requests == 0);
+}
+
+TEST_CASE("The end of the session is told once, before the message returns, and closes the window") {
+    Fixture f;
+    f.send(WM_ENDSESSION, TRUE, ENDSESSION_LOGOFF);
+    CHECK(f.session_ends == 1);
+    Fixture::pump();
+    CHECK(f.window.hwnd() == nullptr);
+}
+
+TEST_CASE("A log-off that is cancelled leaves the window") {
+    Fixture f;
+    f.send(WM_ENDSESSION, FALSE, ENDSESSION_LOGOFF);
+    Fixture::pump();
+    CHECK(f.session_ends == 0);
+    CHECK(f.window.hwnd() != nullptr);
 }
 
 TEST_CASE("An exception while a message is handled closes the window and is kept") {

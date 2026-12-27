@@ -581,6 +581,14 @@ LRESULT Window::onMessage(UINT message, WPARAM wparam, LPARAM lparam) {
             screen_->requestClose();
             afterScreen();
             return 0;
+        // Never held up, and the screen is not asked whatever the setting says: nobody may be there to answer.
+        case WM_QUERYENDSESSION: return TRUE;
+        case WM_ENDSESSION:
+            // False: the log-off was cancelled.
+            if (wparam == FALSE) return 0;
+            services_.session_end();
+            closeWindow();
+            return 0;
         case WM_SETTINGCHANGE: {
             if (screen_ == nullptr) break;
             const auto* const what = reinterpret_cast<const wchar_t*>(lparam);

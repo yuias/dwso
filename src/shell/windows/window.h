@@ -52,6 +52,9 @@ struct WindowServices {
     // Makes the window a target of drags from other programs, and ends that.
     std::function<HRESULT(HWND, IDropTarget*)> register_drop = ::RegisterDragDrop;
     std::function<HRESULT(HWND)> revoke_drop = ::RevokeDragDrop;
+    // Windows ends the session: what must not be lost is written before this returns, because the process may be ended
+    // then. It is called from inside the message, where the screen can be in the middle of a call, so it only reads.
+    std::function<void()> session_end = [] {};
     // Whether the window may have an icon in the notification area, and hides and shows itself for it. A window that a
     // test runs does neither.
     bool tray = false;
