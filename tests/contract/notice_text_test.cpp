@@ -73,6 +73,13 @@ TEST_CASE("Every message of a notice is there in English and in Japanese") {
     }
 }
 
+TEST_CASE("A folder that is kept says that its downloads are still stopping") {
+    const Notice notice = notice::Failed{.refusal = {.kind = Refusal::Kind::FolderBusy, .count = 2}};
+
+    CHECK(noticeText(Translator("en", {}), notice) ==
+          "The folder was kept: 2 download(s) are still stopping. Delete it again in a moment");
+}
+
 TEST_CASE("An undo names the downloads that it could not start again after the others, as an error") {
     const Notice notice = notice::Restored{.restored = 2, .not_started = 1};
 

@@ -377,6 +377,65 @@ TEST_CASE("a move to a folder that is not there is counted") {
     CHECK(noticeOf<notice::NotMoved>(notice).count == 1);
 }
 
+TEST_CASE("a deleted folder gives its downloads back to the default folder by one undo") {
+    Operations operations;
+    const Uuid first = operations.add("http://host.test/a.bin", "b");
+    const Uuid second = operations.add("http://host.test/b.bin", "b");
+
+    const auto removal = operations.complete(operations.operations.deleteFolder("b"));
+    CHECK(removal.removed);
+    CHECK_FALSE(removal.notice);
+    CHECK_FALSE(operations.downloads->config().folders.contains("b"));
+    CHECK(operations.operations.undoBatches() == 1);
+
+    operations.run(operations.operations.undoDelete());
+
+    CHECK(operations.queued() == Ids{first, second});
+}
+
+TEST_CASE("a download that is busy keeps its folder") {
+    Operations operations({.claim_wait = std::chrono::milliseconds(1)});
+    operations.attempts.stubborn = true;
+    const Uuid id = operations.add("http://host.test/a.bin", "b");
+    operations.start(id);
+    operations.until([&] { return operations.attempts.running(id) != nullptr; });
+
+    const auto removal = operations.complete(operations.operations.deleteFolder("b"));
+
+    CHECK_FALSE(removal.removed);
+    const auto notice = noticeOf<notice::Failed>(removal.notice);
+    CHECK(notice.refusal.kind == Refusal::Kind::FolderBusy);
+    CHECK(notice.refusal.count == 1);
+    CHECK(operations.downloads->config().folders.contains("b"));
+    operations.end(id, {});
+}
+
+TEST_CASE("a download that was added while its folder was deleted goes with it") {
+    Operations operations;
+    operations.add("http://host.test/a.bin", "b");
+
+    // The add runs while the configuration is saved, on the thread that both wait for.
+    const auto removal = operations.spawn(operations.operations.deleteFolder("b"));
+    const auto added =
+            operations.spawn(operations.downloads->add({.urls = {"http://host.test/late.bin"}, .folder_id = "b"}));
+    operations.until([&] { return removal->has_value() && added->has_value(); });
+
+    REQUIRE(**added);
+    CHECK(operations.downloads->tasks().empty());
+    CHECK(operations.operations.undoBatches() == 1);
+    CHECK(operations.downloads->history().size() == 2);
+}
+
+TEST_CASE("the folder `default` is not deleted") {
+    Operations operations;
+    operations.add();
+
+    const auto removal = operations.complete(operations.operations.deleteFolder("a"));
+
+    CHECK(noticeOf<notice::Failed>(removal.notice).refusal.kind == Refusal::Kind::DefaultFolderDelete);
+    CHECK(operations.downloads->tasks("a").size() == 1);
+}
+
 TEST_CASE("a move of a download whose run does not end in time is counted as busy") {
     Operations operations({.claim_wait = std::chrono::milliseconds(1)});
     operations.attempts.stubborn = true;

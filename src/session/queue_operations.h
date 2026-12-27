@@ -49,6 +49,14 @@ public:
     Result retry(std::vector<Uuid> targets);
     Result deleteTasks(std::vector<Uuid> targets);
     Result deleteFolderTasks(std::string folder);
+
+    struct FolderRemoval {
+        bool removed = false;
+        std::optional<Notice> notice{};
+    };
+    // Deletes the downloads of the folder as one batch of the undo, and takes the folder out of the configuration. The
+    // folder stays when one of them is busy.
+    asio::awaitable<FolderRemoval> deleteFolder(std::string folder);
     // Puts back the downloads of the last delete, each in front of the one that it stood in front of.
     Result undoDelete();
     // Moves the targets within their folders, which keep their order among themselves.
@@ -68,10 +76,20 @@ private:
         std::optional<Uuid> before{};  // the next one of its folder that stayed
     };
 
+    struct Removal {
+        std::vector<Deleted> deleted{};
+        size_t busy = 0;
+    };
+
     // Starts those of the targets that have one of the statuses.
     asio::awaitable<BatchCounts> startEach(std::vector<Uuid> targets, std::vector<DownloadStatus> statuses);
     // Deletes the targets as one batch of the undo.
     Result deleteBatch(std::vector<Uuid> targets);
+    // Takes the targets out of the queue and puts them into History.
+    asio::awaitable<Removal> removeEach(std::vector<Uuid> targets);
+    // Makes a batch of the undo of what was deleted, if anything was.
+    void keep(std::vector<Deleted> batch);
+    std::vector<Uuid> idsOf(const std::string& folder) const;
     // Saves, and gives the notice unless the save failed.
     Result saved(std::optional<Notice> notice);
 

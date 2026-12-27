@@ -126,7 +126,8 @@ struct ControllerFixture {
         engine = Engine::start({.config_dir = directory,
                                 .default_directory = pathText(temp.path()),
                                 .stop_limit = std::chrono::milliseconds(100),
-                                .attempts = attempts});
+                                .attempts = attempts,
+                                .hooks = hooks});
         controller = std::make_unique<Controller>(*engine, options);
     }
 
@@ -172,6 +173,7 @@ struct ControllerFixture {
     ConfigDir directory;
     Config config;
     std::shared_ptr<FakeAttempts> attempts = std::make_shared<FakeAttempts>();
+    std::shared_ptr<Hooks> hooks{};  // no scripts run without one
     ControllerOptions options{.config_dir = directory};
 
     std::mutex mutex;

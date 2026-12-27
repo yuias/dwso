@@ -21,6 +21,7 @@
 #include "contract/notice.h"
 #include "contract/snapshot.h"
 #include "engine/fake_attempts.h"
+#include "engine/fake_hooks.h"
 #include "model/config.h"
 #include "model/settings.h"
 #include "model/task.h"
@@ -351,6 +352,150 @@ TEST_CASE("a request to quit is given back to the window") {
         return std::ranges::any_of(fixture.events,
                                    [](const UiEvent& event) { return std::holds_alternative<ui_event::Quit>(event); });
     });
+}
+
+// The first event of a kind that arrives.
+template <class T>
+T awaitEvent(ControllerFixture& fixture) {
+    std::optional<T> found;
+    until([&] {
+        const std::scoped_lock lock(fixture.mutex);
+        for (const UiEvent& event : fixture.events) {
+            if (const T* one = std::get_if<T>(&event)) {
+                found = *one;
+                return true;
+            }
+        }
+        return false;
+    });
+    return *found;
+}
+
+TEST_CASE("opening the settings gives the configuration and the script files") {
+    ControllerFixture fixture;
+    std::filesystem::create_directory(fixture.temp.path() / "scripts");
+    std::ofstream(fixture.temp.path() / "scripts" / "rename.js") << "\n";
+    fixture.start();
+
+    fixture.controller->send(intent::OpenSettings{});
+
+    const auto read = awaitEvent<ui_event::SettingsRead>(fixture);
+    CHECK(read.config.folders.size() == 2);
+    CHECK(read.script_files == std::vector<std::string>{"rename.js"});
+}
+
+TEST_CASE("a draft that is applied is answered before the notice of a restart") {
+    ControllerFixture fixture;
+    fixture.start();
+    fixture.controller->send(intent::OpenSettings{});
+    const Config original = awaitEvent<ui_event::SettingsRead>(fixture).config;
+    Config draft = original;
+    draft.download.retry_count = 5;
+
+    fixture.controller->send(intent::ApplySettings{.request = 4, .original = original, .draft = draft});
+
+    const Notice notice = awaitNotice(fixture);
+    REQUIRE(std::holds_alternative<notice::RestartRequired>(notice));
+    CHECK(fixture.onEngine([](Downloads& downloads) { return downloads.config().download.retry_count; }) == 5);
+    const std::scoped_lock lock(fixture.mutex);
+    const auto answer = std::ranges::find_if(fixture.events, [](const UiEvent& event) {
+        return std::holds_alternative<ui_event::SettingsApplied>(event);
+    });
+    const auto noticed = std::ranges::find_if(
+            fixture.events, [](const UiEvent& event) { return std::holds_alternative<ui_event::Noticed>(event); });
+    REQUIRE(answer != fixture.events.end());
+    CHECK(answer < noticed);
+    CHECK(std::get<ui_event::SettingsApplied>(*answer).request == 4);
+    CHECK_FALSE(std::get<ui_event::SettingsApplied>(*answer).refusal);
+}
+
+TEST_CASE("a draft that is refused is answered with why, and nothing is saved") {
+    ControllerFixture fixture;
+    fixture.start();
+    fixture.controller->send(intent::OpenSettings{});
+    const Config original = awaitEvent<ui_event::SettingsRead>(fixture).config;
+    Config draft = original;
+    draft.download.default_directory.clear();
+
+    fixture.controller->send(intent::ApplySettings{.request = 1, .original = original, .draft = draft});
+
+    const auto answer = awaitEvent<ui_event::SettingsApplied>(fixture);
+    REQUIRE(answer.refusal);
+    CHECK(answer.refusal->refusal.kind == Refusal::Kind::EmptyDefaultDirectory);
+    CHECK(fixture.onEngine([](Downloads& downloads) { return downloads.config(); }) == original);
+}
+
+TEST_CASE("a second new folder is named folder_2") {
+    ControllerFixture fixture;
+    fixture.start();
+
+    fixture.controller->send(intent::CreateFolder{});
+    fixture.controller->send(intent::CreateFolder{});
+
+    fixture.awaitSnapshot([](const Snapshot& snapshot) { return snapshot.folders.size() == 4; });
+    const Config config = fixture.onEngine([](Downloads& downloads) { return downloads.config(); });
+    const auto first = awaitEvent<ui_event::FolderCreated>(fixture);
+    CHECK(config.folders.at(first.id).name == "folder_1");
+    CHECK(config.folders.at(first.id).save_path == config.download.default_directory);
+    CHECK(folderIdByName(config, "folder_2"));
+}
+
+TEST_CASE("a deleted folder is told") {
+    ControllerFixture fixture;
+    fixture.start();
+
+    fixture.controller->send(intent::DeleteFolder{.folder = "b"});
+
+    CHECK(awaitEvent<ui_event::FolderDeleted>(fixture).id == "b");
+}
+
+TEST_CASE("a reload reads a changed override of a text, and gives the settings") {
+    ControllerFixture fixture;
+    fixture.start();
+    fixture.awaitSnapshot();
+    std::filesystem::create_directory(fixture.temp.path() / "locales");
+    std::ofstream(fixture.temp.path() / "locales" / "en.toml") << "gui-search-history = \"Find\"\n";
+
+    fixture.controller->send(intent::ReloadConfig{});
+
+    CHECK(std::holds_alternative<notice::ConfigReloaded>(awaitNotice(fixture)));
+    awaitEvent<ui_event::SettingsRead>(fixture);
+    fixture.awaitSnapshot(
+            [](const Snapshot& snapshot) { return snapshot.translator->text("gui-search-history") == "Find"; });
+}
+
+TEST_CASE("a reload while a download has a run is refused") {
+    ControllerFixture fixture;
+    const DownloadTask task = makeTask();
+    fixture.start({task});
+    fixture.controller->send(intent::Toggle{.targets = {task.id}});
+
+    fixture.controller->send(intent::ReloadConfig{});
+
+    const Notice notice = awaitNotice(fixture);
+    REQUIRE(std::holds_alternative<notice::Failed>(notice));
+    CHECK(std::get<notice::Failed>(notice).refusal.kind == Refusal::Kind::ReloadWhileActive);
+}
+
+TEST_CASE("reloading the scripts where none run is refused") {
+    ControllerFixture fixture;
+    fixture.start();
+
+    fixture.controller->send(intent::ReloadScripts{});
+
+    const Notice notice = awaitNotice(fixture);
+    REQUIRE(std::holds_alternative<notice::Failed>(notice));
+    CHECK(std::get<notice::Failed>(notice).refusal.kind == Refusal::Kind::ScriptsDisabled);
+}
+
+TEST_CASE("reloading the scripts says that they are reloaded") {
+    ControllerFixture fixture;
+    fixture.hooks = std::make_shared<testing::FakeHooks>();
+    fixture.start();
+
+    fixture.controller->send(intent::ReloadScripts{});
+
+    CHECK(std::holds_alternative<notice::ScriptsReloaded>(awaitNotice(fixture)));
 }
 
 }  // namespace

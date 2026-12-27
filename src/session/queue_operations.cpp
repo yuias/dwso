@@ -6,6 +6,7 @@
 #include <cstdint>
 #include <expected>
 #include <format>
+#include <iterator>
 #include <map>
 #include <optional>
 #include <set>
@@ -19,6 +20,7 @@
 #include "engine/store.h"
 #include "model/config.h"
 #include "model/messages.h"
+#include "session/settings_operations.h"
 
 namespace dwso {
 namespace {
@@ -172,14 +174,70 @@ QueueOperations::Result QueueOperations::deleteTasks(std::vector<Uuid> targets) 
 
 QueueOperations::Result QueueOperations::deleteFolderTasks(std::string folder) {
     thread_.check();
+    co_return co_await saved(co_await deleteBatch(idsOf(folder)));
+}
+
+asio::awaitable<QueueOperations::FolderRemoval> QueueOperations::deleteFolder(std::string folder) {
+    thread_.check();
+    const auto configured = downloads_.config().folders.find(folder);
+    if (configured == downloads_.config().folders.end()) {
+        co_return FolderRemoval{
+                .notice = notice::Failed{.refusal = {.kind = Refusal::Kind::FolderNotFound, .detail = folder}}};
+    }
+    if (configured->second.name == kDefaultFolderName) {
+        co_return FolderRemoval{.notice = notice::Failed{.refusal = {.kind = Refusal::Kind::DefaultFolderDelete}}};
+    }
+
+    Removal removal = co_await removeEach(idsOf(folder));
+    std::optional<Refusal> refusal;
+    if (removal.busy > 0) {
+        refusal = Refusal{.kind = Refusal::Kind::FolderBusy, .count = removal.busy};
+    } else {
+        const std::expected<void, ConfigError> updated = co_await stopped_.after(
+                downloads_.updateConfig([folder](Config& config) -> std::expected<void, ConfigError> {
+                    config.folders.erase(folder);
+                    return {};
+                }));
+        if (!updated) {
+            refusal = refusalOf(updated.error());
+        } else {
+            // A download that was added meanwhile would stay in a folder that no list shows.
+            Removal late = co_await removeEach(idsOf(folder));
+            std::ranges::move(late.deleted, std::back_inserter(removal.deleted));
+        }
+    }
+
+    const bool changed = !removal.deleted.empty();
+    keep(std::move(removal.deleted));
+    FolderRemoval result{.removed = !refusal};
+    if (refusal) result.notice = notice::Failed{.refusal = std::move(*refusal)};
+    // The downloads can be gone although the folder stays.
+    if (changed) result.notice = co_await saved(std::move(result.notice));
+    co_return result;
+}
+
+QueueOperations::Result QueueOperations::deleteBatch(std::vector<Uuid> targets) {
+    Removal removal = co_await removeEach(std::move(targets));
+    keep(std::move(removal.deleted));
+    if (removal.busy > 0) co_return notice::Busy{.count = removal.busy};
+    co_return std::nullopt;
+}
+
+void QueueOperations::keep(std::vector<Deleted> batch) {
+    if (batch.empty()) return;
+    undo_.push_back(std::move(batch));
+    if (undo_.size() > kMaxUndoBatches) undo_.pop_front();
+}
+
+std::vector<Uuid> QueueOperations::idsOf(const std::string& folder) const {
     std::vector<Uuid> ids;
     downloads_.visitTasks([&](const DownloadTask& task) {
         if (task.folder_id == folder) ids.push_back(task.id);
     });
-    co_return co_await saved(co_await deleteBatch(std::move(ids)));
+    return ids;
 }
 
-QueueOperations::Result QueueOperations::deleteBatch(std::vector<Uuid> targets) {
+asio::awaitable<QueueOperations::Removal> QueueOperations::removeEach(std::vector<Uuid> targets) {
     // In the order of the queue, which is the order in which they are put back, with where each of them stands.
     const std::set<Uuid> wanted(targets.begin(), targets.end());
     std::vector<Uuid> ids;
@@ -200,11 +258,10 @@ QueueOperations::Result QueueOperations::deleteBatch(std::vector<Uuid> targets) 
     });
 
     auto removed = co_await stopped_.after(downloads_.remove(ids));
-    std::vector<Deleted> batch;
-    size_t busy = 0;
+    Removal removal;
     for (size_t i = 0; i < removed.size(); ++i) {
         if (!removed[i]) {
-            ++busy;
+            ++removal.busy;
             log_(LogLevel::Warn, removed[i].error().message());
             continue;
         }
@@ -214,14 +271,9 @@ QueueOperations::Result QueueOperations::deleteBatch(std::vector<Uuid> targets) 
         DownloadTask entry = deleted.task;
         entry.status = DownloadStatus::Deleted;
         downloads_.addToHistory(std::move(entry));
-        batch.push_back(std::move(deleted));
+        removal.deleted.push_back(std::move(deleted));
     }
-    if (!batch.empty()) {
-        undo_.push_back(std::move(batch));
-        if (undo_.size() > kMaxUndoBatches) undo_.pop_front();
-    }
-    if (busy > 0) co_return notice::Busy{.count = busy};
-    co_return std::nullopt;
+    co_return removal;
 }
 
 QueueOperations::Result QueueOperations::undoDelete() {
@@ -337,9 +389,7 @@ QueueOperations::Result QueueOperations::setMaxConcurrent(uint32_t limit) {
                 return {};
             }));
     if (updated) co_return std::nullopt;
-    const Refusal::Kind kind =
-            updated.error().kind == ConfigError::Kind::NotSaved ? Refusal::Kind::NotSaved : Refusal::Kind::Validation;
-    co_return notice::Failed{.refusal = {.kind = kind, .detail = updated.error().message}};
+    co_return notice::Failed{.refusal = refusalOf(updated.error())};
 }
 
 void QueueOperations::clearHistory() {

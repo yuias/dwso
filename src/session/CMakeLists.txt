@@ -3,6 +3,7 @@ add_library(dwso_session STATIC
     controller.cpp
     publish_rule.cpp
     queue_operations.cpp
+    settings_operations.cpp
     snapshot_builder.cpp
     url_source.cpp
 )

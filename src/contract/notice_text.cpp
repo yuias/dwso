@@ -122,7 +122,8 @@ struct Writer {
             case DuplicateFolderName: return with("cmd-error-duplicate-folder-name", "name");
             case DefaultFolderRename: return translator.text("cmd-error-default-folder-rename");
             case DefaultFolderDelete: return translator.text("cmd-error-default-folder-delete");
-            case FolderBusy: return counted("cmd-error-folder-busy", refusal.count);
+            // The downloads go to History when their runs end, which the message of the command line does not say.
+            case FolderBusy: return counted("gui-notice-folder-busy", refusal.count);
             case ReloadWhileActive: return translator.text("cmd-error-reload-active-downloads");
             case ScriptsDisabled: return translator.text("cmd-error-scripts-disabled");
             case ReloadScripts: return with("cmd-error-reload-scripts", "error");

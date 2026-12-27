@@ -10,6 +10,7 @@ gui-drawing = "Drawing"
 gui-drawing-software = "Software"
 gui-drawing-gpu = "Graphics card"
 gui-drawing-failed = "The graphics card cannot be used: {{.error}}"
+gui-notice-folder-busy = "The folder was kept: {{.count}} download(s) are still stopping. Delete it again in a moment"
 
 [ja]
 gui-notice-clipboard-busy = "クリップボードが他のプログラムで使用中です。再試行してください"
@@ -21,3 +22,4 @@ gui-drawing = "描画"
 gui-drawing-software = "ソフトウェア"
 gui-drawing-gpu = "グラフィックカード"
 gui-drawing-failed = "グラフィックカードを使用できません: {{.error}}"
+gui-notice-folder-busy = "{{.count}}件のダウンロードが停止処理中のため、フォルダを残しました。少し待ってからもう一度削除してください"

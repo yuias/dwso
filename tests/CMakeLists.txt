@@ -262,6 +262,7 @@ add_executable(dwso_session_tests
     session/controller_test.cpp
     session/publish_rule_test.cpp
     session/queue_operations_test.cpp
+    session/settings_operations_test.cpp
     session/snapshot_builder_test.cpp
     session/url_source_test.cpp
 )

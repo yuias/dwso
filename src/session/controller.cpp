@@ -30,13 +30,17 @@
 #include "contract/snapshot.h"
 #include "contract/translator.h"
 #include "engine/downloads.h"
+#include "engine/hooks.h"
 #include "engine/response.h"
+#include "engine/store.h"
 #include "model/settings.h"
 #include "model/task.h"
 #include "model/task_edit.h"
 #include "model/url.h"
+#include "script/files.h"
 #include "session/publish_rule.h"
 #include "session/queue_operations.h"
+#include "session/settings_operations.h"
 #include "session/snapshot_builder.h"
 #include "session/stop_flag.h"
 #include "session/url_source.h"
@@ -86,6 +90,10 @@ private:
     // The one notice of the intent, if it has one.
     QueueOperations::Result carryOut(const Intent& intent);
     void openFolderOf(Uuid id);
+    // The names of the files of the scripts directory, read on the thread for files.
+    asio::awaitable<std::vector<std::string>> scriptNames();
+    // The configuration as it is, for the settings.
+    asio::awaitable<void> sendSettings();
     // The parameter as for publish().
     asio::awaitable<void> openFolder(std::filesystem::path folder, std::shared_ptr<Core> self);
     // Asks the server beside the queue of intents. The preview before is cancelled.
@@ -121,6 +129,8 @@ private:
     std::optional<Uuid> focus_{};
     std::shared_ptr<const Translator> translator_{};
     std::string language_{};  // of `translator_`, as the configuration has it
+    // The files of `translator_` are to be read again. A flag, so that a load that runs meanwhile does not end it.
+    bool reread_texts_ = false;
     std::shared_ptr<const Snapshot> last_{};
     BuildCounts counts_{};
     ThreadCheck thread_;
@@ -207,6 +217,43 @@ QueueOperations::Result Controller::Core::carryOut(const Intent& intent) {
         operations.clearHistory();
     } else if (const auto* limit = std::get_if<intent::SetMaxConcurrent>(&intent)) {
         co_return co_await operations.setMaxConcurrent(limit->limit);
+    } else if (std::holds_alternative<intent::OpenSettings>(intent)) {
+        co_await sendSettings();
+    } else if (const auto* apply = std::get_if<intent::ApplySettings>(&intent)) {
+        AppliedSettings applied = co_await applySettings(*downloads_, stopped_, apply->original, apply->draft);
+        options_.sink(ui_event::SettingsApplied{.request = apply->request, .refusal = std::move(applied.refusal)});
+        // After the answer: the dialog closes with it, and the notice belongs in the status bar.
+        if (!applied.restart.empty()) co_return notice::RestartRequired{.fields = std::move(applied.restart)};
+    } else if (std::holds_alternative<intent::CreateFolder>(intent)) {
+        std::expected<std::string, Refusal> created = co_await createFolder(*downloads_, stopped_);
+        if (!created) co_return notice::Failed{.refusal = std::move(created.error())};
+        std::vector<std::string> files = co_await scriptNames();
+        options_.sink(ui_event::FolderCreated{
+                .id = std::move(*created), .config = downloads_->config(), .script_files = std::move(files)});
+    } else if (const auto* removing = std::get_if<intent::DeleteFolder>(&intent)) {
+        QueueOperations::FolderRemoval removal = co_await operations.deleteFolder(removing->folder);
+        if (removal.removed) options_.sink(ui_event::FolderDeleted{.id = removing->folder});
+        co_return std::move(removal.notice);
+    } else if (std::holds_alternative<intent::ReloadConfig>(intent)) {
+        const std::expected<void, ConfigError> reloaded = co_await stopped_.after(downloads_->reloadConfig());
+        if (!reloaded) {
+            const Refusal::Kind kind = reloaded.error().kind == ConfigError::Kind::Busy
+                                               ? Refusal::Kind::ReloadWhileActive
+                                               : Refusal::Kind::ReloadConfig;
+            co_return notice::Failed{.refusal = {.kind = kind, .detail = reloaded.error().message}};
+        }
+        reread_texts_ = true;
+        co_await sendSettings();
+        co_return notice::ConfigReloaded{};
+    } else if (std::holds_alternative<intent::ReloadScripts>(intent)) {
+        Hooks* const hooks = engine_.hooks();
+        if (!hooks) co_return notice::Failed{.refusal = {.kind = Refusal::Kind::ScriptsDisabled}};
+        const std::expected<void, Error> reloaded = co_await stopped_.after(hooks->reload());
+        if (!reloaded) {
+            co_return notice::Failed{
+                    .refusal = {.kind = Refusal::Kind::ReloadScripts, .detail = reloaded.error().message}};
+        }
+        co_return notice::ScriptsReloaded{};
     } else {
         // What the window cannot send yet.
         options_.log(LogLevel::Warn, std::format("the request `{}` is not handled", intentName(intent)));
@@ -233,6 +280,22 @@ asio::awaitable<void> Controller::Core::openFolder(std::filesystem::path folder,
     } catch (const Stopped&) {
         co_return;
     }
+}
+
+asio::awaitable<std::vector<std::string>> Controller::Core::scriptNames() {
+    co_return co_await stopped_.after(
+            engine_.files().run([directory = options_.config_dir, scripts = downloads_->config().scripts] {
+                std::vector<std::string> names;
+                for (const std::filesystem::path& file : scanScriptFiles(scriptsDirectory(directory, scripts))) {
+                    names.push_back(pathText(file));
+                }
+                return names;
+            }));
+}
+
+asio::awaitable<void> Controller::Core::sendSettings() {
+    std::vector<std::string> files = co_await scriptNames();
+    options_.sink(ui_event::SettingsRead{.config = downloads_->config(), .script_files = std::move(files)});
 }
 
 void Controller::Core::startPreview(const intent::Preview& asked) {
@@ -337,7 +400,8 @@ asio::awaitable<void> Controller::Core::build() {
     state_.dirty = false;
     state_.urgent = false;
     const std::string language = downloads_->config().general.language;
-    if (!translator_ || language != language_) {
+    if (!translator_ || reread_texts_ || language != language_) {
+        reread_texts_ = false;
         co_await loadTranslator(language);
         if (closing_) co_return;
     }
