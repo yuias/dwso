@@ -202,21 +202,23 @@ target_link_libraries(dwso_front_tests PRIVATE dwso_front Catch2::Catch2WithMain
 dwso_configure_target(dwso_front_tests)
 catch_discover_tests(dwso_front_tests)
 
-add_executable(dwso_tui_tests
-    tui/fit_test.cpp
-    tui/input_test.cpp
-    tui/keys_test.cpp
-    tui/line_edit_test.cpp
-)
-target_link_libraries(dwso_tui_tests PRIVATE dwso_tui Catch2::Catch2WithMain)
-dwso_configure_target(dwso_tui_tests)
-catch_discover_tests(dwso_tui_tests)
-
 # The made-up data of the mock of the window.
 add_library(dwso_mock_data STATIC support/mock_data.cpp)
 target_include_directories(dwso_mock_data PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
 target_link_libraries(dwso_mock_data PUBLIC dwso_contract)
 dwso_configure_target(dwso_mock_data)
+
+add_executable(dwso_tui_tests
+    tui/details_test.cpp
+    tui/fit_test.cpp
+    tui/input_test.cpp
+    tui/keys_test.cpp
+    tui/line_edit_test.cpp
+    tui/main_screen_test.cpp
+)
+target_link_libraries(dwso_tui_tests PRIVATE dwso_tui dwso_mock_data Catch2::Catch2WithMain)
+dwso_configure_target(dwso_tui_tests)
+catch_discover_tests(dwso_tui_tests)
 
 # A screen of text fields only.
 add_library(dwso_fields_screen STATIC support/fields_screen.cpp)
@@ -350,8 +352,8 @@ if(WIN32)
     catch_discover_tests(dwso_window_mode_tests)
 endif()
 
-# src/ui, src/front and src/contract must stay free of system headers and of the engine, and src/front of ui too. ninja
-# knows which headers each of their objects was compiled from.
+# src/ui, src/front, src/tui and src/contract must stay free of system headers and of the engine, and src/front and
+# src/tui of ui too. ninja knows which headers each of their objects was compiled from.
 if(WIN32)
     set(check_includes ${CMAKE_COMMAND}
         -DNINJA=${CMAKE_MAKE_PROGRAM}
@@ -369,6 +371,12 @@ if(WIN32)
         COMMAND ${check_includes}
             "-DALLOWED=front|contract|model|base"
             "-DOBJECTS=$<TARGET_OBJECTS:dwso_front>"
+            -P ${check_includes_script}
+    )
+    add_test(NAME tui_includes_only_what_it_may
+        COMMAND ${check_includes}
+            "-DALLOWED=tui|front|contract|model|base"
+            "-DOBJECTS=$<TARGET_OBJECTS:dwso_tui>"
             -P ${check_includes_script}
     )
 endif()

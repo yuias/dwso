@@ -3,6 +3,7 @@
 
 #include <string>
 #include <string_view>
+#include <vector>
 
 // A text cut to a number of columns of the terminal.
 
@@ -17,6 +18,10 @@ std::string fitText(std::string_view text, int columns);
 
 // The same for the name of a file, which keeps its extension: the cut is before it.
 std::string fitName(std::string_view name, int columns);
+
+// The text in lines of at most `columns` columns, broken between any two characters, so that an address or Japanese
+// text that has no blanks fills its lines too. One empty line for an empty text, and nothing for no columns.
+std::vector<std::string> wrapText(std::string_view text, int columns);
 
 }  // namespace dwso
 

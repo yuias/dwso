@@ -4,9 +4,13 @@ add_library(dwso_tui STATIC
     input.cpp
     keys.cpp
     line_edit.cpp
+    look.cpp
+    tui_screen.cpp
+    view/details.cpp
+    view/list.cpp
+    view/parts.cpp
+    view/status.cpp
+    view/tree.cpp
 )
-target_link_libraries(dwso_tui
-    PUBLIC dwso_base dwso_contract
-    PRIVATE ftxui::screen
-)
+target_link_libraries(dwso_tui PUBLIC dwso_base dwso_contract dwso_front ftxui::dom ftxui::screen)
 dwso_configure_target(dwso_tui)

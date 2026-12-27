@@ -4,6 +4,7 @@
 #include <ftxui/screen/string.hpp>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 #include "base/graphemes.h"
@@ -61,6 +62,30 @@ std::string fitName(std::string_view name, int columns) {
         }
     }
     return fitText(shown, columns);
+}
+
+std::vector<std::string> wrapText(std::string_view text, int columns) {
+    std::vector<std::string> lines;
+    if (columns <= 0) return lines;
+    const std::string shown = drawable(text);
+    std::string line;
+    int width = 0;
+    size_t start = 0;
+    for (const size_t end : graphemeBoundaries(shown)) {
+        const std::string_view character = std::string_view(shown).substr(start, end - start);
+        start = end;
+        const int character_width = ftxui::string_width(character);
+        // One that is wider than a line is left out whole.
+        if (character_width > columns) continue;
+        if (width + character_width > columns) {
+            lines.push_back(std::exchange(line, {}));
+            width = 0;
+        }
+        line += character;
+        width += character_width;
+    }
+    lines.push_back(std::move(line));
+    return lines;
 }
 
 }  // namespace dwso

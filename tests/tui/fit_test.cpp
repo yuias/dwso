@@ -1,6 +1,8 @@
 #include "tui/fit.h"
 
 #include <catch2/catch_test_macros.hpp>
+#include <string>
+#include <vector>
 
 namespace dwso {
 namespace {
@@ -22,6 +24,11 @@ TEST_CASE("nothing of a name fits into no column") { CHECK(fitName("abc.zip", 0)
 TEST_CASE("a text is cut between two characters") {
     // Each か with its combining mark is one character of two columns.
     CHECK(fitText("か\u3099か\u3099か\u3099", 5) == "か\u3099か\u3099…");
+}
+
+TEST_CASE("a text without blanks is wrapped between two characters, and none is halved") {
+    CHECK(wrapText("abあいう", 5) == std::vector<std::string>{"abあ", "いう"});
+    CHECK(wrapText("", 5) == std::vector<std::string>{""});
 }
 
 TEST_CASE("control characters are not drawn") { CHECK(fitText("a\033[2J\r\nb", 10) == "a[2Jb"); }
