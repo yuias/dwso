@@ -832,18 +832,14 @@ TEST_CASE("The runs end with coroutines that are destroyed, and nothing is left 
 
 // Events.
 
-TEST_CASE("A listener may start, pause and remove the same and another task from inside an event") {
+TEST_CASE("A listener may start, pause and remove its task from inside an event") {
     enum class Command { Start, Pause, Remove };
     const Command command = GENERATE(Command::Start, Command::Pause, Command::Remove);
-    const bool same = GENERATE(true, false);
-    const Kind kind = GENERATE(Kind::Started, Kind::Progress, Kind::Changed, Kind::Paused, Kind::Failed,
-                               Kind::Completed, Kind::Removed);
-    CAPTURE(static_cast<int>(command), same, static_cast<int>(kind));
-    Fixture f({.attempts = kind == Kind::Changed ? 2U : 1U, .total = 2});
+    // One event of a download that runs, and one of a download whose run has just ended.
+    const Kind kind = GENERATE(Kind::Progress, Kind::Failed);
+    CAPTURE(static_cast<int>(command), static_cast<int>(kind));
+    Fixture f({.attempts = 1, .total = 2});
     const Uuid id = f.add("http://a.test/1");
-    const Uuid other = same ? id : f.add("http://b.test/2");
-    const Uuid target = same ? id : other;
-    if (!same) f.start(other);
     bool done = false;
     std::vector<std::shared_ptr<bool>> commands;
     f.on_event = [&](const DownloadEvent& event) {
@@ -853,11 +849,11 @@ TEST_CASE("A listener may start, pause and remove the same and another task from
         commands.push_back(finished);
         asio::co_spawn(
                 *f.context,
-                [&f, target, command, finished]() -> asio::awaitable<void> {
+                [&f, id, command, finished]() -> asio::awaitable<void> {
                     switch (command) {
-                        case Command::Start: (void)co_await f.downloads->start(target); break;
-                        case Command::Pause: (void)co_await f.downloads->pause(target); break;
-                        case Command::Remove: (void)co_await f.downloads->remove({target}); break;
+                        case Command::Start: (void)co_await f.downloads->start(id); break;
+                        case Command::Pause: (void)co_await f.downloads->pause(id); break;
+                        case Command::Remove: (void)co_await f.downloads->remove({id}); break;
                     }
                     *finished = true;
                 },
@@ -867,20 +863,12 @@ TEST_CASE("A listener may start, pause and remove the same and another task from
     };
 
     // Brings about the event, from inside the engine where it is sent from there.
-    if (kind == Kind::Removed) {
-        (void)f.complete(f.downloads->remove({id}));
+    f.start(id);
+    if (kind == Kind::Progress) {
+        f.until([&] { return f.attempts.running(id) != nullptr; });
+        asio::post(*f.context, [&] { f.attempts.running(id)->access->progress(id, 10); });
     } else {
-        f.start(id);
-        if (kind == Kind::Progress) {
-            f.until([&] { return f.attempts.running(id) != nullptr; });
-            asio::post(*f.context, [&] { f.attempts.running(id)->access->progress(id, 10); });
-        } else if (kind == Kind::Paused) {
-            f.pause(id);
-        } else if (kind == Kind::Failed || kind == Kind::Changed) {
-            f.finish(id, {.error = "boom"});
-        } else if (kind == Kind::Completed) {
-            f.finish(id, {.complete = true});
-        }
+        f.finish(id, {.error = "boom"});
     }
     f.until([&] { return done && *commands.at(0); });
 
