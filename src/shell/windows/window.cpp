@@ -27,9 +27,13 @@ namespace {
 
 constexpr wchar_t kClassName[] = L"dwso.window";
 constexpr UINT_PTR kFrameTimer = 1;
-// Posted to the window: events wait for delivery, and the screen decided to quit.
+// Posted to the window: events wait for delivery, the screen decided to quit, the icon of the notification area asks
+// for something, and the screen wants the window hidden or shown.
 constexpr UINT kEventsMessage = WM_APP;
 constexpr UINT kCloseMessage = WM_APP + 1;
+constexpr UINT kTrayMessage = WM_APP + 2;
+constexpr UINT kHideMessage = WM_APP + 3;
+constexpr UINT kShowMessage = WM_APP + 4;
 // More rows than any pane has, so that the scrolling takes a whole page.
 constexpr float kPageRows = 10000;
 
@@ -359,8 +363,45 @@ void Window::finishComposition(CompositionEnd how) {
 }
 
 void Window::closeWindow() {
+    // A menu of the icon handles messages until it is closed, and would keep the program from ending.
+    if (tray_) tray_->endMenu();
     // Not destroyed here: the screen that asks for it is in the middle of handling a message.
     if (window_ != nullptr) ::PostMessageW(window_, kCloseMessage, 0, 0);
+}
+
+void Window::setTray(std::optional<TrayContent> content) {
+    if (!services_.tray || window_ == nullptr) return;
+    if (!content) {
+        tray_.reset();
+        return;
+    }
+    if (!tray_) {
+        // Posted, because the screen can be in the middle of the call that leads here.
+        tray_ = std::make_unique<Tray>(services_.notify_icon, [window = window_](TrayCommand command) {
+            ::PostMessageW(window, kTrayMessage, static_cast<WPARAM>(command), 0);
+        });
+    }
+    tray_->show(*content);
+}
+
+void Window::hideWindow() {
+    if (services_.tray && window_ != nullptr) ::PostMessageW(window_, kHideMessage, 0, 0);
+}
+
+void Window::showWindow() {
+    if (services_.tray && window_ != nullptr) ::PostMessageW(window_, kShowMessage, 0, 0);
+}
+
+void Window::bringToFront() {
+    if (::IsIconic(window_)) {
+        ::ShowWindow(window_, SW_RESTORE);
+    } else if (!::IsWindowVisible(window_)) {
+        // Before it is seen, so that it does not show what it had when it was hidden.
+        drawNow();
+        if (!failure_.empty()) return;
+        ::ShowWindow(window_, SW_SHOW);
+    }
+    ::SetForegroundWindow(window_);
 }
 
 LRESULT CALLBACK Window::procedure(HWND window, UINT message, WPARAM wparam, LPARAM lparam) noexcept {
@@ -617,7 +658,14 @@ LRESULT Window::onMessage(UINT message, WPARAM wparam, LPARAM lparam) {
             return 0;
         case kCloseMessage: ::DestroyWindow(window); return 0;
         case kEventsMessage: deliverEvents(); return 0;
+        case kTrayMessage:
+            if (screen_ != nullptr) screen_->trayCommand(static_cast<TrayCommand>(wparam));
+            afterScreen();
+            return 0;
+        case kHideMessage: ::ShowWindow(window, SW_HIDE); return 0;
+        case kShowMessage: bringToFront(); return 0;
         case WM_DESTROY: {
+            tray_.reset();  // the icon goes with the window
             // While the window still exists.
             if (std::exchange(takes_drops_, false)) services_.revoke_drop(window);
             {

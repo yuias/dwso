@@ -125,6 +125,10 @@ public:
     std::expected<void, std::string> checkDrawing(Drawing /*drawing*/) override { return {}; }
     std::expected<void, std::string> setDrawing(Drawing /*drawing*/) override { return {}; }
     void closeWindow() override {}
+    void setTray(std::optional<TrayContent> /*content*/) override {}
+    bool trayReady() override { return false; }
+    void hideWindow() override {}
+    void showWindow() override {}
 
 private:
     TextSystem& text_;
@@ -228,7 +232,8 @@ struct Shot {
         Delete,
         DeleteAll,
         Shortcuts,
-        About
+        About,
+        CloseAsk
     };
 
     std::string_view state{};  // of the name after the theme; empty for the default state
@@ -288,6 +293,8 @@ void writeShot(const Shot& shot, bool dark, const Options& options, DWriteTextSy
     // The fonts of the mock, whatever the message font of this machine is.
     snapshot.gui.font_family = "Segoe UI";
     snapshot.gui.log_font_family = "Consolas";
+    // The page shows the question before quitting, which this setting asks.
+    if (shot.dialog == Shot::Dialog::CloseAsk) snapshot.gui.on_close = "ask";
     // The row that the page draws selected: the one with the error, and in History the first.
     std::optional<Row> focused;
     if (shot.view == Shot::View::Folder) focused = snapshot.folders.front().rows.back();
@@ -378,6 +385,8 @@ void writeShot(const Shot& shot, bool dark, const Options& options, DWriteTextSy
     } else if (shot.dialog == Shot::Dialog::About) {
         click({.kind = "menu-bar", .key = "4"});
         click({.kind = "menu", .key = "1"});
+    } else if (shot.dialog == Shot::Dialog::CloseAsk) {
+        window.requestClose();
     }
     if (shot.settings) {
         press(Key::Comma, true);
@@ -428,7 +437,7 @@ void writeShot(const Shot& shot, bool dark, const Options& options, DWriteTextSy
 }
 
 void writeShots(const Options& options) {
-    const std::array<Shot, 38> shots{
+    const std::array<Shot, 39> shots{
             Shot{},
             {.state = "density-compact", .compact = true},
             {.state = "view-history", .view = Shot::View::History},
@@ -457,6 +466,7 @@ void writeShots(const Options& options) {
             {.state = "dialog-edit-many", .dialog = Shot::Dialog::EditMany},
             {.state = "dialog-delete", .dialog = Shot::Dialog::Delete},
             {.state = "dialog-delete-folder-tasks", .dialog = Shot::Dialog::DeleteAll},
+            {.state = "dialog-close-ask", .dialog = Shot::Dialog::CloseAsk},
             {.state = "dialog-shortcuts", .dialog = Shot::Dialog::Shortcuts},
             {.state = "dialog-about", .dialog = Shot::Dialog::About},
             {.settings = Shot::Settings::General},

@@ -44,6 +44,19 @@ struct ShellState {
     bool operator==(const ShellState&) const = default;
 };
 
+// The icon of the notification area: its tooltip, the entries of its menu in the order of TrayCommand, and the theme
+// that it is drawn for.
+struct TrayContent {
+    std::string tip{};
+    std::array<std::string, 4> labels{};
+    bool dark = false;
+
+    bool operator==(const TrayContent&) const = default;
+};
+
+// What is asked of the icon. IconGone says that it was lost and could not be added again.
+enum class TrayCommand { Open, ResumeAll, PauseAll, Quit, IconGone };
+
 // Why the clipboard gave nothing.
 enum class ClipboardError { InUse, TooLarge };
 
@@ -58,6 +71,14 @@ public:
     virtual std::expected<void, std::string> setDrawing(Drawing drawing) = 0;
     // After a quit was decided.
     virtual void closeWindow() = 0;
+    // Shows the icon of the notification area with this content; nothing: no icon.
+    virtual void setTray(std::optional<TrayContent> content) = 0;
+    // Asks the notification area whether it has the icon, and adds a lost one again.
+    virtual bool trayReady() = 0;
+    // Takes the window off the screen.
+    virtual void hideWindow() = 0;
+    // Brings the window to the front, also a hidden or a minimised one.
+    virtual void showWindow() = 0;
 };
 
 class Screen {
@@ -100,6 +121,8 @@ public:
     virtual void dragLeave() = 0;
     // What was dropped there.
     virtual void drop(Point at, DroppedData data) = 0;
+    // The user chose something of the icon, or the icon is gone.
+    virtual void trayCommand(TrayCommand command) = 0;
 };
 
 }  // namespace dwso

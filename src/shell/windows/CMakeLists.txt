@@ -7,6 +7,7 @@ add_library(dwso_shell STATIC
     input_method.cpp
     system_look.cpp
     title_bar.cpp
+    tray.cpp
     window.cpp
 )
 target_link_libraries(dwso_shell

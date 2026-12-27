@@ -21,6 +21,7 @@
 #include <variant>
 #include <vector>
 
+#include "fake_area.h"
 #include "fake_data.h"
 #include "support/fields_screen.h"
 
@@ -91,6 +92,9 @@ public:
     std::string typed_text;  // what no field took
     std::vector<Point> drags;
     std::vector<std::pair<Point, DroppedData>> drops;
+    std::vector<TrayCommand> tray_commands;
+
+    void trayCommand(TrayCommand command) override { tray_commands.push_back(command); }
 
     bool acceptsDrop() const override { return true; }
     void dragOver(Point at) override { drags.push_back(at); }
@@ -141,14 +145,17 @@ struct Fixture {
     HRESULT card_error = S_OK;              // what Direct3D answers for the card, when it fails
     wil::com_ptr<IDropTarget> drop_target;  // what would have been registered
     int revokes = 0;
+    FakeArea tray_area;
+    bool has_tray;
     Window window;
     RecordingScreen screen{window};
     TextField& first = screen.add(kFirstArea);
     TextField& narrow = screen.add(kNarrowArea);
     TextField& disabled = screen.add(kDisabledArea);
 
-    explicit Fixture(Caption caption = Caption::Windows)
-        : window(L"dwso test", {.cx = 324, .cy = 124}, Renderer::Software, services(), caption) {
+    // Only a window with `tray` may be asked for an icon. None is asked to hide or show itself.
+    explicit Fixture(Caption caption = Caption::Windows, bool tray = false)
+        : has_tray(tray), window(L"dwso test", {.cx = 324, .cy = 124}, Renderer::Software, services(), caption) {
         disabled.setEnabled(false);
         window.attach(screen);
     }
@@ -175,6 +182,9 @@ struct Fixture {
             ++revokes;
             return S_OK;
         };
+        // No test puts an icon into the notification area of the desktop.
+        given.tray = has_tray;
+        given.notify_icon = tray_area.notify();
         // No test uses the graphics card of the machine: software stands in for it.
         given.make_canvas = [this](Renderer renderer) {
             devices.push_back(renderer);
@@ -798,6 +808,32 @@ TEST_CASE("A maximised window keeps the size that it had before, also when it is
     f.send(WM_SIZE, SIZE_MINIMIZED, 0);
     CHECK(f.window.placement().maximised);
     CHECK(f.window.placement().size.cx == 800);
+}
+
+TEST_CASE("A window without the service of the icon asks the notification area for none") {
+    Fixture f;
+    f.window.setTray(TrayContent{.tip = "dwso"});
+    CHECK_FALSE(f.tray_area.has);
+    CHECK_FALSE(f.window.trayReady());
+}
+
+TEST_CASE("What the icon asks reaches the screen") {
+    Fixture f(Caption::Windows, true);
+    f.tray_area.takes = false;
+    f.window.setTray(TrayContent{.tip = "dwso"});
+    Fixture::pump();
+    CHECK(f.screen.tray_commands == std::vector{TrayCommand::IconGone});
+}
+
+TEST_CASE("The icon is removed with the window") {
+    Fixture f(Caption::Windows, true);
+    f.window.setTray(TrayContent{.tip = "dwso"});
+    REQUIRE(f.tray_area.has);
+
+    f.window.closeWindow();
+    Fixture::pump();
+
+    CHECK_FALSE(f.tray_area.has);
 }
 
 TEST_CASE("A way of drawing that is set before the first frame makes no device until that frame") {

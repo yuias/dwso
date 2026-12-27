@@ -204,6 +204,7 @@ dwso_configure_target(dwso_fields_screen)
 add_executable(dwso_ui_tests
     ui/add_dialog_test.cpp
     ui/bars_test.cpp
+    ui/closing_test.cpp
     ui/command_test.cpp
     ui/delete_dialog_test.cpp
     ui/details_test.cpp
@@ -311,6 +312,7 @@ if(WIN32)
         shell/dwrite_text_test.cpp
         shell/input_method_test.cpp
         shell/title_bar_test.cpp
+        shell/tray_test.cpp
         shell/window_test.cpp
     )
     target_link_libraries(dwso_shell_tests PRIVATE dwso_shell dwso_fields_screen Catch2::Catch2WithMain)

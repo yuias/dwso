@@ -110,6 +110,8 @@ std::optional<std::string> showWindow(const WindowRun& run) {
     };
     services.read_urls = readClipboardUrls;
     services.system_dark = systemUsesDark;
+    // A window that is not shown has no icon either.
+    services.tray = !run.frames;
 
     const std::filesystem::path state_file = run.config_dir.path() / kWindowStateFile;
     const auto warn = [&log = run.log](const std::string& message) { log.write(LogSeverity::Warn, message); };

@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <expected>
 #include <memory>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -26,6 +27,10 @@ public:
     int closes = 0;
     std::vector<Drawing> drawings;                  // what setDrawing was asked for
     std::expected<void, std::string> drawing = {};  // what it and checkDrawing answer
+    std::vector<std::optional<TrayContent>> trays;  // what setTray was given
+    bool tray_ready = true;                         // what trayReady answers
+    int hides = 0;
+    int shows = 0;
 
     void send(Intent intent) override { intents.push_back(std::move(intent)); }
     std::expected<UrlInput, ClipboardError> readUrls() override { return urls; }
@@ -35,6 +40,10 @@ public:
         return drawing;
     }
     void closeWindow() override { ++closes; }
+    void setTray(std::optional<TrayContent> content) override { trays.push_back(std::move(content)); }
+    bool trayReady() override { return tray_ready; }
+    void hideWindow() override { ++hides; }
+    void showWindow() override { ++shows; }
 
     // The intents of one kind, in the order in which they were sent.
     template <class T>

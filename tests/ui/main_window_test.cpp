@@ -3,7 +3,9 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include <chrono>
+#include <optional>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "ui/look_tokens.h"
@@ -172,6 +174,86 @@ TEST_CASE("A quit from the core closes the window") {
     WindowFixture f(mockSnapshot());
     f.window.onEvent(ui_event::Quit{});
     CHECK(f.host.closes == 1);
+}
+
+// The mock with three downloads that have a run.
+Snapshot closing(std::string on_close) {
+    Snapshot snapshot = mockSnapshot();
+    snapshot.gui.on_close = std::move(on_close);
+    return snapshot;
+}
+
+TEST_CASE("The question before closing gives the number of runs, and Enter cancels it") {
+    WindowFixture f(closing("ask"));
+    f.window.requestClose();
+    f.draw();
+    CHECK(f.shows("3 downloads are running. They stop, and are paused at the next start."));
+
+    f.key(Key::Enter);
+
+    CHECK(f.host.closes == 0);
+    CHECK(f.find("button", "0") == nullptr);
+}
+
+TEST_CASE("Quit in the question before closing closes the window") {
+    WindowFixture f(closing("ask"));
+    f.window.requestClose();
+    f.draw();
+    f.click("button", "1");
+    CHECK(f.host.closes == 1);
+}
+
+TEST_CASE("A second request to close while the question is open changes nothing") {
+    WindowFixture f(closing("ask"));
+    f.window.requestClose();
+    f.window.requestClose();
+    f.draw();
+
+    f.key(Key::Escape);
+
+    CHECK(f.find("button", "0") == nullptr);
+    CHECK(f.host.closes == 0);
+}
+
+TEST_CASE("Hiding the window closes its dialog") {
+    WindowFixture f(closing("tray"));
+    f.key(Key::N, false, true);
+
+    f.window.requestClose();
+    f.draw();
+
+    CHECK(f.host.hides == 1);
+    CHECK(f.host.closes == 0);
+    CHECK(f.find("button", "0") == nullptr);
+    CHECK(f.window.focusedField() == nullptr);
+}
+
+TEST_CASE("A hidden window is shown when the setting is no longer tray") {
+    WindowFixture f(closing("tray"));
+    f.window.requestClose();
+
+    f.show(closing("exit"));
+
+    CHECK(f.host.shows == 1);
+    REQUIRE_FALSE(f.host.trays.empty());
+    CHECK(f.host.trays.back() == std::nullopt);
+}
+
+TEST_CASE("A hidden window is shown when its icon is gone") {
+    WindowFixture f(closing("tray"));
+    f.window.requestClose();
+
+    f.window.trayCommand(TrayCommand::IconGone);
+
+    CHECK(f.host.shows == 1);
+}
+
+TEST_CASE("Quit of the icon closes the window without a question") {
+    WindowFixture f(closing("ask"));
+    f.window.trayCommand(TrayCommand::Quit);
+    f.draw();
+    CHECK(f.host.closes == 1);
+    CHECK(f.find("button", "0") == nullptr);
 }
 
 TEST_CASE("A drop on a folder row registers there without selecting the folder") {

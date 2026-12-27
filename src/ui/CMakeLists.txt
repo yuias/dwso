@@ -11,12 +11,14 @@ add_custom_command(
 )
 
 add_library(dwso_ui STATIC
+    closing.cpp
     command.cpp
     dialog.cpp
     dialogs/add.cpp
     dialogs/delete.cpp
     dialogs/edit.cpp
     dialogs/info.cpp
+    dialogs/quit.cpp
     frame.cpp
     keys.cpp
     layout.cpp

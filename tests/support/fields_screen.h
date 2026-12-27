@@ -45,6 +45,7 @@ public:
     void dragOver(Point /*at*/) override {}
     void dragLeave() override {}
     void drop(Point /*at*/, DroppedData /*data*/) override {}
+    void trayCommand(TrayCommand /*command*/) override {}
 
 private:
     TextField* fieldAt(Point at);

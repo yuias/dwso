@@ -11,6 +11,7 @@
 #include "ui/dialogs/add.h"
 #include "ui/dialogs/delete.h"
 #include "ui/dialogs/edit.h"
+#include "ui/dialogs/quit.h"
 #include "ui/keys.h"
 #include "ui/parts.h"
 #include "ui/text_field.h"
@@ -160,6 +161,78 @@ void MainWindow::takeSnapshot(std::shared_ptr<const Snapshot> snapshot) {
             if (canRun(Command::Edit, state_, *snapshot_)) openDialog(Command::Edit);
         }
     }
+    syncTray();
+}
+
+void MainWindow::syncTray() {
+    std::optional<TrayContent> wanted = trayWanted(*snapshot_, look_.dark);
+    if (wanted != tray_) {
+        tray_ = std::move(wanted);
+        host_.setTray(tray_);
+    }
+    if (!tray_ && hidden_) show();
+}
+
+void MainWindow::close(CloseSource source) {
+    // Before the first snapshot nothing is known, and there is nothing to lose.
+    if (!snapshot_) {
+        host_.closeWindow();
+        return;
+    }
+    // Asking for the same again does not answer the question.
+    if (quit_ != nullptr) return;
+    const OnClose on_close = snapshot_->gui.onCloseChoice();
+    // The notification area is another program, so it is asked only where the answer decides.
+    const bool tray_ready = on_close == OnClose::Tray && source == CloseSource::WindowButton && host_.trayReady();
+    switch (closeAction(on_close, inFlight(*snapshot_), source, tray_ready)) {
+        case CloseAction::Quit: host_.closeWindow(); break;
+        case CloseAction::Ask: {
+            auto dialog = std::make_unique<QuitDialog>();
+            const Dialog* const asked = dialog.get();
+            pushDialog(std::move(dialog));
+            quit_ = asked;
+            // The question must be seen, and the request can come from the taskbar while the window is minimised.
+            show();
+            break;
+        }
+        case CloseAction::Hide: hide(); break;
+    }
+    host_.requestRedraw();
+}
+
+void MainWindow::hide() {
+    // A dialog would wait for an answer that nobody sees, so it goes, with what was typed into it.
+    closeMenu();
+    if (!dialogs_.empty()) closeDialogs(0);
+    settings_wanted_ = false;
+    folder_wanted_ = false;
+    state_.edit_when_ready.reset();
+    state_.drop.reset();
+    focusField(nullptr, false);
+    captureLost();
+    pointerLeave();
+    settle();
+    hidden_ = true;
+    host_.hideWindow();
+}
+
+void MainWindow::show() {
+    hidden_ = false;
+    host_.showWindow();
+}
+
+void MainWindow::trayCommand(TrayCommand command) {
+    switch (command) {
+        case TrayCommand::Open: show(); break;
+        case TrayCommand::ResumeAll: host_.send(intent::ResumeAll{}); break;
+        case TrayCommand::PauseAll: host_.send(intent::PauseAll{}); break;
+        // Without a question, because the window may be hidden.
+        case TrayCommand::Quit: host_.closeWindow(); break;
+        case TrayCommand::IconGone:
+            // There is no other way back to a hidden window.
+            if (hidden_) show();
+            break;
+    }
 }
 
 void MainWindow::reconcileSelection() {
@@ -213,6 +286,7 @@ void MainWindow::setSystemDark(bool dark) {
     if (dark == system_dark_) return;
     system_dark_ = dark;
     makeCurrentLook(false);
+    if (snapshot_) syncTray();
 }
 
 void MainWindow::fontsChanged() { makeCurrentLook(true); }
@@ -588,6 +662,7 @@ void MainWindow::closeDialogs(size_t from) {
     list_layer_ = false;
     for (size_t i = from; i < dialogs_.size(); ++i) {
         if (dialogs_[i].dialog.get() == settings_) settings_ = nullptr;
+        if (dialogs_[i].dialog.get() == quit_) quit_ = nullptr;
     }
     dialogs_.erase(dialogs_.begin() + static_cast<std::ptrdiff_t>(from), dialogs_.end());
 }
@@ -960,7 +1035,7 @@ void MainWindow::runCommand(Command command) {
     const Snapshot nothing;
     if (!run(command, state_, snapshot_ ? *snapshot_ : nothing, host_)) {
         if (command == Command::Quit) {
-            host_.closeWindow();
+            close(CloseSource::QuitCommand);
         } else {
             openDialog(command);
         }

@@ -20,6 +20,7 @@
 #include "shell/windows/d2d_canvas.h"
 #include "shell/windows/dwrite_text.h"
 #include "shell/windows/input_method.h"
+#include "shell/windows/tray.h"
 #include "ui/geometry.h"
 #include "ui/screen.h"
 #include "ui/text_field.h"
@@ -51,6 +52,12 @@ struct WindowServices {
     // Makes the window a target of drags from other programs, and ends that.
     std::function<HRESULT(HWND, IDropTarget*)> register_drop = ::RegisterDragDrop;
     std::function<HRESULT(HWND)> revoke_drop = ::RevokeDragDrop;
+    // Whether the window may have an icon in the notification area, and hides and shows itself for it. A window that a
+    // test runs does neither.
+    bool tray = false;
+    NotifyIcon notify_icon = [](DWORD message, NOTIFYICONDATAW& data) {
+        return ::Shell_NotifyIconW(message, &data) != FALSE;
+    };
 };
 
 // Draws a frame. When that finds the graphics device lost, `rebuild` makes what belongs to the device again and the
@@ -119,6 +126,12 @@ public:
     std::expected<void, std::string> setDrawing(Drawing drawing) override;
     // The window is destroyed when the message that is handled now is done with.
     void closeWindow() override;
+    // The icon goes with the window.
+    void setTray(std::optional<TrayContent> content) override;
+    bool trayReady() override { return tray_ != nullptr && tray_->ready(); }
+    // Both happen when the message that is handled now is done with, so that the screen is not called meanwhile.
+    void hideWindow() override;
+    void showWindow() override;
 
 private:
     static LRESULT CALLBACK procedure(HWND window, UINT message, WPARAM wparam, LPARAM lparam) noexcept;
@@ -137,6 +150,7 @@ private:
     // The size of the window around a client area, both in pixels.
     SIZE windowSize(SIZE client, UINT dpi) const;
     void paint();
+    void bringToFront();
     // The error is why the device cannot be made.
     std::expected<std::unique_ptr<D2DCanvas>, std::string> makeCanvas(Renderer renderer) const;
     FrameResult renderTo(UINT width, UINT height);
@@ -169,6 +183,7 @@ private:
     std::unique_ptr<SwapChain> chain_;
     Screen* screen_ = nullptr;
     bool takes_drops_ = false;  // registered as a drop target
+    std::unique_ptr<Tray> tray_;
     ShellState shell_{.active = false};
     WindowPlacement placement_{};
     std::string failure_;

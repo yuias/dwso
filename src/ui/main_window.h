@@ -11,6 +11,7 @@
 #include "base/uuid.h"
 #include "contract/event.h"
 #include "contract/snapshot.h"
+#include "ui/closing.h"
 #include "ui/command.h"
 #include "ui/dialog.h"
 #include "ui/dialogs/info.h"
@@ -65,7 +66,7 @@ public:
     void setSystemDark(bool dark) override;
     bool isDark() const override { return look_.dark; }
     void fontsChanged() override;
-    void requestClose() override { host_.closeWindow(); }
+    void requestClose() override { close(CloseSource::WindowButton); }
     std::optional<std::chrono::milliseconds> untilNextFrame() const override;
     const TitleZones& titleZones() const override { return title_zones_; }
     bool menuOpen() const override { return menu_.has_value(); }
@@ -74,6 +75,7 @@ public:
     void dragOver(Point at) override;
     void dragLeave() override;
     void drop(Point at, DroppedData data) override;
+    void trayCommand(TrayCommand command) override;
 
 private:
     // What has the keys, in the order of Tab.
@@ -110,6 +112,13 @@ private:
     // Raises the heights that hold a line of text to the line of the installed fonts.
     void fitLines();
     void takeSnapshot(std::shared_ptr<const Snapshot> snapshot);
+    // Gives the host what the icon is to show, and shows a hidden window that is left without one.
+    void syncTray();
+    // Does what the setting `on_close` says to a request of this kind.
+    void close(CloseSource source);
+    // Takes the window off the screen, and brings it back.
+    void hide();
+    void show();
     // Takes the rows that are no longer shown out of the selection.
     void reconcileSelection();
     // Tells the core which row has the focus, when that changed.
@@ -192,6 +201,9 @@ private:
 
     std::vector<OpenDialog> dialogs_;
     SettingsDialog* settings_ = nullptr;  // the one of `dialogs_`, while there is one
+    const Dialog* quit_ = nullptr;        // the question before quitting in `dialogs_`, while there is one
+    std::optional<TrayContent> tray_;     // what the host was last given
+    bool hidden_ = false;
     // The settings were asked for. Their answer also follows a reload, which must not bring back a dialog that was
     // closed.
     bool settings_wanted_ = false;
