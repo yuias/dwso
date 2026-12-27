@@ -29,6 +29,7 @@ public:
     std::optional<ElementId> wanted;
     Rect body{};
     bool scrolls = false;  // the body is a scroll area of one line with a check box far below it
+    float extra = 0;       // the height of a last block without content
     ScrollState scroll;
 
     DialogView view(Frame& frame, float width) override {
@@ -61,6 +62,7 @@ public:
                 blocks.push_back(std::move(block));
             }
         }
+        if (extra > 0) blocks.push_back({.height = extra, .draw = [](Frame& /*in*/, const Rect& /*rect*/) {}});
         return {.title = "Probe",
                 .body = std::move(blocks),
                 .buttons = {{.label = "Cancel"}, {.label = "OK", .primary = true}},
@@ -157,6 +159,23 @@ TEST_CASE("A dialog of a set size gives its body the room between the header and
     f.draw();
     CHECK(f.probe->body.width == 750);
     CHECK(f.probe->body.height == 522);
+}
+
+TEST_CASE("A dialog that is higher than the room scrolls its body between title and buttons") {
+    ProbeFixture f;
+    f.area.height = 320;
+    f.probe->extra = 400;
+    f.draw();
+    const Rect close = f.rectOf("dialog-close");
+    const Rect ok = f.rectOf("button", "1");
+    CHECK(close.y >= 40);
+    CHECK(ok.y + ok.height <= 320);
+    const float before = f.probe->body.y;
+    f.window.wheel({.position = WindowFixture::centreOf(f.probe->body), .x = 0, .y = -1, .ctrl = false});
+    f.draw();
+    CHECK(f.probe->body.y < before);
+    CHECK(f.rectOf("dialog-close") == close);
+    CHECK(f.rectOf("button", "1") == ok);
 }
 
 }  // namespace

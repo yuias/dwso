@@ -87,10 +87,18 @@ public:
     virtual void setStyle(const Look& /*look*/) {}
     // The open list of a select, which lies above everything.
     virtual Panel* list() { return nullptr; }
+
+    // Of the body of a card that is higher than its room. It is kept here, because it outlives the frames.
+    ScrollState& bodyScroll() { return body_scroll_; }
+
+private:
+    ScrollState body_scroll_{};
 };
 
-// The scrim over the room below the title bar and the card of the dialog in the middle of it. The footer buttons have
-// the ids {"button", "<index>"} and the close button {"dialog-close"}. Gives the button that Enter runs.
+// The scrim over the room below the title bar and the card of the dialog in the middle of it. A card that would be
+// higher than the room scrolls its body, and its title and buttons stay. The footer buttons have the ids {"button",
+// "<index>"}, the close button {"dialog-close"} and the scroll area {"dialog-scroll"}. Gives the button that Enter
+// runs.
 size_t drawDialog(Frame& frame, const Rect& room, Dialog& dialog);
 
 // Blocks that several dialogs use.

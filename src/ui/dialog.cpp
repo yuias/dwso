@@ -47,10 +47,17 @@ size_t drawDialog(Frame& frame, const Rect& room, Dialog& dialog) {
     }
     float width = view.wide ? sizes.dialog_wide_width : sizes.dialog_width;
     float height = around + body;
+    const float most = room.height - 2 * sizes.space_2;
     if (view.fixed) {
         width = view.fixed->width;
-        height = std::min(view.fixed->height, room.height - 2 * sizes.space_2);
+        height = std::min(view.fixed->height, most);
         body = height - around;
+    }
+    // Less than the body where the card is higher than its room.
+    float seen = body;
+    if (!view.fixed && height > most) {
+        seen = std::max(0.0F, most - around);
+        height = around + seen;
     }
     const Rect card{.x = std::round(room.x + (room.width - width) / 2),
                     .y = std::max(room.y, std::round(room.y + (room.height - height) / 2)),
@@ -73,13 +80,31 @@ size_t drawDialog(Frame& frame, const Rect& room, Dialog& dialog) {
                       frame.snapshot.translator->text("gui-close"));
     y += side + under_header;
 
-    for (size_t i = 0; i < view.body.size(); ++i) {
-        if (i > 0) y += view.body[i].gap;
-        const float block = view.fixed ? body : view.body[i].height;
-        view.body[i].draw(frame, {.x = left, .y = y, .width = inside, .height = block});
-        y += block;
+    const bool scrolls = body > seen;
+    // As wide as the card, so that the bar lies in the padding, beside the blocks.
+    const ScrollArea area{.id = {.kind = "dialog-scroll"},
+                          .view = {.x = card.x + border, .y = y, .width = width - 2 * border, .height = seen},
+                          .content_width = width - 2 * border,
+                          .content_height = body,
+                          .state = &dialog.bodyScroll(),
+                          .row = sizes.row_height};
+    float at = y;
+    if (scrolls) {
+        frame.addScroll(area);
+        frame.pushClip(area.view);
+        at -= area.state->y;
     }
-    y += above_footer;
+    for (size_t i = 0; i < view.body.size(); ++i) {
+        if (i > 0) at += view.body[i].gap;
+        const float block = view.fixed ? body : view.body[i].height;
+        view.body[i].draw(frame, {.x = left, .y = at, .width = inside, .height = block});
+        at += block;
+    }
+    if (scrolls) {
+        frame.popClip();
+        parts::scrollBars(frame, area);
+    }
+    y += seen + above_footer;
 
     std::vector<Rect> places(view.buttons.size());
     float start = left;
