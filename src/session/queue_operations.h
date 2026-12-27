@@ -37,8 +37,13 @@ public:
     QueueOperations(const QueueOperations&) = delete;
     QueueOperations& operator=(const QueueOperations&) = delete;
 
-    // Adds the URLs of a paste to the folder with this key.
-    Result add(FoundUrls found, std::string folder);
+    // Adds URLs to the folder with this key. A referrer is that of each of them.
+    Result add(FoundUrls found, std::string folder, std::string referrer = {});
+    // Moves the targets to the folder with this key, one after the other.
+    Result changeFolder(std::vector<Uuid> targets, std::string folder);
+    // Changes what is given, for each target the referrer, the save path and the name in this order. The first refusal
+    // ends the changes of a target, which is counted once.
+    Result edit(intent::EditItems items);
     // Pauses the targets when `reference`, the focused row, has a run; else starts them.
     Result toggle(std::optional<Uuid> reference, std::vector<Uuid> targets);
     Result retry(std::vector<Uuid> targets);

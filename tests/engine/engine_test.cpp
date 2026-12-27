@@ -39,11 +39,13 @@
 #include "base/uuid.h"
 #include "engine/downloads.h"
 #include "engine/hooks.h"
+#include "engine/response.h"
 #include "model/config.h"
 #include "model/config_file.h"
 #include "model/queue_file.h"
 #include "model/settings.h"
 #include "model/task.h"
+#include "model/task_edit.h"
 #include "script/events.h"
 #include "support/temp_dir.h"
 #include "support/test_server.h"
@@ -118,6 +120,16 @@ std::optional<DownloadTask> queued(Engine& engine, Uuid id) {
 
 RunState stateOf(Engine& engine, Uuid id) {
     return read(engine, [id](Downloads& downloads) { return downloads.runState(id); });
+}
+
+// What the engine says of a URL for a record of the folder `a`.
+std::expected<ServerInfo, Error> preview(Engine& engine, const std::string& url, const std::string& referrer = {}) {
+    using Answer = std::expected<ServerInfo, Error>;
+    return ask<Answer>(engine, [&engine, url, referrer](Downloads& downloads) -> asio::awaitable<Answer> {
+        DownloadTask task = newTask(url, "a", downloads.config(), Timestamp{});
+        if (!referrer.empty()) setHeader(task, "Referer", referrer);
+        co_return co_await engine.preview(std::move(task));
+    });
 }
 
 // A config directory with the folders `a`, the default one, and `auto`, which starts its downloads by itself.
@@ -242,6 +254,53 @@ TEST_CASE("A download is added, downloaded, logged and moved to History") {
     engine->shutdown();
     CHECK(home.savedTasks().empty());
     CHECK(std::filesystem::exists(home.directory.logsDir()));
+}
+
+TEST_CASE("A preview asks as a download of the folder would, and gives what the server says") {
+    Home home;
+    home.config.folders["a"].user_agent = "Folder/1.0";
+    home.writeConfig();
+    home.server.serve("/file",
+                      {.size = 2048,
+                       .headers = {{.name = "Content-Disposition", .value = "attachment; filename=\"report.pdf\""}}});
+    const auto engine = Engine::start(home.options());
+
+    const auto info = preview(*engine, home.server.url("/file"), "http://host.test/page");
+
+    REQUIRE(info);
+    CHECK(info->status == 200);
+    CHECK(info->size == 2048);
+    CHECK(info->filename == "report.pdf");
+    const auto requests = home.server.requests();
+    REQUIRE(requests.size() == 1);
+    CHECK(requests[0].method == "HEAD");
+    CHECK(requests[0].header("User-Agent") == "Folder/1.0");
+    CHECK(requests[0].header("Referer") == "http://host.test/page");
+}
+
+TEST_CASE("A preview of a URL that the server does not have is a result with its status") {
+    Home home;
+    const auto engine = Engine::start(home.options());
+
+    const auto info = preview(*engine, home.server.url("/missing"));
+
+    REQUIRE(info);
+    CHECK(info->status == 404);
+}
+
+TEST_CASE("A preview whose connection is refused is an error") {
+    Home home;
+    const auto engine = Engine::start(home.options());
+    std::string nobody;
+    {
+        const TestServer gone;
+        nobody = gone.url("/file.bin");
+    }
+
+    const auto info = preview(*engine, nobody);
+
+    REQUIRE_FALSE(info);
+    CHECK_FALSE(info.error().message.empty());
 }
 
 TEST_CASE("The retries of the configuration are those of the downloads") {

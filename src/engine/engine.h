@@ -6,6 +6,7 @@
 #include <asio/io_context.hpp>
 #include <asio/steady_timer.hpp>
 #include <chrono>
+#include <expected>
 #include <functional>
 #include <latch>
 #include <memory>
@@ -16,6 +17,7 @@
 #include <thread>
 #include <vector>
 
+#include "base/error.h"
 #include "base/mutex.h"
 #include "base/paths.h"
 #include "base/thread_check.h"
@@ -23,6 +25,7 @@
 #include "engine/downloads.h"
 #include "engine/hooks.h"
 #include "engine/requests.h"
+#include "engine/response.h"
 #include "engine/worker_thread.h"
 #include "model/config.h"
 #include "model/proxy_sources.h"
@@ -90,6 +93,10 @@ public:
     // The thread for the files of downloads, on which a host also runs what may wait for a disk. On the engine thread
     // only, and good until shutdown().
     WorkerThread& files() const;
+    // The HEAD that a download of this record would send, and what the server says to it: any status is a result, and a
+    // failure to ask is an error. No script runs, and the record is not queued. On the engine thread only; the
+    // cancellation of the awaiting coroutine ends the request.
+    asio::awaitable<std::expected<ServerInfo, Error>> preview(DownloadTask as_if);
     // From any thread, and without waiting: runs the command on the engine thread. False once a shutdown has begun; the
     // command is never called then. An accepted command has begun before the shutdown does, and nothing of it runs
     // after the shutdown. One that still waits at the end is destroyed, with what it has captured, so a result has to
@@ -122,6 +129,7 @@ private:
     Downloads* downloads_ = nullptr;
     Hooks* hooks_ = nullptr;
     WorkerThread* files_ = nullptr;
+    Requests* requests_ = nullptr;
     asio::steady_timer* period_ = nullptr;
     bool stopping_ = false;
     ThreadCheck engine_thread_;

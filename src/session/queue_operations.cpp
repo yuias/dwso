@@ -18,6 +18,7 @@
 #include "contract/refusal.h"
 #include "engine/store.h"
 #include "model/config.h"
+#include "model/messages.h"
 
 namespace dwso {
 namespace {
@@ -36,7 +37,7 @@ struct Place {
 
 }  // namespace
 
-QueueOperations::Result QueueOperations::add(FoundUrls found, std::string folder) {
+QueueOperations::Result QueueOperations::add(FoundUrls found, std::string folder, std::string referrer) {
     thread_.check();
     if (found.urls.empty() && found.summary.invalid_ranges == 0) co_return notice::NoUrl{};
     const auto configured = downloads_.config().folders.find(folder);
@@ -46,10 +47,9 @@ QueueOperations::Result QueueOperations::add(FoundUrls found, std::string folder
     notice::Added added{.folder = configured->second.name.empty() ? folder : configured->second.name,
                         .summary = std::move(found.summary)};
     // The folder was found just now, which is the only reason for which an add fails.
-    const AddReport report =
-            (co_await stopped_.after(
-                     downloads_.add({.urls = std::move(found.urls), .folder_id = std::move(folder), .expand = false})))
-                    .value();
+    AddRequest request{.urls = std::move(found.urls), .folder_id = std::move(folder), .expand = false};
+    if (!referrer.empty()) request.referrer = std::move(referrer);
+    const AddReport report = (co_await stopped_.after(downloads_.add(std::move(request)))).value();
     added.summary.added = report.added.size();
     added.summary.duplicates =
             static_cast<size_t>(std::ranges::count(report.skipped, "duplicate", &SkippedUrl::reason));
@@ -58,6 +58,64 @@ QueueOperations::Result QueueOperations::add(FoundUrls found, std::string folder
     }
     if (report.added.empty()) co_return added;
     co_return co_await saved(std::move(added));
+}
+
+QueueOperations::Result QueueOperations::changeFolder(std::vector<Uuid> targets, std::string folder) {
+    thread_.check();
+    size_t moved = 0;
+    size_t busy = 0;
+    size_t failed = 0;
+    for (const Uuid id : targets) {
+        const std::expected<void, Error> result = co_await stopped_.after(downloads_.moveToFolder(id, folder));
+        if (result) {
+            ++moved;
+            continue;
+        }
+        log_(LogLevel::Warn, std::format("cannot move download {}: {}", id.text(), result.error().message));
+        // The error does not tell by its type whether the run did not end in time, which leaves the run.
+        ++(downloads_.runState(id) == RunState::Idle ? failed : busy);
+    }
+    std::optional<Notice> notice;
+    if (busy > 0) {
+        notice = notice::Busy{.count = busy};
+    } else if (failed > 0) {
+        notice = notice::NotMoved{.count = failed};
+    }
+    if (moved == 0) co_return notice;
+    co_return co_await saved(std::move(notice));
+}
+
+QueueOperations::Result QueueOperations::edit(intent::EditItems items) {
+    thread_.check();
+    size_t skipped = 0;
+    bool changed = false;
+    for (const Uuid id : items.targets) {
+        // Whether the change was made.
+        const auto take = [&](const auto& result) {
+            if (result) {
+                changed = true;
+                return true;
+            }
+            ++skipped;
+            log_(LogLevel::Warn, std::format("cannot edit download {}: {}", id.text(), result.error().message));
+            return false;
+        };
+        if (items.referrer) {
+            HeaderEdit headers;
+            if (items.referrer->empty()) {
+                headers.clear_referrer = true;
+            } else {
+                headers.referrer = *items.referrer;
+            }
+            if (!take(downloads_.editHeaders(id, headers))) continue;
+        }
+        if (items.save_path && !take(downloads_.setSavePath(id, *items.save_path))) continue;
+        if (items.filename) take(downloads_.setUserFilename(id, *items.filename));
+    }
+    std::optional<Notice> notice;
+    if (skipped > 0) notice = notice::Skipped{.count = skipped};
+    if (!changed) co_return notice;
+    co_return co_await saved(std::move(notice));
 }
 
 QueueOperations::Result QueueOperations::toggle(std::optional<Uuid> reference, std::vector<Uuid> targets) {

@@ -263,7 +263,7 @@ add_executable(dwso_session_tests
     session/url_source_test.cpp
 )
 target_include_directories(dwso_session_tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
-target_link_libraries(dwso_session_tests PRIVATE dwso_session Catch2::Catch2WithMain)
+target_link_libraries(dwso_session_tests PRIVATE dwso_session dwso_test_server Catch2::Catch2WithMain)
 dwso_configure_target(dwso_session_tests)
 catch_discover_tests(dwso_session_tests)
 

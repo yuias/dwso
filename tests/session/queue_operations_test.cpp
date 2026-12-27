@@ -8,6 +8,7 @@
 #include <cstddef>
 #include <filesystem>
 #include <format>
+#include <map>
 #include <memory>
 #include <optional>
 #include <string>
@@ -321,6 +322,70 @@ TEST_CASE("a text without a link gives its own notice") {
     const auto notice = operations.run(operations.operations.add(urlsOfText("no link"), "a"));
 
     CHECK(noticeOf<notice::NoUrl>(notice).too_large == 0);
+}
+
+TEST_CASE("an edit changes the referrer, the save path and the name of a download that never started") {
+    Operations operations;
+    const Uuid id = operations.add();
+
+    CHECK_FALSE(operations.run(operations.operations.edit(
+            {.targets = {id}, .save_path = "elsewhere", .referrer = "http://host.test/p", .filename = "new.bin"})));
+
+    CHECK(operations.task(id).save_path == "elsewhere");
+    CHECK(operations.task(id).headers.at("Referer") == "http://host.test/p");
+    CHECK(operations.task(id).filename == "new.bin");
+}
+
+TEST_CASE("an emptied referrer removes the header") {
+    DownloadTask task = makeTask();
+    task.headers = {{"referer", "http://host.test/p"}, {"Accept-Language", "ja"}};
+    Operations operations({.tasks = {task}});
+
+    operations.run(operations.operations.edit({.targets = {task.id}, .referrer = ""}));
+
+    CHECK(operations.task(task.id).headers == std::map<std::string, std::string>{{"Accept-Language", "ja"}});
+}
+
+TEST_CASE("a running download is counted once by an edit of its path and name") {
+    Operations operations;
+    const Uuid id = operations.add();
+    operations.start(id);
+
+    const auto notice =
+            operations.run(operations.operations.edit({.targets = {id}, .save_path = "elsewhere", .filename = "x"}));
+
+    CHECK(noticeOf<notice::Skipped>(notice).count == 1);
+}
+
+TEST_CASE("a move of a running download makes it pending in the new folder") {
+    Operations operations;
+    const Uuid id = operations.add();
+    operations.start(id);
+
+    CHECK_FALSE(operations.run(operations.operations.changeFolder({id}, "b")));
+
+    CHECK(operations.task(id).folder_id == "b");
+    CHECK(operations.status(id) == DownloadStatus::Pending);
+}
+
+TEST_CASE("a move to a folder that is not there is counted") {
+    Operations operations;
+    const Uuid id = operations.add();
+
+    const auto notice = operations.run(operations.operations.changeFolder({id}, "gone"));
+
+    CHECK(noticeOf<notice::NotMoved>(notice).count == 1);
+}
+
+TEST_CASE("a move of a download whose run does not end in time is counted as busy") {
+    Operations operations({.claim_wait = std::chrono::milliseconds(1)});
+    operations.attempts.stubborn = true;
+    const Uuid id = operations.add();
+    operations.start(id);
+    operations.until([&] { return operations.attempts.running(id) != nullptr; });
+
+    CHECK(noticeOf<notice::Busy>(operations.run(operations.operations.changeFolder({id}, "b"))).count == 1);
+    operations.end(id, {});
 }
 
 }  // namespace

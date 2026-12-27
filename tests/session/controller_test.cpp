@@ -1,11 +1,13 @@
 #include "session/controller.h"
 
+#include <algorithm>
 #include <asio/awaitable.hpp>
 #include <catch2/catch_test_macros.hpp>
 #include <chrono>
 #include <expected>
 #include <filesystem>
 #include <fstream>
+#include <map>
 #include <mutex>
 #include <optional>
 #include <string>
@@ -23,6 +25,7 @@
 #include "model/settings.h"
 #include "model/task.h"
 #include "session/controller_fixture.h"
+#include "support/test_server.h"
 
 namespace dwso {
 namespace {
@@ -31,6 +34,7 @@ using testing::ControllerFixture;
 using testing::FakeAttempts;
 using testing::Gate;
 using testing::makeTask;
+using testing::TestServer;
 using testing::until;
 using namespace std::chrono_literals;
 
@@ -231,6 +235,122 @@ TEST_CASE("an operation that resumes after stop does nothing more") {
     // The delete has resumed by now: it would have put the download into History.
     CHECK(fixture.onEngine([](Downloads& downloads) { return downloads.history().empty(); }));
     CHECK(fixture.eventCount() == events);
+}
+
+// The answers to previews that have arrived.
+std::vector<ui_event::Previewed> previews(ControllerFixture& fixture) {
+    const std::scoped_lock lock(fixture.mutex);
+    std::vector<ui_event::Previewed> found;
+    for (const UiEvent& event : fixture.events) {
+        if (const auto* answer = std::get_if<ui_event::Previewed>(&event)) found.push_back(*answer);
+    }
+    return found;
+}
+
+TEST_CASE("a newer preview takes the place of the one before, which is not answered") {
+    TestServer server;
+    server.serve("/old.bin", {.size = 10});
+    server.serve("/new.bin", {.size = 20});
+    ControllerFixture fixture;
+    Gate gate;
+    holdSelection(fixture, gate);
+    fixture.start();
+    // Held back, so that both are run one right after the other.
+    fixture.controller->send(intent::SelectFolder{.folder = "held"});
+    fixture.controller->send(intent::Preview{.request = 1, .url = server.url("/old.bin"), .folder = "a"});
+    fixture.controller->send(intent::Preview{.request = 2, .url = server.url("/new.bin"), .folder = "a"});
+    until([&] { return fixture.onEngine([&gate](Downloads&) { return gate.waiting(); }); });
+    fixture.onEngine([&gate](Downloads&) {
+        gate.open();
+        return 0;
+    });
+
+    until([&] { return !previews(fixture).empty(); });
+    fixture.controller->stop();
+    fixture.engine->shutdown();
+
+    const auto answers = previews(fixture);
+    REQUIRE(answers.size() == 1);
+    CHECK(answers[0].request == 2);
+    REQUIRE(answers[0].result);
+    CHECK(answers[0].result->size == 20);
+    fixture.controller.reset();
+    fixture.engine.reset();
+}
+
+TEST_CASE("a preview asks as a download of its folder would, with the referrer") {
+    TestServer server;
+    server.serve("/file.bin", {.size = 10});
+    ControllerFixture fixture;
+    fixture.config.folders["b"].user_agent = "Folder/1.0";
+    fixture.start();
+
+    fixture.controller->send(intent::Preview{
+            .request = 1, .url = server.url("/file.bin"), .referrer = "http://host.test/p", .folder = "b"});
+    until([&] { return !previews(fixture).empty(); });
+
+    const auto requests = server.requests();
+    REQUIRE(requests.size() == 1);
+    CHECK(requests[0].header("User-Agent") == "Folder/1.0");
+    CHECK(requests[0].header("Referer") == "http://host.test/p");
+}
+
+TEST_CASE("stop ends a preview that has no answer, which is then not told") {
+    TestServer server;
+    server.serveRaw("/silent", "", true);
+    ControllerFixture fixture;
+    fixture.start();
+    fixture.controller->send(intent::Preview{.request = 1, .url = server.url("/silent"), .folder = "a"});
+    until([&] { return !server.requests().empty(); });
+
+    fixture.controller->stop();
+    fixture.engine->shutdown();
+
+    CHECK(previews(fixture).empty());
+    CHECK(fixture.logged().empty());
+    fixture.controller.reset();
+    fixture.engine.reset();
+}
+
+TEST_CASE("an add of a range gives a download for each number, each with the referrer") {
+    ControllerFixture fixture;
+    fixture.start();
+
+    fixture.controller->send(intent::Add{
+            .url = "http://host.test/part[1-3].zip", .referrer = "http://host.test/p", .expand = true, .folder = "b"});
+
+    fixture.awaitSnapshot([](const Snapshot& snapshot) { return snapshot.folders.at(1).rows.size() == 3; });
+    const auto tasks = fixture.onEngine([](Downloads& downloads) { return downloads.tasks("b"); });
+    CHECK(tasks.at(0).url == "http://host.test/part1.zip");
+    CHECK(tasks.at(2).url == "http://host.test/part3.zip");
+    for (const DownloadTask& task : tasks) {
+        CHECK(task.headers == std::map<std::string, std::string>{{"Referer", "http://host.test/p"}});
+    }
+}
+
+TEST_CASE("an add that takes no range queues the text as it is") {
+    ControllerFixture fixture;
+    fixture.start();
+
+    fixture.controller->send(intent::Add{.url = "http://host.test/part[1-3].zip", .folder = "b"});
+
+    const auto snapshot =
+            fixture.awaitSnapshot([](const Snapshot& shown) { return !shown.folders.at(1).rows.empty(); });
+    REQUIRE(snapshot->folders.at(1).rows.size() == 1);
+    CHECK(snapshot->folders.at(1).rows[0].url == "http://host.test/part[1-3].zip");
+}
+
+TEST_CASE("a request to quit is given back to the window") {
+    ControllerFixture fixture;
+    fixture.start();
+
+    fixture.controller->send(intent::Quit{});
+
+    until([&] {
+        const std::scoped_lock lock(fixture.mutex);
+        return std::ranges::any_of(fixture.events,
+                                   [](const UiEvent& event) { return std::holds_alternative<ui_event::Quit>(event); });
+    });
 }
 
 }  // namespace

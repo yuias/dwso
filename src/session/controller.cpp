@@ -2,13 +2,18 @@
 
 #include <asio/as_tuple.hpp>
 #include <asio/awaitable.hpp>
+#include <asio/bind_cancellation_slot.hpp>
+#include <asio/cancellation_signal.hpp>
+#include <asio/cancellation_type.hpp>
 #include <asio/co_spawn.hpp>
 #include <asio/steady_timer.hpp>
+#include <asio/this_coro.hpp>
 #include <asio/use_awaitable.hpp>
 #include <chrono>
 #include <cstddef>
 #include <deque>
 #include <exception>
+#include <expected>
 #include <format>
 #include <future>
 #include <memory>
@@ -18,13 +23,18 @@
 #include <variant>
 #include <vector>
 
+#include "base/error.h"
 #include "base/file.h"
+#include "base/time.h"
 #include "base/uuid.h"
 #include "contract/snapshot.h"
 #include "contract/translator.h"
 #include "engine/downloads.h"
+#include "engine/response.h"
 #include "model/settings.h"
 #include "model/task.h"
+#include "model/task_edit.h"
+#include "model/url.h"
 #include "session/publish_rule.h"
 #include "session/queue_operations.h"
 #include "session/snapshot_builder.h"
@@ -78,6 +88,12 @@ private:
     void openFolderOf(Uuid id);
     // The parameter as for publish().
     asio::awaitable<void> openFolder(std::filesystem::path folder, std::shared_ptr<Core> self);
+    // Asks the server beside the queue of intents. The preview before is cancelled.
+    void startPreview(const intent::Preview& asked);
+    void cancelPreview();
+    // The last parameter as for publish(), `cancel` as `preview_`.
+    asio::awaitable<void> preview(intent::Preview asked, std::shared_ptr<asio::cancellation_signal> cancel,
+                                  std::shared_ptr<Core> self);
     // Something that a snapshot shows may be different now.
     void changed(bool urgent);
     // The parameter keeps the object for as long as the coroutine exists.
@@ -96,6 +112,9 @@ private:
     std::deque<Intent> queue_{};
     bool draining_ = false;                  // a coroutine is running the intents of the queue
     asio::steady_timer* drained_ = nullptr;  // of close(), cancelled when the queue is empty
+    // Of the preview that runs, which is the one that was asked for last. The completion handler of its coroutine
+    // shares it, because the cancellation state of the coroutine is kept in the signal.
+    std::shared_ptr<asio::cancellation_signal> preview_{};
 
     PublishState state_{};
     asio::steady_timer* publisher_ = nullptr;  // cancelled when the next build may be due earlier
@@ -149,6 +168,19 @@ QueueOperations::Result Controller::Core::carryOut(const Intent& intent) {
     } else if (const auto* pasted = std::get_if<intent::Register>(&intent);
                pasted && std::holds_alternative<PastedData>(pasted->input)) {
         co_return co_await operations.add(urlsOfText(std::get<PastedData>(pasted->input).text), pasted->folder);
+    } else if (const auto* added = std::get_if<intent::Add>(&intent)) {
+        FoundUrls found;
+        found.urls = added->expand ? expandUrl(added->url) : std::vector{added->url};
+        if (found.urls.empty()) found.summary.invalid_ranges = 1;
+        co_return co_await operations.add(std::move(found), added->folder, added->referrer);
+    } else if (const auto* asked = std::get_if<intent::Preview>(&intent)) {
+        startPreview(*asked);
+    } else if (const auto* moving = std::get_if<intent::ChangeFolder>(&intent)) {
+        co_return co_await operations.changeFolder(moving->targets, moving->folder);
+    } else if (const auto* edit = std::get_if<intent::EditItems>(&intent)) {
+        co_return co_await operations.edit(*edit);
+    } else if (std::holds_alternative<intent::Quit>(intent)) {
+        options_.sink(ui_event::Quit{});
     } else if (const auto* toggle = std::get_if<intent::Toggle>(&intent)) {
         co_return co_await operations.toggle(toggle->reference, toggle->targets);
     } else if (const auto* retry = std::get_if<intent::Retry>(&intent)) {
@@ -203,6 +235,54 @@ asio::awaitable<void> Controller::Core::openFolder(std::filesystem::path folder,
     }
 }
 
+void Controller::Core::startPreview(const intent::Preview& asked) {
+    cancelPreview();
+    auto cancel = std::make_shared<asio::cancellation_signal>();
+    preview_ = cancel;
+    asio::co_spawn(engine_.executor(), preview(asked, cancel, shared_from_this()),
+                   asio::bind_cancellation_slot(cancel->slot(),
+                                                [self = shared_from_this(), cancel](const std::exception_ptr& error) {
+                                                    // One that was cancelled before it began ends with
+                                                    // operation_aborted, which is no failure.
+                                                    if (self->preview_ != cancel) return;
+                                                    self->preview_.reset();
+                                                    rethrow(error);
+                                                }));
+}
+
+void Controller::Core::cancelPreview() {
+    if (const auto running = std::exchange(preview_, nullptr)) running->emit(asio::cancellation_type::terminal);
+}
+
+asio::awaitable<void> Controller::Core::preview(intent::Preview asked,
+                                                std::shared_ptr<asio::cancellation_signal> cancel,
+                                                std::shared_ptr<Core> /*self*/) {
+    // The cancelled request ends with its result, so that the check below is reached.
+    co_await asio::this_coro::throw_if_cancelled(false);
+    // The headers of the download that the folder would give, with the referrer of the request.
+    DownloadTask as_if = newTask(asked.url, asked.folder, downloads_->config(), Timestamp{});
+    if (!asked.referrer.empty()) setHeader(as_if, "Referer", asked.referrer);
+    try {
+        const std::expected<ServerInfo, Error> info = co_await stopped_.after(engine_.preview(std::move(as_if)));
+        // A newer preview has taken the place of this one.
+        if (preview_ != cancel) co_return;
+        ui_event::Previewed answer{.request = asked.request};
+        if (info) {
+            answer.result = PreviewInfo{.status = info->status,
+                                        .size = info->size,
+                                        .resume_supported = info->resume_supported,
+                                        .filename = info->filename,
+                                        .last_modified = info->last_modified,
+                                        .etag = info->etag};
+        } else {
+            answer.result = std::unexpected(info.error().message);
+        }
+        options_.sink(std::move(answer));
+    } catch (const Stopped&) {
+        co_return;
+    }
+}
+
 asio::awaitable<void> Controller::Core::close() {
     thread_.check();
     closing_ = true;
@@ -214,8 +294,10 @@ asio::awaitable<void> Controller::Core::close() {
         co_await drained.async_wait(asio::as_tuple(asio::use_awaitable));
         drained_ = nullptr;
     }
-    // Without a further wait: from here on an intent that resumes ends at once.
+    // Without a further wait: from here on an intent that resumes ends at once, and so does a preview, so that a server
+    // that does not answer does not delay the end.
     stopped_.set();
+    cancelPreview();
     if (!draining_) co_return;
     const size_t left = queue_.size() + 1;
     queue_.clear();

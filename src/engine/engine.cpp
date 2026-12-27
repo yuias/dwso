@@ -13,6 +13,7 @@
 #include <chrono>
 #include <cstdint>
 #include <exception>
+#include <expected>
 #include <format>
 #include <functional>
 #include <limits>
@@ -22,7 +23,9 @@
 #include <string_view>
 #include <thread>
 #include <utility>
+#include <vector>
 
+#include "base/error.h"
 #include "base/mutex.h"
 #include "engine/attempt.h"
 #include "engine/downloads.h"
@@ -30,10 +33,12 @@
 #include "engine/http_thread.h"
 #include "engine/proxy.h"
 #include "engine/requests.h"
+#include "engine/response.h"
 #include "engine/script_hooks.h"
 #include "engine/store.h"
 #include "engine/worker_thread.h"
 #include "model/config.h"
+#include "model/messages.h"
 #include "model/task.h"
 
 namespace dwso {
@@ -86,6 +91,15 @@ Hooks* Engine::hooks() const {
 WorkerThread& Engine::files() const {
     engine_thread_.check();
     return *files_;
+}
+
+asio::awaitable<std::expected<ServerInfo, Error>> Engine::preview(DownloadTask as_if) {
+    engine_thread_.check();
+    std::expected<std::vector<Header>, Error> headers = requestHeaders(as_if, downloads_->config());
+    if (!headers) co_return std::unexpected(std::move(headers.error()));
+    RequestResult head = co_await requests_->head(std::move(as_if.url), std::move(*headers));
+    if (head.http.end != HttpEnd::Answered) co_return std::unexpected(Error{std::move(head.http.error)});
+    co_return readResponse(head.http.status, head.http.headers);
 }
 
 bool Engine::run(std::function<asio::awaitable<void>(Downloads&)> command) {
@@ -161,6 +175,7 @@ void Engine::serve() {
         downloads_ = &downloads;
         hooks_ = hooks.get();
         files_ = &files;
+        requests_ = &requests;
         period_ = &period;
         Subscription observer;
         if (options_.on_event) {
@@ -188,6 +203,7 @@ void Engine::serve() {
         downloads_ = nullptr;
         hooks_ = nullptr;
         files_ = nullptr;
+        requests_ = nullptr;
     }
     // Destroys the coroutines that have not ended. Nothing of them runs any more.
     context_.reset();
