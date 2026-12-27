@@ -10,13 +10,13 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdlib>
-#include <cstring>
 #include <exception>
 #include <format>
 #include <stdexcept>
 #include <utility>
 
 #include "base/utf.h"
+#include "shell/windows/clipboard.h"
 #include "shell/windows/drop_target.h"
 #include "shell/windows/icon.h"
 #include "shell/windows/system_look.h"
@@ -341,23 +341,7 @@ std::optional<std::string> Window::readClipboard() {
     return toUtf8(all.substr(0, all.find(u'\0')));
 }
 
-bool Window::writeClipboard(std::string_view text) {
-    // Filled before the clipboard is emptied, so that a failure leaves what is there.
-    const std::u16string wide = toUtf16(text);
-    const size_t size = (wide.size() + 1) * sizeof(char16_t);
-    wil::unique_hglobal memory(::GlobalAlloc(GMEM_MOVEABLE, size));
-    if (!memory) return false;
-    void* const copy = ::GlobalLock(memory.get());
-    if (copy == nullptr) return false;
-    std::memcpy(copy, wide.c_str(), size);
-    ::GlobalUnlock(memory.get());
-
-    const auto clipboard = wil::open_clipboard(window_);
-    if (!clipboard || !::EmptyClipboard()) return false;
-    if (::SetClipboardData(CF_UNICODETEXT, memory.get()) == nullptr) return false;
-    memory.release();  // the clipboard owns it now
-    return true;
-}
+bool Window::writeClipboard(std::string_view text) { return writeClipboardText(window_, text); }
 
 void Window::requestRedraw() {
     // With a null handle, InvalidateRect would redraw every window of the desktop.

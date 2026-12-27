@@ -145,12 +145,12 @@ CommandLine::CommandLine() {
     global_.add_argument("--headless")
             .flag()
             .help("Run as a background daemon for this config directory. Only takes effect without a command");
-    global_.add_argument("--tui").flag().help("Open the terminal interface (not available in this version yet)");
+    global_.add_argument("--tui").flag().help("Open the terminal interface");
     global_.add_argument("-v", "--verbose").flag().help("Enable verbose logging (TRACE level)");
 
     Node& top = node(
             nullptr, "dwso",
-            "Classic-style download manager. Without a subcommand it opens the window; --tui opens the terminal interface, which this version does not have yet, and --headless runs the daemon.");
+            "Classic-style download manager. Without a subcommand it opens the window; --tui opens the terminal interface and --headless runs the daemon.");
     addHelp(top);
     addDownloadCommands();
     addSettingsCommands();

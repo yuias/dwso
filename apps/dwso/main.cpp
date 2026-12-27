@@ -34,6 +34,7 @@
 #include "cli/script_commands.h"
 #include "cli/streams.h"
 #include "cli/task_commands.h"
+#include "cli/tui_mode.h"
 #include "cli/window_mode.h"
 #include "cli/writer.h"
 #include "engine/engine.h"
@@ -55,7 +56,7 @@ constexpr std::chrono::milliseconds kProgressPeriod(500);   // of `start --wait`
 constexpr std::chrono::milliseconds kFollowPeriod(100);     // of `logs -f`
 
 AppLog* g_log = nullptr;  // for onAbort, while there is one
-// Where wmain tells an exception. A start of the window sets it, which may have no console.
+// Where wmain tells an exception. A start of the window or the terminal interface sets it, which may have no console.
 ErrorSink g_sink = ErrorSink::Stderr;
 
 // An exception that leaves a thread ends the program through abort(). The terminate handler of the runtime is one for
@@ -139,17 +140,19 @@ int runHeadless(const ConfigDir& dir, AppLog& log) {
                       .io = standardStreams()});
 }
 
-int runTheWindow(const ConfigDir& dir, AppLog& log) {
+// The window or, with --tui, the terminal interface.
+int runFront(bool tui, const ConfigDir& dir, AppLog& log) {
     WindowsControlPipe pipe;
-    return runWindow({.engine = engineOptions(dir),
-                      .pipe_name = pipeName(dir, pipeOverride()),
-                      .pipe = pipe,
-                      .take_writer_lock = writerLockOf(dir),
-                      .version = std::string(programVersion()),
-                      .about_version = versionWithCommit(),
-                      .pid = GetCurrentProcessId(),
-                      .log = log,
-                      .sink = g_sink});
+    FrontEndContext context{.engine = engineOptions(dir),
+                            .pipe_name = pipeName(dir, pipeOverride()),
+                            .pipe = pipe,
+                            .take_writer_lock = writerLockOf(dir),
+                            .version = std::string(programVersion()),
+                            .about_version = versionWithCommit(),
+                            .pid = GetCurrentProcessId(),
+                            .log = log,
+                            .sink = g_sink};
+    return tui ? runTui(std::move(context)) : runWindow(std::move(context));
 }
 
 DaemonLink linkTo(const std::string& pipe) {
@@ -220,9 +223,7 @@ int runOne(const Command& command, const ConfigDir& dir, AppLog& log) {
 int run(const Arguments& arguments, const ConfigDir& dir, AppLog& log) {
     if (arguments.command) return runOne(*arguments.command, dir, log);
     if (arguments.global.headless) return runHeadless(dir, log);
-    if (!arguments.global.tui) return runTheWindow(dir, log);
-    return failed(standardStreams(),
-                  {.message = "the terminal interface is not available in this version yet; run dwso --headless"});
+    return runFront(arguments.global.tui, dir, log);
 }
 
 int start(std::vector<std::string> command_line) {
@@ -234,10 +235,10 @@ int start(std::vector<std::string> command_line) {
         return arguments.error().code;
     }
 
-    // The window can be started without a console, where standard error is lost. Asked before anything is done that
-    // could fail.
-    const bool window = !arguments->command && !arguments->global.headless && !arguments->global.tui;
-    if (window) g_sink = errorSink(stdioFacts());
+    // The window and the terminal interface can be started without a console, where standard error is lost. Asked
+    // before anything is done that could fail.
+    const bool front_end = !arguments->command && !arguments->global.headless;
+    if (front_end) g_sink = errorSink(stdioFacts());
 
     const auto& config = arguments->global.config;
     const auto dir =

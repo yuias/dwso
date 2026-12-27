@@ -5,6 +5,7 @@
 
 #include <charconv>
 #include <cstddef>
+#include <cstring>
 #include <string>
 #include <system_error>
 #include <thread>
@@ -112,6 +113,24 @@ std::expected<UrlInput, ClipboardError> readPaste(ClipboardReader& clipboard) {
 std::expected<UrlInput, ClipboardError> readClipboardUrls() {
     WindowsClipboard clipboard;
     return readPaste(clipboard);
+}
+
+bool writeClipboardText(HWND owner, std::string_view text) {
+    // Filled before the clipboard is emptied, so that a failure leaves what is there.
+    const std::u16string wide = toUtf16(text);
+    const size_t size = (wide.size() + 1) * sizeof(char16_t);
+    wil::unique_hglobal memory(::GlobalAlloc(GMEM_MOVEABLE, size));
+    if (!memory) return false;
+    void* const copy = ::GlobalLock(memory.get());
+    if (copy == nullptr) return false;
+    std::memcpy(copy, wide.c_str(), size);
+    ::GlobalUnlock(memory.get());
+
+    const auto clipboard = wil::open_clipboard(owner);
+    if (!clipboard || !::EmptyClipboard()) return false;
+    if (::SetClipboardData(CF_UNICODETEXT, memory.get()) == nullptr) return false;
+    memory.release();  // the clipboard owns it now
+    return true;
 }
 
 }  // namespace dwso

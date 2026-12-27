@@ -5,6 +5,7 @@ add_library(dwso_tui STATIC
     keys.cpp
     line_edit.cpp
     look.cpp
+    loop.cpp
     tui_screen.cpp
     view/details.cpp
     view/list.cpp

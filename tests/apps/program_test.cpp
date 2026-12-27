@@ -16,7 +16,8 @@
 #include "support/pipe_server.h"
 #include "support/temp_dir.h"
 
-// dwso.exe: how it starts, its window, which is never shown, and what of its command line reaches the log.
+// dwso.exe: how it starts, its window, which is never shown, its terminal interface, which gets no console, and what of
+// its command line reaches the log.
 
 namespace dwso {
 namespace {
@@ -123,13 +124,6 @@ TEST_CASE("The version names the program and the commit, and creates nothing") {
     CHECK_FALSE(fs::exists(setup.config / "logs"));
 }
 
-TEST_CASE("The terminal interface is said to be missing") {
-    const Setup setup;
-    const testing::DwsoRun tui = setup.run({L"--tui"});
-    CHECK(tui.code == 1u);
-    CHECK(tui.errors == "Error: the terminal interface is not available in this version yet; run dwso --headless\n");
-}
-
 TEST_CASE("dwso without arguments draws the first frame of its window and ends with 0") {
     const Setup setup;
 
@@ -193,6 +187,59 @@ TEST_CASE("A window that stays answers on its pipe, and closes and saves on a sh
     CHECK(window->errorOutput().empty());
     CHECK(setup.queue().size() == 1);
     CHECK(setup.logged().contains("window closed"));
+}
+
+TEST_CASE("dwso --tui draws its first frame and ends with 0") {
+    const Setup setup;
+
+    const testing::DwsoRun run = setup.run({L"--tui"});
+
+    INFO(run.errors);
+    CHECK(run.code == 0u);
+    CHECK(setup.logged("first frame drawn"));
+}
+
+TEST_CASE("A terminal interface that stays answers on its pipe, and ends and saves on a shutdown request") {
+    const testing::DaemonSetup setup;
+    testing::DwsoOptions options = setup.options({L"--tui"});
+    options.gui_frames = 2;
+    const auto tui = testing::startDwso(options);
+    tui->closeInput();
+    // It prints nothing. The line is written once the first frame is drawn, and the pipe is served by then.
+    REQUIRE(testing::waitUntil([&setup] { return setup.logged().contains("first frame drawn"); }));
+    setup.add("http://127.0.0.1:9/file.bin");
+
+    setup.ask<response::Ok>(request::Shutdown{});
+
+    CHECK(tui->wait() == 0u);
+    CHECK(tui->errorOutput().empty());
+    CHECK(setup.queue().size() == 1);
+    CHECK(setup.logged().contains("terminal interface closed"));
+}
+
+TEST_CASE("A second dwso --tui beside a daemon ends with 4") {
+    const testing::DaemonSetup setup;
+    const auto daemon = setup.startDaemon();
+
+    const testing::DwsoRun second = setup.run({L"--tui"});
+
+    CHECK(second.code == 4u);
+    CHECK(second.errors.contains("dwso is already running (pid "));
+    CHECK_FALSE(setup.logged().contains("first frame drawn"));
+    setup.ask<response::Ok>(request::Shutdown{});
+    CHECK(daemon->wait() == 0u);
+}
+
+TEST_CASE("A broken file ends dwso --tui with 1 and its name, before a frame is drawn") {
+    const std::string file = GENERATE("config.toml", "queue.json");
+    const Setup setup;
+    std::ofstream(setup.config / file) << "{ not valid";
+
+    const testing::DwsoRun run = setup.run({L"--tui"});
+
+    CHECK(run.code == 1u);
+    CHECK(run.errors.contains(file));
+    CHECK_FALSE(setup.logged("first frame drawn"));
 }
 
 TEST_CASE("Arguments with Japanese and quotes arrive as they are typed") {

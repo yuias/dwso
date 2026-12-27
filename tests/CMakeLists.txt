@@ -214,6 +214,7 @@ add_executable(dwso_tui_tests
     tui/input_test.cpp
     tui/keys_test.cpp
     tui/line_edit_test.cpp
+    tui/loop_test.cpp
     tui/main_screen_test.cpp
 )
 target_link_libraries(dwso_tui_tests PRIVATE dwso_tui dwso_mock_data Catch2::Catch2WithMain)

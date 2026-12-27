@@ -1,6 +1,8 @@
 #ifndef DWSO_SHELL_WINDOWS_CLIPBOARD_H_
 #define DWSO_SHELL_WINDOWS_CLIPBOARD_H_
 
+#include <windows.h>
+
 #include <chrono>
 #include <expected>
 #include <optional>
@@ -9,7 +11,8 @@
 #include "contract/intent.h"
 #include "front/command.h"
 
-// What a paste of links reads from the clipboard. A text field reads its own paste through its host.
+// What a paste of links reads from the clipboard, and writing a text to it. A text field reads its own paste through
+// its host.
 
 namespace dwso {
 
@@ -38,6 +41,9 @@ std::expected<UrlInput, ClipboardError> readPaste(ClipboardReader& clipboard);
 
 // From the clipboard of Windows.
 std::expected<UrlInput, ClipboardError> readClipboardUrls();
+
+// Puts the text into the clipboard of Windows, which `owner` then owns. What is there stays when this fails.
+bool writeClipboardText(HWND owner, std::string_view text);
 
 }  // namespace dwso
 
