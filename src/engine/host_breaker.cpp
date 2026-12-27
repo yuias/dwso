@@ -16,6 +16,7 @@ constexpr std::chrono::seconds kSuccessMemory{300};
 }  // namespace
 
 Admission HostBreaker::admit(const std::string& host, Time now) {
+    thread_.check();
     const auto found = hosts_.find(host);
     if (found == hosts_.end()) return Admission::Free;
     Host& entry = found->second;
@@ -33,9 +34,13 @@ Admission HostBreaker::admit(const std::string& host, Time now) {
     return Admission::Trial;
 }
 
-void HostBreaker::success(const std::string& host, Time now) { hosts_[host] = {.last_success = now}; }
+void HostBreaker::success(const std::string& host, Time now) {
+    thread_.check();
+    hosts_[host] = {.last_success = now};
+}
 
 void HostBreaker::failure(const std::string& host, Time now) {
+    thread_.check();
     Host& entry = hosts_[host];
     if (entry.last_success && now - *entry.last_success > kSuccessMemory) entry.failures = 0;
     ++entry.failures;
@@ -48,6 +53,7 @@ void HostBreaker::failure(const std::string& host, Time now) {
 }
 
 void HostBreaker::giveBack(const std::string& host) {
+    thread_.check();
     const auto found = hosts_.find(host);
     if (found != hosts_.end()) found->second.trial = false;
 }

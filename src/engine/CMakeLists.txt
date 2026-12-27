@@ -4,6 +4,7 @@ add_library(dwso_engine STATIC
     http_thread.cpp
     part_plan.cpp
     proxy.cpp
+    queue.cpp
     response.cpp
     slots.cpp
     task_runner.cpp

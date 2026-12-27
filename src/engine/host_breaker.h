@@ -7,6 +7,8 @@
 #include <optional>
 #include <string>
 
+#include "base/thread_check.h"
+
 // The pausing of hosts whose downloads keep failing, and the delay before a retry.
 
 namespace dwso {
@@ -41,6 +43,7 @@ private:
     };
 
     std::map<std::string, Host> hosts_;
+    ThreadCheck thread_;
 };
 
 // The seconds to wait after failure number `failures` of a task, counted from 1: `base`, doubled with each further

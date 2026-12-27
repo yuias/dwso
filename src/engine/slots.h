@@ -9,6 +9,7 @@
 #include <string>
 #include <vector>
 
+#include "base/thread_check.h"
 #include "base/time.h"
 #include "base/uuid.h"
 #include "model/config.h"
@@ -49,7 +50,7 @@ public:
     void reorder(const std::string& folder, std::span<const Uuid> folder_order);
 
     bool waits(Uuid id) const;
-    const Limits& limits() const { return limits_; }
+    const Limits& limits() const;
 
 private:
     struct Waiter {
@@ -65,6 +66,7 @@ private:
     std::vector<Waiter> waiting_;                 // in the order in which the slots are given
     std::map<Uuid, std::string> running_;         // the folder of each download that has a slot
     std::map<std::string, uint32_t> running_in_;  // a folder without any has no entry
+    ThreadCheck thread_;
 };
 
 struct LineEntry {

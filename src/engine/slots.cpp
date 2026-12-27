@@ -42,6 +42,7 @@ Slots::Slots(Limits limits) : limits_(atLeastOne(std::move(limits))) {}
 
 std::vector<Uuid> Slots::enter(Uuid id, const std::string& folder, Timestamp created_at,
                                std::span<const Uuid> folder_order) {
+    thread_.check();
     const auto at = std::ranges::upper_bound(waiting_, created_at, {}, &Waiter::created_at);
     waiting_.insert(at, {.id = id, .folder = folder, .created_at = created_at});
     reorder(folder, folder_order);
@@ -49,6 +50,7 @@ std::vector<Uuid> Slots::enter(Uuid id, const std::string& folder, Timestamp cre
 }
 
 std::vector<Uuid> Slots::leave(Uuid id) {
+    thread_.check();
     // Nothing waits for the place of a waiting download: those behind it did not fit for other reasons.
     if (std::erase_if(waiting_, [&](const Waiter& waiter) { return waiter.id == id; }) > 0) return {};
     const auto running = running_.find(id);
@@ -60,11 +62,13 @@ std::vector<Uuid> Slots::leave(Uuid id) {
 }
 
 std::vector<Uuid> Slots::setLimits(Limits limits) {
+    thread_.check();
     limits_ = atLeastOne(std::move(limits));
     return dispatch();
 }
 
 void Slots::reorder(const std::string& folder, std::span<const Uuid> folder_order) {
+    thread_.check();
     std::vector<size_t> places;
     for (size_t i = 0; i < waiting_.size(); ++i) {
         if (waiting_[i].folder == folder) places.push_back(i);
@@ -82,7 +86,15 @@ void Slots::reorder(const std::string& folder, std::span<const Uuid> folder_orde
     for (size_t i = 0; i < places.size(); ++i) waiting_[places[i]].id = ids[i];
 }
 
-bool Slots::waits(Uuid id) const { return std::ranges::contains(waiting_, id, &Waiter::id); }
+bool Slots::waits(Uuid id) const {
+    thread_.check();
+    return std::ranges::contains(waiting_, id, &Waiter::id);
+}
+
+const Limits& Slots::limits() const {
+    thread_.check();
+    return limits_;
+}
 
 bool Slots::fits(const std::string& folder) const {
     const auto counted = running_in_.find(folder);

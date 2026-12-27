@@ -5,13 +5,20 @@ add_executable(dwso_base_tests
     base/file_test.cpp
     base/lowercase_test.cpp
     base/paths_test.cpp
+    base/thread_check_test.cpp
     base/time_test.cpp
     base/utf_test.cpp
     base/utf16_offsets_test.cpp
     base/uuid_test.cpp
 )
 target_include_directories(dwso_base_tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")  # for support/
-target_link_libraries(dwso_base_tests PRIVATE dwso_base Catch2::Catch2WithMain)
+target_link_libraries(dwso_base_tests PRIVATE dwso_base dwso_test_process Catch2::Catch2WithMain)
+# A program that a test expects to end with an error.
+add_executable(dwso_thread_check_misuse support/thread_check_misuse.cpp)
+target_link_libraries(dwso_thread_check_misuse PRIVATE dwso_base)
+dwso_configure_target(dwso_thread_check_misuse)
+target_compile_definitions(dwso_base_tests PRIVATE "DWSO_THREAD_CHECK_MISUSE=\"$<TARGET_FILE:dwso_thread_check_misuse>\"")
+add_dependencies(dwso_base_tests dwso_thread_check_misuse)
 dwso_configure_target(dwso_base_tests)
 catch_discover_tests(dwso_base_tests)
 # See the same setting in src/base.
@@ -93,6 +100,7 @@ add_executable(dwso_engine_tests
     engine/http_thread_test.cpp
     engine/part_plan_test.cpp
     engine/proxy_test.cpp
+    engine/queue_test.cpp
     engine/response_test.cpp
     engine/slots_test.cpp
     engine/task_runner_test.cpp
