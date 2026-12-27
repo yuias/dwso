@@ -211,6 +211,8 @@ add_executable(dwso_ui_tests
     ui/log_test.cpp
     ui/look_test.cpp
     ui/main_window_test.cpp
+    ui/menu_test.cpp
+    ui/panel_test.cpp
     ui/parts_test.cpp
     ui/scroll_test.cpp
     ui/selection_test.cpp

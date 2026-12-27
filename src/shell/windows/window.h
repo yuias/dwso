@@ -141,6 +141,7 @@ private:
     std::string failure_;
 
     bool has_focus_ = false;
+    bool alt_alone_ = false;             // Alt went down and nothing was pressed since
     std::optional<bool> input_enabled_;  // nothing before the input method was told the first time
     const TextField* input_field_ = nullptr;
     RECT candidate_{};             // where the candidate window was put last

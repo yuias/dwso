@@ -80,6 +80,28 @@ struct WindowFixture {
 
     void click(std::string_view kind, std::string_view key = {}) { click(centreOf(rectOf(kind, key))); }
 
+    void rightClick(Point at) {
+        window.pointerDown(Button::Right, {.position = at, .shift = false, .click_count = 1});
+        window.pointerUp(Button::Right, at);
+        draw();
+    }
+
+    void rightClick(std::string_view kind, std::string_view key = {}) { rightClick(centreOf(rectOf(kind, key))); }
+
+    void move(Point at) {
+        window.pointerMove(at);
+        draw();
+    }
+
+    // The names of the lines of a panel from the first, without the separators.
+    std::vector<std::string> linesOf(std::string_view kind) const {
+        std::vector<std::string> found;
+        for (const Element& element : window.elements()) {
+            if (element.id.kind == kind) found.push_back(element.name);
+        }
+        return found;
+    }
+
     void key(const KeyEvent& event) {
         window.keyDown(event);
         draw();

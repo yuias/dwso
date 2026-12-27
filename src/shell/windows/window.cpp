@@ -335,6 +335,7 @@ LRESULT Window::onMessage(UINT message, WPARAM wparam, LPARAM lparam) {
             return 0;
         case WM_KILLFOCUS:
             high_surrogate_ = 0;
+            alt_alone_ = false;
             shell_.active = false;
             // While the input method still belongs to the field, so that the screen can complete what is composed.
             pushShellState();
@@ -343,12 +344,26 @@ LRESULT Window::onMessage(UINT message, WPARAM wparam, LPARAM lparam) {
             return 0;
         case WM_KEYDOWN:
         case WM_SYSKEYDOWN:
-            if (onKey(wparam, lparam)) return 0;
+            // A repeat of Alt leaves what its first press said.
+            if (wparam != VK_MENU) {
+                alt_alone_ = false;
+            } else if ((HIWORD(lparam) & KF_REPEAT) == 0) {
+                alt_alone_ = message == WM_SYSKEYDOWN;
+            }
+            // Alt itself always reaches DefWindowProcW, which makes SC_KEYMENU of its tap.
+            if (onKey(wparam, lparam) && wparam != VK_MENU) return 0;
             break;
         case WM_CHAR: onCharacter(static_cast<char16_t>(wparam)); return 0;
         case WM_SYSCOMMAND:
             // Alt alone or F10. DefWindowProcW would take the keys for the system menu.
-            if ((wparam & 0xFFF0) == SC_KEYMENU && lparam == 0) return 0;
+            if ((wparam & 0xFFF0) == SC_KEYMENU && lparam == 0) {
+                // Not every such message is a tap: Alt can have been held for another key or the pointer.
+                if (std::exchange(alt_alone_, false) && screen_ != nullptr) {
+                    screen_->menuKey();
+                    afterScreen();
+                }
+                return 0;
+            }
             break;
         case WM_IME_SETCONTEXT:
             // The field shows the composition itself.
@@ -378,6 +393,10 @@ LRESULT Window::onMessage(UINT message, WPARAM wparam, LPARAM lparam) {
             afterScreen();
             return 0;
         }
+        case WM_MBUTTONDOWN:
+        case WM_XBUTTONDOWN:
+        case WM_NCRBUTTONDOWN:
+        case WM_NCMBUTTONDOWN: alt_alone_ = false; break;
         case WM_LBUTTONDOWN: onPointerDown(Button::Left, lparam); return 0;
         case WM_RBUTTONDOWN: onPointerDown(Button::Right, lparam); return 0;
         case WM_LBUTTONUP: onPointerUp(Button::Left, lparam); return 0;
@@ -471,6 +490,7 @@ LRESULT Window::onMessage(UINT message, WPARAM wparam, LPARAM lparam) {
         // The buttons of the screen are not passed on: Windows would draw its own over them.
         case WM_NCLBUTTONDOWN:
         case WM_NCLBUTTONDBLCLK: {
+            alt_alone_ = false;
             const std::optional<CaptionButton> button = buttonOf(wparam);
             if (caption_ != Caption::Own || !button) break;
             showCaptionPointer(button, button);
@@ -532,7 +552,8 @@ LRESULT Window::onHitTest(WPARAM wparam, LPARAM lparam) {
     POINT pixel = pointOf(lparam);
     ::ScreenToClient(window_, &pixel);
     const int edge = ::IsZoomed(window_) ? 0 : resizeBorder(dpi_);
-    switch (hitTest(screen_->titleZones(), toUnits(pixel), toUnits({.x = 0, .y = edge}).y, false)) {
+    const float edge_height = toUnits({.x = 0, .y = edge}).y;
+    switch (hitTest(screen_->titleZones(), toUnits(pixel), edge_height, screen_->menuOpen())) {
         case TitlePart::Client: break;
         case TitlePart::TopEdge: return HTTOP;
         case TitlePart::Caption: return HTCAPTION;
@@ -558,6 +579,12 @@ bool Window::onKey(WPARAM key, LPARAM lparam) {
                                            .ctrl = services_.key_down(VK_CONTROL),
                                            .alt = services_.key_down(VK_MENU),
                                            .repeat = (HIWORD(lparam) & KF_REPEAT) != 0});
+    // TranslateMessage has queued the character of this key already. The screen took the key, so the character must not
+    // reach a field that the key gave the focus.
+    if (handled) {
+        MSG character{};
+        ::PeekMessageW(&character, window_, WM_CHAR, WM_CHAR, PM_REMOVE);
+    }
     afterScreen();
     return handled;
 }
@@ -590,6 +617,7 @@ void Window::onComposition(TextField& field, LPARAM flags) {
 }
 
 void Window::onPointerDown(Button button, LPARAM lparam) {
+    alt_alone_ = false;
     if (screen_ == nullptr) return;
     const POINT pixel = pointOf(lparam);
     int clicks = 1;
@@ -623,6 +651,7 @@ void Window::onPointerUp(Button button, LPARAM lparam) {
 }
 
 void Window::onWheel(bool horizontal, WPARAM wparam, LPARAM lparam) {
+    alt_alone_ = false;
     if (screen_ == nullptr) return;
     // Of the wheel, the pointer is in the coordinates of the screen.
     POINT pixel = pointOf(lparam);

@@ -84,8 +84,12 @@ public:
     TitleZones zones;
     ShellState shell;
     int font_changes = 0;
+    bool menu = false;
+    int menu_keys = 0;
 
     const TitleZones& titleZones() const override { return zones; }
+    bool menuOpen() const override { return menu; }
+    void menuKey() override { ++menu_keys; }
     void setShellState(const ShellState& state) override {
         shell = state;
         FieldsScreen::setShellState(state);
@@ -668,6 +672,39 @@ TEST_CASE("The maximise button of the title bar is one to Windows") {
                       .buttons = {Rect{582, 0, 46, 40}, Rect{628, 0, 46, 40}, Rect{674, 0, 46, 40}}};
     CHECK(hitAt(f, {.x = 650, .y = 20}) == HTMAXBUTTON);
     CHECK(hitAt(f, {.x = 300, .y = 20}) == HTCAPTION);
+}
+
+TEST_CASE("With a menu open the empty part of the title bar is the screen's") {
+    Fixture f(Caption::Own);
+    f.screen.zones = {.bar = {.x = 0, .y = 0, .width = 720, .height = 40}};
+    f.screen.menu = true;
+    CHECK(hitAt(f, {.x = 300, .y = 20}) == HTCLIENT);
+}
+
+// Windows sends SC_KEYMENU when a tap of Alt is complete. Sent here, as a window without the focus gets none.
+TEST_CASE("A tap of Alt reaches the screen") {
+    Fixture f;
+    f.send(WM_SYSKEYDOWN, VK_MENU);
+    f.send(WM_SYSCOMMAND, SC_KEYMENU);
+    CHECK(f.screen.menu_keys == 1);
+}
+
+TEST_CASE("Alt that was held for another key is no tap") {
+    Fixture f;
+    f.send(WM_SYSKEYDOWN, VK_MENU);
+    f.send(WM_SYSKEYDOWN, VK_UP);
+    f.send(WM_SYSCOMMAND, SC_KEYMENU);
+    CHECK(f.screen.menu_keys == 0);
+}
+
+TEST_CASE("The character of a key that the screen took does not reach a field") {
+    Fixture f;
+    f.send(WM_SETFOCUS);
+    // As TranslateMessage leaves it in the queue before the key is handled.
+    ::PostMessageW(f.window.hwnd(), WM_CHAR, u'x', 0);
+    f.send(WM_KEYDOWN, VK_TAB);  // moves the focus to the first field
+    Fixture::pump();
+    CHECK(f.first.text().empty());
 }
 
 TEST_CASE("The pointer on a caption button reaches the screen") {

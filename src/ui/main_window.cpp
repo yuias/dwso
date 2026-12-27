@@ -145,6 +145,8 @@ void MainWindow::setSystemDark(bool dark) {
 void MainWindow::fontsChanged() { makeCurrentLook(true); }
 
 void MainWindow::draw(Canvas& canvas, Rect window) {
+    if (window != area_) closeMenu();
+    area_ = window;
     const Snapshot nothing;
     const Snapshot& snapshot = snapshot_ ? *snapshot_ : nothing;
     Frame frame(canvas, text_, look_, snapshot, pointer_);
@@ -152,8 +154,10 @@ void MainWindow::draw(Canvas& canvas, Rect window) {
     canvas.fillRect(window, p.frame);
     regions_ = regions(window, state_.panes, look_.sizes);
     title_zones_ = titleZonesOf(regions_.menu_bar, look_.sizes);
+    frame.covered = menu_.has_value();
 
     if (snapshot_) {
+        title_zones_ = titleZonesOf(regions_.menu_bar, look_.sizes, menuBarLabels(frame));
         drawToolbar(frame, regions_.toolbar, state_);
 
         drawTree(frame, regions_.tree, state_);
@@ -173,13 +177,36 @@ void MainWindow::draw(Canvas& canvas, Rect window) {
         }
     }
     drawTitle(frame, title_zones_, shell_);
+    const bool faint = !shell_.active;
+    if (!menu_) drawMenuBar(frame, title_zones_.items, std::nullopt, faint);
+
+    layers_.assign(1, Layer{});
+    if (menu_) {
+        layers_.push_back({.elements = frame.elements().size(), .scrolls = frame.scrolls().size()});
+        frame.covered = false;
+        // Nothing below is hovered or clicked. The items of the bar lie above it, so that they can be.
+        frame.add({.id = {.kind = "beside"}, .rect = window, .role = Role::Pane, .name = "Beside"});
+        drawMenuBar(frame, title_zones_.items, openBarItem(), faint);
+        refreshMenu(*menu_, state_, snapshot);
+        if (menu_anchor_) {
+            // Under the row that the keys are on, where that one is seen.
+            if (const Element* const anchor = findElement(frame.elements(), *menu_anchor_)) {
+                menu_->at = {.x = anchor->rect.x + look_.sizes.pane_padding + look_.sizes.icon_size,
+                             .y = anchor->rect.y + anchor->rect.height};
+            }
+            menu_anchor_.reset();
+        }
+        const float bar = regions_.menu_bar.height;
+        drawMenu(frame, {.x = window.x, .y = window.y + bar, .width = window.width, .height = window.height - bar},
+                 title_zones_.items, *menu_);
+    }
     elements_ = frame.takeElements();
     scrolls_ = frame.takeScrolls();
 
     // What is under a pointer that rests can have moved.
     if (pointer_at_ && !drag_) {
         const std::optional<ElementId> hovered = pointer_.hovered;
-        pointer_.move(elements_, *pointer_at_);
+        pointer_.move(topElements(), *pointer_at_);
         if (hovered != pointer_.hovered) host_.requestRedraw();
     }
     drawTooltip(canvas, window);
@@ -200,7 +227,7 @@ void MainWindow::drawSplitters(Frame& frame) const {
 
 void MainWindow::drawTooltip(Canvas& canvas, const Rect& window) {
     if (!tooltip_ || host_.now() - tooltip_->since < kTooltipDelay) return;
-    const Element* const element = tooltipAt(elements_, tooltip_->at);
+    const Element* const element = tooltipAt(topElements(), tooltip_->at);
     if (element == nullptr || element->id != tooltip_->element) {
         tooltip_.reset();
         return;
@@ -226,7 +253,7 @@ void MainWindow::drawTooltip(Canvas& canvas, const Rect& window) {
 }
 
 void MainWindow::restTooltip(Point at) {
-    const Element* const element = drag_ || pointer_.down ? nullptr : tooltipAt(elements_, at);
+    const Element* const element = drag_ || pointer_.down ? nullptr : tooltipAt(topElements(), at);
     if (element == nullptr) {
         if (tooltip_ && tooltip_->drawn) host_.requestRedraw();
         tooltip_.reset();
@@ -238,7 +265,129 @@ void MainWindow::restTooltip(Point at) {
     tooltip_ = Tooltip{.element = element->id, .at = at, .since = host_.now()};
 }
 
+std::optional<MenuBarItem> MainWindow::openBarItem() const {
+    const auto* const item = menu_ ? std::get_if<MenuBarItem>(&menu_->kind) : nullptr;
+    return item != nullptr ? std::optional(*item) : std::nullopt;
+}
+
+std::span<const Element> MainWindow::topElements() const {
+    return std::span(elements_).subspan(layers_.back().elements);
+}
+
+std::span<const ScrollArea> MainWindow::topScrolls() const {
+    return std::span(scrolls_).subspan(layers_.back().scrolls);
+}
+
+void MainWindow::clearTopLayer() {
+    elements_.erase(elements_.begin() + static_cast<std::ptrdiff_t>(layers_.back().elements), elements_.end());
+    scrolls_.erase(scrolls_.begin() + static_cast<std::ptrdiff_t>(layers_.back().scrolls), scrolls_.end());
+    pointer_.cancel();
+    right_pressed_.reset();
+    drag_.reset();
+    tooltip_.reset();
+    host_.requestRedraw();
+}
+
+void MainWindow::openMenu(MenuKind kind, Point at, bool keyboard) {
+    // The field is left as a click elsewhere leaves it.
+    focusField(nullptr);
+    settle();
+    pointer_.cancel();
+    right_pressed_.reset();
+    drag_.reset();
+    tooltip_.reset();
+    menu_ = Menu{.kind = std::move(kind), .at = at};
+    refreshMenu(*menu_, state_, *snapshot_);
+    if (keyboard) stepPanel(menu_->panel, Key::Home);
+    // Empty until it is drawn: nothing below the menu is reached meanwhile.
+    layers_.push_back({.elements = elements_.size(), .scrolls = scrolls_.size()});
+    host_.requestRedraw();
+}
+
+void MainWindow::openPaneMenu() {
+    if (!snapshot_) return;
+    if (pane_ == Pane::Tree) {
+        state_.reveal_node = true;
+        const ElementId node =
+                state_.history ? ElementId{.kind = "history"} : ElementId{.kind = "folder", .key = state_.folder};
+        const Point at{.x = regions_.tree.x, .y = regions_.tree.y};
+        if (state_.history) {
+            openMenu(HistoryMenu{}, at, true);
+        } else {
+            openMenu(FolderMenu{.folder = state_.folder}, at, true);
+        }
+        menu_anchor_ = node;
+        return;
+    }
+    const std::optional<Uuid> focus = state_.selection.focus();
+    const std::vector<Uuid> rows = shownIds(*snapshot_, state_);
+    if (!focus || std::ranges::find(rows, *focus) == rows.end()) return;
+    // As a right click does: the row is selected with it.
+    onListRight({.kind = "row", .key = focus->text()}, state_, *snapshot_);
+    reportFocus();
+    Rect pane = regions_.list;
+    if (pane_ == Pane::Details && regions_.details) pane = *regions_.details;
+    if (pane_ == Pane::Log && regions_.log) pane = *regions_.log;
+    const bool in_list = pane_ == Pane::List;
+    state_.reveal_focus = state_.reveal_focus || in_list;
+    openMenu(RowMenu{.row = *focus}, {.x = pane.x, .y = pane.y}, true);
+    if (in_list) menu_anchor_ = ElementId{.kind = "row", .key = focus->text()};
+}
+
+void MainWindow::closeMenu() {
+    if (!menu_) return;
+    clearTopLayer();
+    layers_.pop_back();
+    menu_.reset();
+    menu_anchor_.reset();
+}
+
+void MainWindow::finishMenu(const MenuChoice& choice) {
+    // The row or the folder can have gone since the menu was drawn.
+    const bool alive = menuAlive(*menu_, state_, *snapshot_);
+    const MenuKind kind = menu_->kind;
+    closeMenu();
+    if (!alive) return;
+    if (choice.move_to) {
+        changeFolder(*choice.move_to, state_, *snapshot_, host_);
+    } else if (choice.command) {
+        if (const auto* folder = std::get_if<FolderMenu>(&kind)) {
+            runIn(folder->folder, *choice.command, state_, *snapshot_, host_);
+        } else {
+            runCommand(*choice.command);
+        }
+    }
+    settle();
+}
+
+void MainWindow::menuKey() {
+    if (!snapshot_) return;
+    if (menu_) {
+        closeMenu();
+    } else {
+        openMenu(MenuBarItem::File, {}, true);
+    }
+}
+
+bool MainWindow::keyDownInMenu(const KeyEvent& event) {
+    // Alt+F4 and Alt+Space are for Windows.
+    if (event.alt) return false;
+    if (event.ctrl || event.shift) return true;
+    const bool once =
+            event.key == Key::Enter || event.key == Key::Space || event.key == Key::Escape || event.key == Key::F10;
+    if (event.repeat && once) return true;
+    const std::optional<MenuBarItem> before = openBarItem();
+    if (const std::optional<MenuChoice> choice = keyInMenu(*menu_, event.key, state_, *snapshot_)) {
+        finishMenu(*choice);
+    } else if (openBarItem() != before) {
+        clearTopLayer();
+    }
+    host_.requestRedraw();
+    return true;
+}
+
 void MainWindow::pointerMove(Point at) {
+    const bool moved = !pointer_at_ || pointer_at_->x != at.x || pointer_at_->y != at.y;
     pointer_at_ = at;
     if (drag_) {
         drag(at);
@@ -246,8 +395,17 @@ void MainWindow::pointerMove(Point at) {
     }
     if (field_ != nullptr && pointer_.down) field_->pointerMove({.position = at, .shift = false, .click_count = 1});
     const std::optional<ElementId> hovered = pointer_.hovered;
-    pointer_.move(elements_, at);
+    pointer_.move(topElements(), at);
     if (hovered != pointer_.hovered) host_.requestRedraw();
+    // A pointer that rests does not take the highlight from the keys.
+    if (menu_ && moved) {
+        if (const Element* const element = elementAt(topElements(), at)) {
+            const std::optional<MenuBarItem> before = openBarItem();
+            const ElementId id = element->id;
+            if (pointMenu(*menu_, id, state_, *snapshot_)) host_.requestRedraw();
+            if (openBarItem() != before) clearTopLayer();
+        }
+    }
     restTooltip(at);
 }
 
@@ -264,7 +422,18 @@ void MainWindow::pointerDown(Button button, const PointerEvent& event) {
     tooltip_.reset();
     host_.requestRedraw();
 
-    const Element* const element = elementAt(elements_, at);
+    const Element* const element = elementAt(topElements(), at);
+    if (menu_) {
+        // Nothing but the menu gets the press: neither a pane nor a field.
+        if (button == Button::Right) {
+            right_pressed_.reset();
+            if (element != nullptr) right_pressed_ = element->id;
+            return;
+        }
+        pointer_.press(topElements(), at);
+        if (element != nullptr && element->role == Role::ScrollBar) startDrag(*element, at);
+        return;
+    }
     // A new number replaces the old one, so the press that enters the limit box selects all of it.
     bool selected_all = false;
     if (element != nullptr && element->field != nullptr) {
@@ -293,7 +462,7 @@ void MainWindow::pointerDown(Button button, const PointerEvent& event) {
     shift_ = event.shift;
     ctrl_ = event.ctrl;
 
-    pointer_.press(elements_, at);
+    pointer_.press(topElements(), at);
     if (element == nullptr) return;
     if (element->field != nullptr && !selected_all) element->field->pointerDown(event);
     if (element->role == Role::Splitter || element->role == Role::ScrollBar) startDrag(*element, at);
@@ -301,7 +470,7 @@ void MainWindow::pointerDown(Button button, const PointerEvent& event) {
 
 void MainWindow::startDrag(const Element& element, Point at) {
     if (element.role == Role::ScrollBar) {
-        const std::optional<ScrollBarOf> of = scrollOfBar(scrolls_, element.id);
+        const std::optional<ScrollBarOf> of = scrollOfBar(topScrolls(), element.id);
         if (!of) return;
         const std::optional<ScrollBar> bar = scrollBar(*of->area, of->axis, look_.sizes.scrollbar_width);
         if (!bar) return;
@@ -332,7 +501,7 @@ void MainWindow::startDrag(const Element& element, Point at) {
 
 void MainWindow::drag(Point at) {
     host_.requestRedraw();
-    if (const std::optional<ScrollBarOf> of = scrollOfBar(scrolls_, drag_->id)) {
+    if (const std::optional<ScrollBarOf> of = scrollOfBar(topScrolls(), drag_->id)) {
         const float start = (of->axis == ScrollAxis::X ? at.x : at.y) - drag_->grip;
         dragThumb(*of->area, of->axis, start, look_.sizes.scrollbar_width);
     } else if (drag_->id.kind == "column") {
@@ -352,19 +521,44 @@ void MainWindow::drag(Point at) {
 void MainWindow::pointerUp(Button button, Point at) {
     host_.requestRedraw();
     if (button == Button::Right) {
-        const Element* const element = elementAt(elements_, at);
-        if (snapshot_ && element != nullptr && right_pressed_ == element->id) {
-            onListRight(element->id, state_, *snapshot_);
-            reportFocus();
-        }
+        const Element* const element = elementAt(topElements(), at);
+        const bool clicked = snapshot_ && element != nullptr && right_pressed_ == element->id;
         right_pressed_.reset();
+        if (!clicked) return;
+        const ElementId id = element->id;
+        if (menu_) {
+            if (id.kind == "beside" || id.kind == "menu-bar") closeMenu();
+            return;
+        }
+        onListRight(id, state_, *snapshot_);
+        reportFocus();
+        if (id.kind == "row") {
+            if (const std::optional<Uuid> row = Uuid::parse(id.key)) openMenu(RowMenu{.row = *row}, at, false);
+        } else if (id.kind == "folder") {
+            openMenu(FolderMenu{.folder = id.key}, at, false);
+        } else if (id.kind == "history") {
+            openMenu(HistoryMenu{}, at, false);
+        }
         return;
     }
     drag_.reset();
     if (field_ != nullptr) field_->pointerUp();
-    const std::optional<ElementId> clicked = pointer_.release(elements_, at);
+    const std::optional<ElementId> clicked = pointer_.release(topElements(), at);
     if (!clicked || !snapshot_) return;
 
+    if (menu_) {
+        const std::optional<MenuBarItem> before = openBarItem();
+        if (const std::optional<MenuChoice> choice = clickMenu(*menu_, *clicked, state_, *snapshot_)) {
+            finishMenu(*choice);
+        } else if (openBarItem() != before) {
+            clearTopLayer();
+        }
+        return;
+    }
+    if (clicked->kind == "menu-bar") {
+        openMenu(static_cast<MenuBarItem>(clicked->key.front() - '0'), {}, false);
+        return;
+    }
     if (const std::optional<Command> command = toolbarCommand(*clicked)) {
         runCommand(*command);
         return;
@@ -379,7 +573,8 @@ void MainWindow::pointerUp(Button button, Point at) {
 
 void MainWindow::runCommand(Command command) {
     const Snapshot nothing;
-    run(command, state_, snapshot_ ? *snapshot_ : nothing, host_);
+    // Of what the window carries out itself, only Quit can run so far.
+    if (!run(command, state_, snapshot_ ? *snapshot_ : nothing, host_)) host_.closeWindow();
     settle();
     host_.requestRedraw();
 }
@@ -405,13 +600,19 @@ void MainWindow::captureLost() {
 
 void MainWindow::wheel(const WheelEvent& event) {
     tooltip_.reset();
-    scrollByWheel(scrolls_, event.position, event.x, event.y, event.rows);
+    scrollByWheel(topScrolls(), event.position, event.x, event.y, event.rows);
     host_.requestRedraw();
 }
 
 bool MainWindow::keyDown(const KeyEvent& event) {
     if (tooltip_) host_.requestRedraw();
     tooltip_.reset();
+    // The keys of a menu come before those of a field.
+    if (menu_) return keyDownInMenu(event);
+    if (event.key == Key::F10 && !event.shift && !event.ctrl && !event.alt) {
+        if (!event.repeat) menuKey();
+        return true;
+    }
     if (field_ != nullptr) {
         if (field_->keyDown(event)) return true;
         if (event.key != Key::Tab && event.key != Key::Enter && event.key != Key::Escape) return false;
@@ -427,6 +628,11 @@ bool MainWindow::keyDown(const KeyEvent& event) {
         if (field_ == &state_.limit_box && event.key == Key::Escape && snapshot_) restoreLimit(state_, *snapshot_);
         focusField(nullptr);
         settle();
+        return true;
+    }
+    const bool menu_key = event.key == Key::Menu && !event.shift;
+    if ((menu_key || (event.key == Key::F10 && event.shift)) && !event.ctrl && !event.alt) {
+        if (!event.repeat) openPaneMenu();
         return true;
     }
     if (const std::optional<Command> command = commandFor(event)) {
@@ -509,8 +715,7 @@ void MainWindow::focusField(TextField* field, bool commits) {
 }
 
 CursorKind MainWindow::cursorAt(Point at) const {
-    const Element* const element =
-            drag_ ? findElement(elements_, drag_->id) : elementAt(std::span<const Element>(elements_), at);
+    const Element* const element = drag_ ? findElement(elements_, drag_->id) : elementAt(topElements(), at);
     return element == nullptr ? CursorKind::Arrow : element->cursor;
 }
 
@@ -518,6 +723,7 @@ void MainWindow::setShellState(const ShellState& state) {
     if (state == shell_) return;
     shell_ = state;
     if (!shell_.active) {
+        closeMenu();
         // The user did not leave the box, so a number that is half typed must not become the limit.
         focusField(nullptr, false);
         tooltip_.reset();
@@ -538,7 +744,8 @@ std::optional<std::chrono::milliseconds> MainWindow::untilNextFrame() const {
 }
 
 void MainWindow::dragOver(Point at) {
-    const Element* const element = elementAt(elements_, at);
+    closeMenu();
+    const Element* const element = elementAt(topElements(), at);
     const bool on_row = element != nullptr && element->id.kind == "folder";
     const DropTarget target{.folder = on_row ? element->id.key : state_.folder, .on_row = on_row};
     if (state_.drop == target) return;

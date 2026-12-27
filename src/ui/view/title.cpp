@@ -12,7 +12,7 @@ Point centreOf(const Rect& rect) { return {.x = rect.x + rect.width / 2, .y = re
 
 }  // namespace
 
-TitleZones titleZonesOf(const Rect& bar, const tokens::Sizes& sizes) {
+TitleZones titleZonesOf(const Rect& bar, const tokens::Sizes& sizes, std::span<const float> labels) {
     TitleZones zones;
     zones.bar = bar;
     // The picture is above that of the first button of the toolbar.
@@ -22,6 +22,15 @@ TitleZones titleZonesOf(const Rect& bar, const tokens::Sizes& sizes) {
         const auto from_right = static_cast<float>(zones.buttons.size() - i);
         zones.buttons[i] = {
                 .x = bar.x + bar.width - from_right * width, .y = bar.y, .width = width, .height = bar.height};
+    }
+    float x = zones.icon.x + zones.icon.width + sizes.bar_gap;
+    for (const float label : labels) {
+        const Rect item{.x = x,
+                        .y = bar.y + (bar.height - sizes.menu_bar_item_height) / 2,
+                        .width = label + 2 * sizes.menu_bar_item_padding,
+                        .height = sizes.menu_bar_item_height};
+        zones.items.push_back(item);
+        x += item.width + sizes.bar_gap;
     }
     return zones;
 }

@@ -37,6 +37,8 @@ public:
     void requestClose() override { host_.closeWindow(); }
     std::optional<std::chrono::milliseconds> untilNextFrame() const override;
     const TitleZones& titleZones() const override { return zones_; }
+    bool menuOpen() const override { return false; }
+    void menuKey() override {}
 
 private:
     TextField* fieldAt(Point at);

@@ -17,6 +17,7 @@ add_library(dwso_ui STATIC
     layout.cpp
     look.cpp
     main_window.cpp
+    panel.cpp
     parts.cpp
     scroll.cpp
     selection.cpp
@@ -27,6 +28,7 @@ add_library(dwso_ui STATIC
     view/details.cpp
     view/list.cpp
     view/log.cpp
+    view/menu.cpp
     view/title.cpp
     view/toolbar.cpp
     view/tree.cpp

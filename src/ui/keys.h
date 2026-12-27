@@ -4,6 +4,7 @@
 #include <array>
 #include <cstddef>
 #include <optional>
+#include <string>
 
 #include "ui/command.h"
 #include "ui/event.h"
@@ -40,6 +41,8 @@ inline constexpr std::array<Shortcut, 14> kShortcuts = {{
 }};
 
 std::optional<Command> commandFor(const KeyEvent& event);
+// The keys of a command as a menu writes them, such as `Ctrl+N`; empty for a command without a shortcut.
+std::string shortcutLabel(Command command);
 // Where the key moves the focus of the list or the tree, with page rows to a page. Shift extends a range and does not
 // change the step; a key with Ctrl or Alt moves nothing.
 std::optional<Step> stepFor(const KeyEvent& event, size_t page);

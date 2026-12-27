@@ -73,6 +73,11 @@ std::string_view commandTextId(Command command) {
     return {};
 }
 
+bool opensDialog(Command command) {
+    return command == Command::AddDialog || command == Command::OpenSettings || command == Command::Edit ||
+           command == Command::Delete || command == Command::DeleteFolderTasks;
+}
+
 bool canRun(Command command, const ViewState& state, const Snapshot& snapshot) {
     // Only a folder holds downloads of the queue. A row of History is a copy that can be neither started, moved nor
     // deleted.
@@ -137,8 +142,8 @@ bool canRun(Command command, const ViewState& state, const Snapshot& snapshot) {
     return false;
 }
 
-void run(Command command, ViewState& state, const Snapshot& snapshot, WindowHost& host) {
-    if (!canRun(command, state, snapshot)) return;
+bool run(Command command, ViewState& state, const Snapshot& snapshot, WindowHost& host) {
+    if (!canRun(command, state, snapshot)) return true;
     state.notice.reset();
 
     // The selection is read against the rows that are there now, in their order; a row that is gone is left out.
@@ -159,7 +164,8 @@ void run(Command command, ViewState& state, const Snapshot& snapshot, WindowHost
         case Command::Delete:
         case Command::Shortcuts:
         case Command::About:
-        case Command::DeleteFolderTasks: break;
+        case Command::DeleteFolderTasks:
+        case Command::Quit: return false;
         case Command::Paste: {
             std::expected<UrlInput, ClipboardError> input = host.readUrls();
             if (input) {
@@ -171,7 +177,6 @@ void run(Command command, ViewState& state, const Snapshot& snapshot, WindowHost
             }
             break;
         }
-        case Command::Quit: host.closeWindow(); break;
         case Command::Undo: host.send(intent::UndoDelete{}); break;
         case Command::CopyUrl: {
             std::string urls;
@@ -205,6 +210,48 @@ void run(Command command, ViewState& state, const Snapshot& snapshot, WindowHost
         case Command::StopFolder: host.send(intent::StopFolder{.folder = state.folder}); break;
         case Command::ClearHistory: host.send(intent::ClearHistory{}); break;
     }
+    return true;
+}
+
+bool canRunIn(const std::string& folder, Command command, const Snapshot& snapshot) {
+    const auto found = std::ranges::find(snapshot.folders, folder, &FolderEntry::id);
+    if (found == snapshot.folders.end()) return false;
+    switch (command) {
+        case Command::StartFolder:
+            return std::ranges::any_of(found->rows,
+                                       [](const Row& row) { return row.status == DownloadStatus::Pending; });
+        case Command::StopFolder: return std::ranges::any_of(found->rows, &Row::in_flight);
+        // Each of the others needs a dialog or the settings, which the window does not have yet.
+        default: return false;
+    }
+}
+
+bool runIn(const std::string& folder, Command command, ViewState& state, const Snapshot& snapshot, WindowHost& host) {
+    if (!canRunIn(folder, command, snapshot)) return true;
+    state.notice.reset();
+    if (command == Command::StartFolder) {
+        host.send(intent::StartFolder{.folder = folder});
+    } else if (command == Command::StopFolder) {
+        host.send(intent::StopFolder{.folder = folder});
+    } else {
+        return false;
+    }
+    return true;
+}
+
+bool canChangeFolder(const ViewState& state, const Snapshot& snapshot) {
+    return !state.history && snapshot.folders.size() > 1 && anySelected(shownRows(snapshot, state), state.selection);
+}
+
+void changeFolder(const std::string& folder, ViewState& state, const Snapshot& snapshot, WindowHost& host) {
+    if (state.folder == folder || !canChangeFolder(state, snapshot) ||
+        std::ranges::find(snapshot.folders, folder, &FolderEntry::id) == snapshot.folders.end()) {
+        return;
+    }
+    state.notice.reset();
+    std::vector<Uuid> ids;
+    for (const Row* row : shownRows(snapshot, state)) ids.push_back(row->id);
+    host.send(intent::ChangeFolder{.targets = state.selection.targets(ids), .folder = folder});
 }
 
 }  // namespace dwso

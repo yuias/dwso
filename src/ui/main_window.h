@@ -18,6 +18,7 @@
 #include "ui/scroll.h"
 #include "ui/text_cache.h"
 #include "ui/text_layout.h"
+#include "ui/view/menu.h"
 #include "ui/view_state.h"
 
 namespace dwso {
@@ -53,6 +54,8 @@ public:
     void requestClose() override { host_.closeWindow(); }
     std::optional<std::chrono::milliseconds> untilNextFrame() const override;
     const TitleZones& titleZones() const override { return title_zones_; }
+    bool menuOpen() const override { return menu_.has_value(); }
+    void menuKey() override;
 
 private:
     // What has the keys, in the order of Tab.
@@ -63,6 +66,12 @@ private:
         ElementId id;
         float grip = 0;   // from the edge that it moves to the pointer; of a column, where the pointer was
         float width = 0;  // of a column, when it was taken
+    };
+
+    // Where a layer of the last frame begins: the window with the title bar, and above it an open menu.
+    struct Layer {
+        size_t elements = 0;
+        size_t scrolls = 0;
     };
 
     struct Tooltip {
@@ -89,6 +98,20 @@ private:
     // Scrolls the details or the log, when one of them has the keys. False when the key is not one that scrolls.
     bool scrollPane(Key key);
     void runCommand(Command command);
+    // The item of the bar whose menu is open.
+    std::optional<MenuBarItem> openBarItem() const;
+    // What the pointer, the tooltip and the wheel reach: the highest layer.
+    std::span<const Element> topElements() const;
+    std::span<const ScrollArea> topScrolls() const;
+    // Forgets what the frame has drawn of the highest layer, so that nothing uses what is no longer there.
+    void clearTopLayer();
+    void openMenu(MenuKind kind, Point at, bool keyboard);
+    // The menu of the pane that has the keys, at what is chosen there.
+    void openPaneMenu();
+    void closeMenu();
+    // Closes the menu and does what was chosen in it.
+    void finishMenu(const MenuChoice& choice);
+    bool keyDownInMenu(const KeyEvent& event);
     // After an action: the keys are not left on something that is gone, and the core knows the focused row.
     void settle();
     void startDrag(const Element& element, Point at);
@@ -112,6 +135,12 @@ private:
     TitleZones title_zones_;
     std::vector<Element> elements_;
     std::vector<ScrollArea> scrolls_;
+    std::vector<Layer> layers_{Layer{}};
+    Rect area_{};  // of the window
+
+    std::optional<Menu> menu_;
+    // Of a menu that a key opened: the next frame puts it below this element.
+    std::optional<ElementId> menu_anchor_;
 
     Pointer pointer_;
     std::optional<ElementId> right_pressed_;  // what the right button was pressed on

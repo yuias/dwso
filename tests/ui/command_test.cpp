@@ -77,10 +77,33 @@ TEST_CASE("A text in the clipboard that is too large has its own notice") {
     CHECK(std::holds_alternative<notice::ClipboardTooLarge>(*c.state.notice));
 }
 
-TEST_CASE("Quit closes the window") {
+TEST_CASE("Quit is left to the window") {
     Commands c;
-    c.perform(Quit);
-    CHECK(c.host.closes == 1);
+    CHECK_FALSE(run(Quit, c.state, c.snapshot, c.host));
+    CHECK(c.host.closes == 0);
+}
+
+TEST_CASE("A command of the menu of a folder acts on that folder, not on the one that is shown") {
+    Commands c;
+    CHECK(runIn("k2", StartFolder, c.state, c.snapshot, c.host));
+    CHECK(c.sentOne<intent::StartFolder>().folder == "k2");
+    // Nothing of Music runs.
+    CHECK_FALSE(canRunIn("k2", StopFolder, c.snapshot));
+    CHECK_FALSE(canRunIn("gone", StartFolder, c.snapshot));
+}
+
+TEST_CASE("Selected downloads move to another folder and not to their own") {
+    Commands c;
+    CHECK_FALSE(canChangeFolder(c.state, c.snapshot));
+    c.select({4, 1});
+    changeFolder("k1", c.state, c.snapshot, c.host);
+    changeFolder("gone", c.state, c.snapshot, c.host);
+    CHECK(c.host.intents.empty());
+
+    changeFolder("k2", c.state, c.snapshot, c.host);
+    const auto sent = c.sentOne<intent::ChangeFolder>();
+    CHECK(sent.folder == "k2");
+    CHECK(sent.targets == std::vector{c.id(1), c.id(4)});
 }
 
 TEST_CASE("Undo needs a deletion that it can bring back") {

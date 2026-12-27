@@ -80,6 +80,10 @@ public:
     virtual std::optional<std::chrono::milliseconds> untilNextFrame() const = 0;
     // Of the last frame.
     virtual const TitleZones& titleZones() const = 0;
+    // While a menu is open the whole title bar belongs to the screen.
+    virtual bool menuOpen() const = 0;
+    // Alt was tapped.
+    virtual void menuKey() = 0;
 };
 
 }  // namespace dwso

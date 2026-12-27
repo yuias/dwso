@@ -212,6 +212,8 @@ void writeSheet(const Options& options) {
 struct Shot {
     enum class View { Folder, History, Empty };
     enum class Drag { None, Row, List };
+    // The menus of the bar, in their order, then those of a right click.
+    enum class Popup { File, Edit, View, Run, Help, Row, Folder, History };
 
     std::string_view state{};  // of the name after the theme; empty for the default state
     bool compact = false;
@@ -220,7 +222,14 @@ struct Shot {
     bool log = true;
     Drag drag = Drag::None;
     std::optional<Notice> notice{};
+    std::optional<Popup> menu{};
 };
+
+// Where the page puts its menus of a right click.
+constexpr Point kRowMenuAt{.x = 312, .y = 351};
+constexpr Point kFolderMenuAt{.x = 64, .y = 135};
+// The page puts this one below the row of History, where a right click cannot open it.
+constexpr Point kHistoryMenuAt{.x = 64, .y = 225};
 
 // Brings a new main window into the state by what a user and the core can do, and writes its picture.
 void writeShot(const Shot& shot, bool dark, const Options& options, DWriteTextSystem& text, D2DCanvas& canvas) {
@@ -270,6 +279,21 @@ void writeShot(const Shot& shot, bool dark, const Options& options, DWriteTextSy
     // Any row is a place of the list.
     if (shot.drag == Shot::Drag::List) window.dragOver(centreOf({.kind = "row", .key = focused->id.text()}));
     if (shot.notice) window.onEvent(ui_event::Noticed{.notice = *shot.notice});
+    if (shot.menu && *shot.menu <= Shot::Popup::Help) {
+        click({.kind = "menu-bar", .key = std::to_string(static_cast<int>(*shot.menu))});
+    } else if (shot.menu) {
+        Point at = kRowMenuAt;
+        if (*shot.menu == Shot::Popup::Folder) at = kFolderMenuAt;
+        if (*shot.menu == Shot::Popup::History) at = kHistoryMenuAt;
+        window.pointerDown(Button::Right, {.position = at, .shift = false, .click_count = 1});
+        window.pointerUp(Button::Right, at);
+        draw();
+    }
+    // The page shows the submenu of the row menu open.
+    if (shot.menu == Shot::Popup::Row) {
+        window.pointerMove(centreOf({.kind = "menu", .key = "4"}));
+        draw();
+    }
     window.pointerLeave();
     // A second frame, because the log takes its place from the one before.
     draw();
@@ -281,7 +305,7 @@ void writeShot(const Shot& shot, bool dark, const Options& options, DWriteTextSy
 }
 
 void writeShots(const Options& options) {
-    const std::array<Shot, 11> shots{
+    const std::array<Shot, 19> shots{
             Shot{},
             {.state = "density-compact", .compact = true},
             {.state = "view-history", .view = Shot::View::History},
@@ -292,7 +316,15 @@ void writeShots(const Options& options) {
             {.state = "drag-row", .drag = Shot::Drag::Row},
             {.state = "drag-list", .drag = Shot::Drag::List},
             {.state = "notice-info", .notice = notice::Added{.folder = "Movies", .summary = {.added = 2}}},
-            {.state = "notice-error", .notice = notice::Skipped{.count = 2}}};
+            {.state = "notice-error", .notice = notice::Skipped{.count = 2}},
+            {.state = "menu-file", .menu = Shot::Popup::File},
+            {.state = "menu-edit", .menu = Shot::Popup::Edit},
+            {.state = "menu-view", .menu = Shot::Popup::View},
+            {.state = "menu-run", .menu = Shot::Popup::Run},
+            {.state = "menu-help", .menu = Shot::Popup::Help},
+            {.state = "menu-row", .menu = Shot::Popup::Row},
+            {.state = "menu-folder", .menu = Shot::Popup::Folder},
+            {.state = "menu-history", .menu = Shot::Popup::History}};
     std::filesystem::create_directories(options.shots);
     DWriteTextSystem text;
     D2DCanvas canvas(Renderer::Software);

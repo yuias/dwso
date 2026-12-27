@@ -92,8 +92,10 @@ public:
     void pushClip(const Rect& rect);
     void popClip();
 
-    bool hovered(const ElementId& id) const { return pointer.hovered == id; }
-    bool pressed(const ElementId& id) const { return pointer.pressed == id; }
+    // What is drawn while this is set lies below a menu or a dialog, so it does not show the pointer.
+    bool covered = false;
+    bool hovered(const ElementId& id) const { return !covered && pointer.hovered == id; }
+    bool pressed(const ElementId& id) const { return !covered && pointer.pressed == id; }
 
     std::span<const Element> elements() const { return elements_; }
     std::span<const ScrollArea> scrolls() const { return scrolls_; }

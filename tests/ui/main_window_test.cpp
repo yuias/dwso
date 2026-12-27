@@ -130,6 +130,12 @@ TEST_CASE("A frame of a window that did not change asks for no other frame") {
     CHECK(f.host.redraws == asked);
 }
 
+TEST_CASE("Ctrl+Q closes the window") {
+    WindowFixture f(mockSnapshot());
+    f.key(Key::Q, false, true);
+    CHECK(f.host.closes == 1);
+}
+
 TEST_CASE("A quit from the core closes the window") {
     WindowFixture f(mockSnapshot());
     f.window.onEvent(ui_event::Quit{});
