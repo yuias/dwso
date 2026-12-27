@@ -235,5 +235,26 @@ TEST_CASE("A folder without values of its own takes those of the old folder away
     CHECK(moved.headers == Headers{{"Both", "new"}, {"New", "n"}, {"Own", "of the folder"}});
 }
 
+TEST_CASE("The switches of a folder take the place of those of the application, name by name") {
+    Config settings = config();
+    settings.scripts.files = {{"s1.js", true}, {"s2.js", true}, {"s3.js", false}};
+    settings.folders["f"] =
+            Folder{.script_files = ScriptSwitches{{"s1.js", false}, {"s3.js", true}, {"own.js", false}}};
+
+    CHECK(scriptSwitches(settings, "f") ==
+          ScriptSwitches{{"s1.js", false}, {"s2.js", true}, {"s3.js", true}, {"own.js", false}});
+    CHECK(scriptSwitches(settings, "unknown") == settings.scripts.files);
+}
+
+TEST_CASE("Only a folder that says so has scripts off, whatever the application says") {
+    Config settings = config();
+    settings.scripts.enabled = false;
+    settings.folders["unset"] = Folder{};
+    settings.folders["off"] = Folder{.scripts_enabled = false};
+
+    CHECK(scriptSwitches(settings, "unset") == ScriptSwitches{});
+    CHECK(scriptSwitches(settings, "off") == std::nullopt);
+}
+
 }  // namespace
 }  // namespace dwso

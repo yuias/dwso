@@ -47,6 +47,14 @@ target_link_libraries(dwso_model_tests PRIVATE dwso_model Catch2::Catch2WithMain
 dwso_configure_target(dwso_model_tests)
 catch_discover_tests(dwso_model_tests)
 
+add_executable(dwso_script_tests
+    script/events_test.cpp
+)
+target_include_directories(dwso_script_tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
+target_link_libraries(dwso_script_tests PRIVATE dwso_script Catch2::Catch2WithMain)
+dwso_configure_target(dwso_script_tests)
+catch_discover_tests(dwso_script_tests)
+
 add_executable(dwso_log_tests
     log/app_log_test.cpp
     log/log_reader_test.cpp

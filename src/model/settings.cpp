@@ -58,6 +58,16 @@ uint32_t folderLimit(const Config& config, std::string_view folder_id) {
     return config.download.max_concurrent_per_folder.value_or(config.download.max_concurrent);
 }
 
+std::optional<ScriptSwitches> scriptSwitches(const Config& config, std::string_view folder_id) {
+    const Folder* folder = findFolder(config, folder_id);
+    if (folder && folder->scripts_enabled == false) return std::nullopt;
+    ScriptSwitches switches = config.scripts.files;
+    if (folder && folder->script_files) {
+        for (const auto& [name, enabled] : *folder->script_files) switches.insert_or_assign(name, enabled);
+    }
+    return switches;
+}
+
 std::filesystem::path saveDirectory(const Config& config, const DownloadTask& task) {
     const Folder* folder = findFolder(config, task.folder_id);
     const std::filesystem::path base = pathFromText(savePathOf(config, folder));

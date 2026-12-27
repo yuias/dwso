@@ -3,6 +3,7 @@
 
 #include <cstdint>
 #include <filesystem>
+#include <map>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -24,6 +25,12 @@ std::string defaultFolderId(const Config& config);
 
 // How many downloads of the folder may run at the same time. An unknown folder has the limits of the application.
 uint32_t folderLimit(const Config& config, std::string_view folder_id);
+
+// File name to enabled. A script that is missing is enabled.
+using ScriptSwitches = std::map<std::string, bool>;
+// The switches of the application, with those of the folder in their place name by name. Nothing when the folder has
+// scripts off; `[scripts] enabled` does not count here, which says whether scripts run at all.
+std::optional<ScriptSwitches> scriptSwitches(const Config& config, std::string_view folder_id);
 
 // The path of the task when it differs from that of its folder and from the default directory, which is what a change
 // by a user or a script leaves. Else that of the folder, with the local date of the creation below it when the folder
