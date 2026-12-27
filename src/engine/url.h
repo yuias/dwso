@@ -30,6 +30,11 @@ std::string percentDecode(std::string_view text);
 // `location` as a reference that is found on the page `base`.
 std::optional<ParsedUrl> resolveUrl(std::string_view base, std::string_view location);
 
+// The URL as a log or an error message may show it: scheme, host, port and path, without user, password, query and
+// fragment. `<invalid URL>` for a text that is no URL with a host, because what of it is a credential is not known
+// then: `user:password@host/path` reads as a URL of the scheme `user`.
+std::string loggableUrl(std::string_view url);
+
 // Whether the text is a URL that can be queued. `ftp` and `ftps` are accepted, although the download of one
 // fails.
 bool isDownloadUrl(std::string_view url);

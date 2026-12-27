@@ -20,6 +20,7 @@
 #include "engine/response.h"
 #include "engine/url.h"
 #include "model/config.h"
+#include "model/header_rules.h"
 #include "model/messages.h"
 #include "model/settings.h"
 #include "model/task.h"
@@ -49,27 +50,10 @@ void replaceHeader(std::vector<Header>& headers, std::string name, std::string v
     headers.push_back({.name = std::move(name), .value = std::move(value)});
 }
 
-// A token of RFC 9110.
-bool isName(std::string_view name) {
-    constexpr std::string_view kMarks = "!#$%&'*+-.^_`|~";
-    return !name.empty() && std::ranges::all_of(name, [&](char c) {
-        return (c >= '0' && c <= '9') || (lowerAscii(c) >= 'a' && lowerAscii(c) <= 'z') ||
-               kMarks.find(c) != std::string_view::npos;
-    });
-}
-
-// A line feed in a value would add a header or end the request. Bytes above 127 are sent as they are.
-bool isValue(std::string_view value) {
-    return std::ranges::all_of(value, [](char c) {
-        const auto byte = static_cast<unsigned char>(c);
-        return (byte >= 32 || c == '\t') && byte != 127;
-    });
-}
-
 std::expected<void, Error> checkHeaders(const std::vector<Header>& headers) {
     for (const Header& header : headers) {
-        if (!isName(header.name)) return std::unexpected(Error{"invalid HTTP header name"});
-        if (!isValue(header.value)) return std::unexpected(Error{"failed to parse header value"});
+        if (!isHeaderName(header.name)) return std::unexpected(Error{"invalid HTTP header name"});
+        if (!isHeaderValue(header.value)) return std::unexpected(Error{"failed to parse header value"});
     }
     return {};
 }

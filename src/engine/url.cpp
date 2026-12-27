@@ -120,6 +120,13 @@ std::optional<ParsedUrl> resolveUrl(std::string_view base, std::string_view loca
     return describe(std::move(*parsed));
 }
 
+std::string loggableUrl(std::string_view url) {
+    const auto parsed = parseUrl(url);
+    if (!parsed || parsed->host.empty()) return "<invalid URL>";
+    // The first `?` starts the query: the host has none, and the path has it percent-encoded.
+    return parsed->without_user.substr(0, parsed->without_user.find('?'));
+}
+
 bool isDownloadUrl(std::string_view url) {
     const auto parsed = parseWithAda(url);
     if (!parsed) return false;

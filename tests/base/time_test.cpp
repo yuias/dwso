@@ -140,6 +140,26 @@ TEST_CASE("The local date is the one that Windows gives") {
     }
 }
 
+// One day in summer and one in winter, so that a zone with daylight saving time is asked about both of its offsets.
+TEST_CASE("A time is written in the local time that Windows gives") {
+    for (const int month : {1, 7}) {
+        const Timestamp time = std::chrono::sys_days(std::chrono::year(2024) / month / 2) + std::chrono::hours(23) +
+                               std::chrono::minutes(4) + std::chrono::seconds(5);
+        const SYSTEMTIME utc{.wYear = 2024,
+                             .wMonth = static_cast<WORD>(month),
+                             .wDayOfWeek = 0,
+                             .wDay = 2,
+                             .wHour = 23,
+                             .wMinute = 4,
+                             .wSecond = 5,
+                             .wMilliseconds = 0};
+        SYSTEMTIME local{};
+        REQUIRE(SystemTimeToTzSpecificLocalTimeEx(nullptr, &utc, &local));
+        CHECK(localTimeText(time) == std::format("{:04}-{:02}-{:02} {:02}:{:02}:{:02}", local.wYear, local.wMonth,
+                                                 local.wDay, local.wHour, local.wMinute, local.wSecond));
+    }
+}
+
 TEST_CASE("The present time survives writing and reading") {
     const Timestamp time = now();
     CHECK(parseTimestamp(formatTimestamp(time)) == time);

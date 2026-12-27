@@ -13,6 +13,22 @@ namespace {
 
 using Urls = std::vector<std::string>;
 
+TEST_CASE("A URL is shown with its scheme, host, port and path, and nothing that can be a secret") {
+    CHECK(loggableUrl("https://user:secret@example.com/dir/a.bin") == "https://example.com/dir/a.bin");
+    CHECK(loggableUrl("https://example.com:8443/a.bin?token=secret") == "https://example.com:8443/a.bin");
+    CHECK(loggableUrl("https://example.com/a.bin#secret") == "https://example.com/a.bin");
+    CHECK(loggableUrl("http://user:secret@[::1]:8080/x?secret#secret") == "http://[::1]:8080/x");
+    CHECK(loggableUrl("https://secret@example.com/日本?key=secret") == "https://example.com/%E6%97%A5%E6%9C%AC");
+}
+
+TEST_CASE("A text that is no URL with a host is not shown at all") {
+    for (const std::string_view text : {"example.com/a?token=secret", "user:secret@example.com/a", "mailto:secret",
+                                        "https://user:secret@[bad/a", "https://user:secret@example.com:x/", "secret"}) {
+        INFO(text);
+        CHECK(loggableUrl(text) == "<invalid URL>");
+    }
+}
+
 TEST_CASE("The Referer follows the policy") {
     const std::string url = "https://example.com/images/photo.jpg";
     const auto referer = [](ReferrerPolicy policy, std::string_view of) { return refererFor({.policy = policy}, of); };

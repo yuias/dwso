@@ -4,12 +4,13 @@
 #include <cmath>
 #include <cstdint>
 #include <format>
-#include <iterator>
 #include <optional>
 #include <string>
 #include <string_view>
 #include <utility>
 #include <vector>
+
+#include "model/text.h"
 
 namespace dwso {
 namespace {
@@ -35,32 +36,6 @@ std::optional<OnClose> parseOnClose(std::string_view text) {
     if (text == "ask") return OnClose::Ask;
     if (text == "tray") return OnClose::Tray;
     return std::nullopt;
-}
-
-// In quotes, with escapes for the characters of ASCII that need one.
-std::string quoted(std::string_view text) {
-    std::string result = "\"";
-    for (const char c : text) {
-        const auto byte = static_cast<unsigned char>(c);
-        if (c == '\\' || c == '"') {
-            result += '\\';
-            result += c;
-        } else if (c == '\n') {
-            result += "\\n";
-        } else if (c == '\r') {
-            result += "\\r";
-        } else if (c == '\t') {
-            result += "\\t";
-        } else if (c == '\0') {
-            result += "\\0";
-        } else if (byte < 0x20 || byte == 0x7F) {
-            std::format_to(std::back_inserter(result), "\\u{{{:x}}}", byte);
-        } else {
-            result += c;
-        }
-    }
-    result += '"';
-    return result;
 }
 
 }  // namespace

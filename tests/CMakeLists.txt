@@ -27,13 +27,16 @@ set_source_files_properties(base/lowercase_test.cpp PROPERTIES COMPILE_OPTIONS "
 add_executable(dwso_model_tests
     model/completion_log_test.cpp
     model/config_file_test.cpp
+    model/config_keys_test.cpp
     model/config_test.cpp
+    model/header_rules_test.cpp
     model/message_json_test.cpp
     model/naming_test.cpp
     model/pipe_name_test.cpp
     model/queue_file_test.cpp
     model/settings_test.cpp
     model/task_edit_test.cpp
+    model/text_test.cpp
 )
 target_compile_definitions(dwso_model_tests PRIVATE "DWSO_TEST_DATA_DIR=\"${CMAKE_CURRENT_SOURCE_DIR}/data\"")
 target_include_directories(dwso_model_tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
