@@ -1,0 +1,9 @@
+# The messages that en.toml and ja.toml do not have, so that a later copy of the two files loses nothing.
+
+[en]
+gui-notice-clipboard-busy = "The clipboard is in use by another program, try again"
+gui-notice-clipboard-too-large = "The text in the clipboard is too large"
+
+[ja]
+gui-notice-clipboard-busy = "クリップボードが他のプログラムで使用中です。再試行してください"
+gui-notice-clipboard-too-large = "クリップボードのテキストが大きすぎます"

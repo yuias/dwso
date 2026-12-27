@@ -178,6 +178,15 @@ target_link_libraries(dwso_look_tests PRIVATE dwso_look_generator dwso_ui Catch2
 dwso_configure_target(dwso_look_tests)
 catch_discover_tests(dwso_look_tests)
 
+add_executable(dwso_contract_tests
+    contract/notice_text_test.cpp
+    contract/snapshot_test.cpp
+    contract/translator_test.cpp
+)
+target_link_libraries(dwso_contract_tests PRIVATE dwso_contract Catch2::Catch2WithMain)
+dwso_configure_target(dwso_contract_tests)
+catch_discover_tests(dwso_contract_tests)
+
 add_executable(dwso_ui_tests ui/text_field_test.cpp)
 target_link_libraries(dwso_ui_tests PRIVATE dwso_ui Catch2::Catch2WithMain)
 dwso_configure_target(dwso_ui_tests)
@@ -248,13 +257,15 @@ if(WIN32)
     catch_discover_tests(dwso_shell_tests)
 endif()
 
-# src/ui must stay free of system headers. ninja knows which headers each of its objects was compiled from.
+# src/ui and src/contract must stay free of system headers and of the engine. ninja knows which headers each of their
+# objects was compiled from.
 if(WIN32)
-    add_test(NAME ui_includes_no_system_header
+    add_test(NAME ui_includes_only_what_it_may
         COMMAND ${CMAKE_COMMAND}
             -DNINJA=${CMAKE_MAKE_PROGRAM}
             -DBUILD_DIR=${CMAKE_BINARY_DIR}
-            "-DOBJECTS=$<TARGET_OBJECTS:dwso_ui>"
+            -DSOURCE_DIR=${PROJECT_SOURCE_DIR}
+            "-DOBJECTS=$<TARGET_OBJECTS:dwso_ui>;$<TARGET_OBJECTS:dwso_contract>"
             -P ${CMAKE_CURRENT_SOURCE_DIR}/ui/check_includes.cmake
     )
 endif()

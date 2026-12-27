@@ -1,5 +1,11 @@
-# Fails when an object was compiled from a header of the Windows SDK other than the C runtime.
-# Takes NINJA, BUILD_DIR and OBJECTS, the absolute paths of the objects.
+# Fails when an object was compiled from a header that it may not include: one of the Windows SDK other than the C
+# runtime, one of src/ outside ui, contract, model and base, or one of those that read or write files.
+# Takes NINJA, BUILD_DIR, SOURCE_DIR and OBJECTS, the absolute paths of the objects.
+
+# Windows does not tell paths apart by case.
+string(TOLOWER "${SOURCE_DIR}/src/" sources)
+string(LENGTH "${sources}" sources_length)
+
 foreach(object IN LISTS OBJECTS)
     # ninja finds a target only under the path that build.ninja uses.
     file(RELATIVE_PATH target "${BUILD_DIR}" "${object}")
@@ -14,6 +20,21 @@ foreach(object IN LISTS OBJECTS)
     endif()
 
     string(REPLACE "\\" "/" deps "${deps}")
+
+    string(TOLOWER "${deps}" lower)
+    string(REGEX MATCHALL "[^ \r\n][^\r\n]*" lines "${lower}")
+    foreach(line IN LISTS lines)
+        string(FIND "${line}" "${sources}" at)
+        if(NOT at EQUAL 0)
+            continue()
+        endif()
+        string(SUBSTRING "${line}" ${sources_length} -1 header)
+        if(NOT header MATCHES "^(ui|contract|model|base)/"
+           OR header MATCHES "^(model/(config_file|queue_file|completion_log)|base/file)\\.h$")
+            message(FATAL_ERROR "${target} includes src/${header}, which it may not")
+        endif()
+    endforeach()
+
     # The SDK keeps its headers in include/<version>/<directory>.
     string(REGEX MATCHALL "[^\n]*/[Ii]nclude/10\\.[0-9.]+/(um|shared|winrt)/[^\n]*" found "${deps}")
     if(found)
