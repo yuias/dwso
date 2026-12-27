@@ -1,6 +1,6 @@
-// The trial program of the text field and of the look. It opens a window with a few fields. With --png it shows no
-// window, and draws one sheet with the states of the field; with --shots it draws the states of the main window from
-// the data of the mock, each named like the picture of the mock that it is compared with.
+// The trial program of the window. It opens the main window with the made-up data of the mock, and with --field a
+// window with a few text fields. With --png it shows no window, and draws one sheet with the states of the field; with
+// --shots it draws the states of the main window, each named like the picture of the mock that it is compared with.
 
 #include <windows.h>
 #include <objbase.h>
@@ -28,9 +28,12 @@
 #include <variant>
 
 #include "contract/event.h"
+#include "contract/intent.h"
 #include "contract/notice.h"
+#include "shell/windows/clipboard.h"
 #include "shell/windows/d2d_canvas.h"
 #include "shell/windows/dwrite_text.h"
+#include "shell/windows/system_look.h"
 #include "shell/windows/window.h"
 #include "support/fields_screen.h"
 #include "support/mock_data.h"
@@ -66,6 +69,7 @@ struct Options {
     std::filesystem::path shots;  // the directory of the states of the main window
     float dpi = 96;
     Renderer renderer = Renderer::Software;
+    bool field = false;  // the window of text fields instead of the main window
 };
 
 std::optional<Options> parseOptions(std::span<wchar_t*> arguments) {
@@ -75,6 +79,8 @@ std::optional<Options> parseOptions(std::span<wchar_t*> arguments) {
         const std::wstring_view argument = arguments[i];
         if (argument == L"--gpu") {
             options.renderer = Renderer::Hardware;
+        } else if (argument == L"--field") {
+            options.field = true;
         } else if (argument == L"--png" && i + 1 < arguments.size()) {
             options.png = arguments[++i];
         } else if (argument == L"--shots" && i + 1 < arguments.size()) {
@@ -92,6 +98,8 @@ std::optional<Options> parseOptions(std::span<wchar_t*> arguments) {
     }
     // A window takes the scaling of its monitor.
     if (has_dpi && options.png.empty() && options.shots.empty()) return std::nullopt;
+    // Only a window can be one of fields.
+    if (options.field && (!options.png.empty() || !options.shots.empty())) return std::nullopt;
     // The pictures that are compared are drawn by software.
     if (!options.shots.empty() && (!options.png.empty() || options.renderer != Renderer::Software)) return std::nullopt;
     if (!options.shots.empty() && !has_dpi) options.dpi = kShotDpi;
@@ -293,6 +301,126 @@ void writeShots(const Options& options) {
     }
 }
 
+// What the core would do with an intent, as far as the trial does it: it moves the focus, starts and pauses, and
+// takes the limit. Nothing is downloaded.
+class TrialCore {
+public:
+    const Snapshot& snapshot() const { return snapshot_; }
+
+    // Whether the intent changed the data.
+    bool take(const Intent& intent) {
+        using enum DownloadStatus;
+        if (const auto* focus = std::get_if<intent::Focus>(&intent)) {
+            focused_ = focus->id;
+        } else if (const auto* toggle = std::get_if<intent::Toggle>(&intent)) {
+            // The row of the reference decides, as in the core.
+            const Row* const reference = toggle->reference ? find(*toggle->reference) : nullptr;
+            const bool stop = reference != nullptr && reference->in_flight;
+            for (const Uuid& id : toggle->targets) {
+                Row* const row = find(id);
+                if (row == nullptr) continue;
+                if (stop) {
+                    pause(*row);
+                } else if (row->status == Pending || row->status == Paused || row->status == Error) {
+                    start(*row);
+                }
+            }
+        } else if (const auto* retry = std::get_if<intent::Retry>(&intent)) {
+            for (const Uuid& id : retry->targets) {
+                if (Row* const row = find(id); row != nullptr && row->status == Error) start(*row);
+            }
+        } else if (std::holds_alternative<intent::ResumeAll>(intent)) {
+            for (FolderEntry& folder : snapshot_.folders) {
+                for (Row& row : folder.rows) {
+                    if (row.status == Pending || row.status == Paused) start(row);
+                }
+            }
+        } else if (std::holds_alternative<intent::PauseAll>(intent)) {
+            for (FolderEntry& folder : snapshot_.folders) std::ranges::for_each(folder.rows, pause);
+        } else if (const auto* started = std::get_if<intent::StartFolder>(&intent)) {
+            for (Row& row : rowsOf(started->folder)) {
+                if (row.status == Pending) start(row);
+            }
+        } else if (const auto* stopped = std::get_if<intent::StopFolder>(&intent)) {
+            std::ranges::for_each(rowsOf(stopped->folder), pause);
+        } else if (const auto* limit = std::get_if<intent::SetMaxConcurrent>(&intent)) {
+            snapshot_.limit = limit->limit;
+        } else {
+            return false;
+        }
+        settle();
+        return true;
+    }
+
+private:
+    static void start(Row& row) {
+        if (row.in_flight) return;
+        row.status = DownloadStatus::Downloading;
+        row.in_flight = true;
+    }
+
+    static void pause(Row& row) {
+        if (!row.in_flight) return;
+        row.status = DownloadStatus::Paused;
+        row.in_flight = false;
+        row.waiting = false;
+        row.speed.reset();
+        row.remaining.reset();
+    }
+
+    std::span<Row> rowsOf(const std::string& id) {
+        const auto folder = std::ranges::find(snapshot_.folders, id, &FolderEntry::id);
+        if (folder == snapshot_.folders.end()) return {};
+        return folder->rows;
+    }
+
+    Row* find(const Uuid& id) {
+        for (FolderEntry& folder : snapshot_.folders) {
+            if (const auto row = std::ranges::find(folder.rows, id, &Row::id); row != folder.rows.end()) return &*row;
+        }
+        const auto row = std::ranges::find(snapshot_.history, id, &Row::id);
+        return row == snapshot_.history.end() ? nullptr : &*row;
+    }
+
+    // As many runs as the limit allows have a slot, the others wait, and the focused row is described anew.
+    void settle() {
+        uint32_t running = 0;
+        for (FolderEntry& folder : snapshot_.folders) {
+            for (Row& row : folder.rows) {
+                if (!row.in_flight) continue;
+                row.waiting = running >= snapshot_.limit;
+                if (row.waiting) {
+                    row.speed.reset();
+                    row.remaining.reset();
+                } else {
+                    ++running;
+                }
+            }
+        }
+        snapshot_.active = running > 0;
+        snapshot_.focused.reset();
+        if (const Row* const row = focused_ ? find(*focused_) : nullptr) snapshot_.focused = mockFocus(*row);
+    }
+
+    Snapshot snapshot_ = mockSnapshot();
+    std::optional<Uuid> focused_;
+};
+
+void printIntent(const Intent& intent) {
+    std::string detail;
+    if (const auto* selected = std::get_if<intent::SelectFolder>(&intent)) {
+        detail = " " + selected->folder;
+    } else if (const auto* reorder = std::get_if<intent::Reorder>(&intent)) {
+        detail = std::format(" of {} downloads", reorder->targets.size());
+    } else if (const auto* added = std::get_if<intent::Register>(&intent)) {
+        const auto* const pasted = std::get_if<PastedData>(&added->input);
+        detail = std::format(" of {} bytes into {}", pasted != nullptr ? pasted->text.size() : 0, added->folder);
+    }
+    std::println("{}{}", intentName(intent), detail);
+    // Shown at once, also when the output goes into a file.
+    std::fflush(stdout);
+}
+
 // Returns when the window has been closed.
 void runUntilClosed(const Window& window) {
     MSG message{};
@@ -329,6 +457,37 @@ void runFields(Renderer renderer) {
     runUntilClosed(window);
 }
 
+void runMain(Renderer renderer) {
+    TrialCore core;
+    std::optional<Window> window;
+    const auto changed = [&core] {
+        return ui_event::SnapshotChanged{.snapshot = std::make_shared<const Snapshot>(core.snapshot())};
+    };
+    WindowServices services;
+    // Posted, not given at once: the screen is in the middle of what made it send.
+    services.send = [&](const Intent& intent) {
+        if (core.take(intent)) {
+            window->post(changed());
+        } else {
+            printIntent(intent);
+        }
+    };
+    services.read_urls = readClipboardUrls;
+    services.system_dark = systemUsesDark;
+    const tokens::Sizes& sizes = tokens::kComfortable;
+    window.emplace(L"dwso UI trial",
+                   SIZE{.cx = static_cast<LONG>(sizes.page_width), .cy = static_cast<LONG>(sizes.page_height)},
+                   renderer, std::move(services), Caption::Own);
+    MainWindow screen(*window, systemUsesDark());
+    window->attach(screen);
+    window->setOnEvent([&screen](const UiEvent& event) { screen.onEvent(event); });
+    screen.onEvent(changed());
+    window->place(std::nullopt);
+    window->drawNow();
+    ::ShowWindow(window->hwnd(), SW_SHOWDEFAULT);
+    runUntilClosed(*window);
+}
+
 }  // namespace
 }  // namespace dwso
 
@@ -337,7 +496,8 @@ int wmain(int argc, wchar_t* argv[]) {
             dwso::parseOptions(std::span(argv, static_cast<size_t>(argc)).subspan(1));
     if (!options) {
         std::println(stderr,
-                     "usage: dwso_ui_trial [--png <file> [--dpi <96 to 480>]] [--gpu]\n"
+                     "usage: dwso_ui_trial [--field] [--gpu]\n"
+                     "       dwso_ui_trial --png <file> [--dpi <96 to 480>] [--gpu]\n"
                      "       dwso_ui_trial --shots <directory> [--dpi <96 to 480>]");
         return 2;
     }
@@ -348,8 +508,10 @@ int wmain(int argc, wchar_t* argv[]) {
             dwso::writeShots(*options);
         } else if (!options->png.empty()) {
             dwso::writeSheet(*options);
-        } else {
+        } else if (options->field) {
             dwso::runFields(options->renderer);
+        } else {
+            dwso::runMain(options->renderer);
         }
     } catch (const std::exception& error) {
         std::println(stderr, "{}", error.what());

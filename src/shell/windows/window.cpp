@@ -15,6 +15,8 @@
 #include <utility>
 
 #include "base/utf.h"
+#include "shell/windows/system_look.h"
+#include "shell/windows/title_bar.h"
 #include "ui/look_tokens.h"
 
 namespace dwso {
@@ -76,6 +78,16 @@ POINT pointOf(LPARAM lparam) { return {.x = GET_X_LPARAM(lparam), .y = GET_Y_LPA
 
 unsigned bitOf(Button button) { return button == Button::Left ? 1U : 2U; }
 
+// Of the hit test of a message of the frame.
+std::optional<CaptionButton> buttonOf(WPARAM hit) {
+    switch (hit) {
+        case HTMINBUTTON: return CaptionButton::Minimise;
+        case HTMAXBUTTON: return CaptionButton::Maximise;
+        case HTCLOSE: return CaptionButton::Close;
+        default: return std::nullopt;
+    }
+}
+
 }  // namespace
 
 UINT wheelSetting(bool horizontal) {
@@ -90,8 +102,8 @@ void drawFrame(const std::function<FrameResult()>& draw, const std::function<voi
     if (draw() == FrameResult::DeviceLost) throw std::runtime_error("the graphics device was lost twice in a row");
 }
 
-Window::Window(const wchar_t* title, SIZE client_size, Renderer renderer, WindowServices services)
-    : services_(std::move(services)), renderer_(renderer) {
+Window::Window(const wchar_t* title, SIZE client_size, Renderer renderer, WindowServices services, Caption caption)
+    : services_(std::move(services)), renderer_(renderer), caption_(caption) {
     static const ATOM window_class = [] {
         WNDCLASSEXW description{};
         description.cbSize = sizeof(description);
@@ -114,10 +126,10 @@ Window::Window(const wchar_t* title, SIZE client_size, Renderer renderer, Window
     const auto pixels = [this](LONG length) {
         return ::MulDiv(length, static_cast<int>(dpi_), USER_DEFAULT_SCREEN_DPI);
     };
-    RECT area{.left = 0, .top = 0, .right = pixels(client_size.cx), .bottom = pixels(client_size.cy)};
-    THROW_IF_WIN32_BOOL_FALSE(::AdjustWindowRectExForDpi(&area, WS_OVERLAPPEDWINDOW, FALSE, 0, dpi_));
-    THROW_IF_WIN32_BOOL_FALSE(::SetWindowPos(window_, nullptr, 0, 0, area.right - area.left, area.bottom - area.top,
-                                             SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE));
+    const SIZE outer = windowSize({.cx = pixels(client_size.cx), .cy = pixels(client_size.cy)}, dpi_);
+    // The frame is worked out anew, now that the window can answer for it.
+    THROW_IF_WIN32_BOOL_FALSE(::SetWindowPos(window_, nullptr, 0, 0, outer.cx, outer.cy,
+                                             SWP_FRAMECHANGED | SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE));
 }
 
 Window::~Window() {
@@ -125,6 +137,33 @@ Window::~Window() {
     screen_ = nullptr;
     // The messages that this sends still reach the members.
     if (window_ != nullptr) ::DestroyWindow(window_);
+}
+
+void Window::place(std::optional<SIZE> saved) {
+    MONITORINFO monitor{};
+    monitor.cbSize = sizeof(monitor);
+    if (window_ == nullptr || !::GetMonitorInfoW(::MonitorFromWindow(window_, MONITOR_DEFAULTTONEAREST), &monitor)) {
+        return;
+    }
+    const RECT& work = monitor.rcWork;
+    const SIZE units = initialSize(saved, {.cx = work.right - work.left, .cy = work.bottom - work.top}, dpi_);
+    const auto pixels = [this](LONG length) {
+        return ::MulDiv(length, static_cast<int>(dpi_), USER_DEFAULT_SCREEN_DPI);
+    };
+    const SIZE outer = windowSize({.cx = pixels(units.cx), .cy = pixels(units.cy)}, dpi_);
+    RECT area{};
+    ::GetWindowRect(window_, &area);
+    const LONG x = std::max(work.left, std::min(area.left, work.right - outer.cx));
+    const LONG y = std::max(work.top, std::min(area.top, work.bottom - outer.cy));
+    ::SetWindowPos(window_, nullptr, x, y, outer.cx, outer.cy, SWP_NOZORDER | SWP_NOACTIVATE);
+}
+
+SIZE Window::windowSize(SIZE client, UINT dpi) const {
+    RECT area{.left = 0, .top = 0, .right = client.cx, .bottom = client.cy};
+    THROW_IF_WIN32_BOOL_FALSE(::AdjustWindowRectExForDpi(&area, WS_OVERLAPPEDWINDOW, FALSE, 0, dpi));
+    // An own title bar is in the client area.
+    if (caption_ == Caption::Own) area.top = 0;
+    return {.cx = area.right - area.left, .cy = area.bottom - area.top};
 }
 
 void Window::attach(Screen& screen) {
@@ -362,6 +401,80 @@ LRESULT Window::onMessage(UINT message, WPARAM wparam, LPARAM lparam) {
             screen_->requestClose();
             afterScreen();
             return 0;
+        case WM_SETTINGCHANGE: {
+            if (screen_ == nullptr) break;
+            const auto* const what = reinterpret_cast<const wchar_t*>(lparam);
+            if (what != nullptr && std::wstring_view(what) == L"ImmersiveColorSet") {
+                screen_->setSystemDark(services_.system_dark());
+            } else if (wparam == SPI_SETNONCLIENTMETRICS) {
+                screen_->fontsChanged();  // of which the message font is one
+            } else {
+                break;
+            }
+            afterScreen();
+            requestRedraw();
+            return 0;
+        }
+        case WM_NCCALCSIZE:
+            if (caption_ != Caption::Own) break;
+            return onCalcSize(wparam, lparam);
+        case WM_NCHITTEST:
+            if (caption_ != Caption::Own) break;
+            return onHitTest(wparam, lparam);
+        case WM_GETMINMAXINFO: {
+            if (caption_ != Caption::Own) break;
+            // Also comes while the window is made, before its scaling is kept.
+            const UINT dpi = ::GetDpiForWindow(window);
+            const auto pixels = [dpi](float length) {
+                return ::MulDiv(static_cast<int>(length), static_cast<int>(dpi), USER_DEFAULT_SCREEN_DPI);
+            };
+            const SIZE least = windowSize({.cx = pixels(tokens::kComfortable.window_min_width),
+                                           .cy = pixels(tokens::kComfortable.window_min_height)},
+                                          dpi);
+            reinterpret_cast<MINMAXINFO*>(lparam)->ptMinTrackSize = {.x = least.cx, .y = least.cy};
+            return 0;
+        }
+        case WM_NCMOUSEMOVE: {
+            if (caption_ != Caption::Own) break;
+            const std::optional<CaptionButton> hovered = buttonOf(wparam);
+            if (hovered) {
+                TRACKMOUSEEVENT leave{};
+                leave.cbSize = sizeof(leave);
+                leave.dwFlags = TME_LEAVE | TME_NONCLIENT;
+                leave.hwndTrack = window;
+                ::TrackMouseEvent(&leave);
+            }
+            showCaptionPointer(hovered, hovered ? shell_.pressed : std::nullopt);
+            break;
+        }
+        case WM_NCMOUSELEAVE:
+            if (caption_ == Caption::Own) showCaptionPointer(std::nullopt, std::nullopt);
+            break;
+        // The buttons of the screen are not passed on: Windows would draw its own over them.
+        case WM_NCLBUTTONDOWN:
+        case WM_NCLBUTTONDBLCLK: {
+            const std::optional<CaptionButton> button = buttonOf(wparam);
+            if (caption_ != Caption::Own || !button) break;
+            showCaptionPointer(button, button);
+            return 0;
+        }
+        case WM_NCLBUTTONUP: {
+            const std::optional<CaptionButton> button = buttonOf(wparam);
+            if (caption_ != Caption::Own || !button) break;
+            const bool clicked = shell_.pressed == button;
+            showCaptionPointer(button, std::nullopt);
+            if (clicked) {
+                WPARAM command = SC_CLOSE;
+                if (button == CaptionButton::Minimise) command = SC_MINIMIZE;
+                if (button == CaptionButton::Maximise) command = ::IsZoomed(window) ? SC_RESTORE : SC_MAXIMIZE;
+                ::PostMessageW(window, WM_SYSCOMMAND, command, lparam);
+            }
+            return 0;
+        }
+        case WM_NCRBUTTONUP:
+            if (caption_ != Caption::Own || (wparam != HTCAPTION && wparam != HTSYSMENU)) break;
+            openSystemMenu(window, pointOf(lparam));
+            return 0;
         case kCloseMessage: ::DestroyWindow(window); return 0;
         case kEventsMessage: deliverEvents(); return 0;
         case WM_DESTROY: {
@@ -380,6 +493,44 @@ LRESULT Window::onMessage(UINT message, WPARAM wparam, LPARAM lparam) {
         default: break;
     }
     return ::DefWindowProcW(window, message, wparam, lparam);
+}
+
+LRESULT Window::onCalcSize(WPARAM wparam, LPARAM lparam) {
+    // With a true wparam lparam points to NCCALCSIZE_PARAMS, whose first rectangle is where it points with a false one.
+    RECT& client = *reinterpret_cast<RECT*>(lparam);
+    const RECT proposed = client;
+    const LRESULT result = ::DefWindowProcW(window_, WM_NCCALCSIZE, wparam, lparam);
+    if (result != 0) return result;
+    const bool maximised = ::IsZoomed(window_) != FALSE;
+    client = clientRect(proposed, client, maximised, resizeBorder(::GetDpiForWindow(window_)),
+                        maximised ? hiddenTaskbar(window_) : std::nullopt);
+    return 0;
+}
+
+LRESULT Window::onHitTest(WPARAM wparam, LPARAM lparam) {
+    // The borders at the other three sides are still those of Windows.
+    const LRESULT by_windows = ::DefWindowProcW(window_, WM_NCHITTEST, wparam, lparam);
+    if (by_windows != HTCLIENT || screen_ == nullptr) return by_windows;
+    POINT pixel = pointOf(lparam);
+    ::ScreenToClient(window_, &pixel);
+    const int edge = ::IsZoomed(window_) ? 0 : resizeBorder(dpi_);
+    switch (hitTest(screen_->titleZones(), toUnits(pixel), toUnits({.x = 0, .y = edge}).y, false)) {
+        case TitlePart::Client: break;
+        case TitlePart::TopEdge: return HTTOP;
+        case TitlePart::Caption: return HTCAPTION;
+        case TitlePart::Icon: return HTSYSMENU;
+        case TitlePart::Minimise: return HTMINBUTTON;
+        case TitlePart::Maximise: return HTMAXBUTTON;
+        case TitlePart::Close: return HTCLOSE;
+    }
+    return HTCLIENT;
+}
+
+void Window::showCaptionPointer(std::optional<CaptionButton> hovered, std::optional<CaptionButton> pressed) {
+    if (shell_.hovered == hovered && shell_.pressed == pressed) return;
+    shell_.hovered = hovered;
+    shell_.pressed = pressed;
+    pushShellState();
 }
 
 bool Window::onKey(WPARAM key, LPARAM lparam) {
@@ -500,6 +651,10 @@ void Window::drawNow() {
         return;
     }
     syncInput();
+    if (dark_border_ != screen_->isDark()) {
+        dark_border_ = screen_->isDark();
+        setDarkBorder(window_, *dark_border_);
+    }
 
     const TextField* const field = focusedField();
     if (has_focus_ && field != nullptr) {

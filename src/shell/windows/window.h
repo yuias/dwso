@@ -48,6 +48,10 @@ struct WindowServices {
 // frame is drawn once more. Throws when the device is lost the second time too.
 void drawFrame(const std::function<FrameResult()>& draw, const std::function<void()>& rebuild);
 
+// Who draws the title bar. With Own the screen draws it, at the places of titleZones(), and the window is not smaller
+// than the smallest size of the design.
+enum class Caption { Windows, Own };
+
 // A window that shows a Screen: it passes it the pointer, the keys and the input method, and draws it. Use it from the
 // thread that made it, except post(). An exception while a message is handled ends the program; one while a frame is
 // drawn closes the window and is kept in failure().
@@ -55,7 +59,8 @@ class Window final : public WindowHost {
 public:
     // The size of the client area is in units of 1/96 inch. The window is not shown, and has nothing to show until a
     // screen is attached.
-    Window(const wchar_t* title, SIZE client_size, Renderer renderer, WindowServices services = {});
+    Window(const wchar_t* title, SIZE client_size, Renderer renderer, WindowServices services = {},
+           Caption caption = Caption::Windows);
     ~Window() override;
     Window(const Window&) = delete;
     Window& operator=(const Window&) = delete;
@@ -69,6 +74,8 @@ public:
     void post(UiEvent event);
     void setOnEvent(std::function<void(UiEvent)> handler);
     void setRenderer(Renderer renderer);
+    // Gives the window the size that fits its monitor, which initialSize() decides, and keeps it inside the work area.
+    void place(std::optional<SIZE> saved);
     // Draws a frame now, also into a window that is not shown. A window that is shown draws when Windows asks for it.
     void drawNow();
     // Why a frame could not be drawn; empty while all is well. The window closes itself then.
@@ -95,6 +102,12 @@ private:
     void onPointerDown(Button button, LPARAM lparam);
     void onPointerUp(Button button, LPARAM lparam);
     void onWheel(bool horizontal, WPARAM wparam, LPARAM lparam);
+    // The messages of a title bar that the screen draws.
+    LRESULT onCalcSize(WPARAM wparam, LPARAM lparam);
+    LRESULT onHitTest(WPARAM wparam, LPARAM lparam);
+    void showCaptionPointer(std::optional<CaptionButton> hovered, std::optional<CaptionButton> pressed);
+    // The size of the window around a client area, both in pixels.
+    SIZE windowSize(SIZE client, UINT dpi) const;
     void paint();
     FrameResult renderTo(UINT width, UINT height);
     void deliverEvents();
@@ -115,6 +128,8 @@ private:
     WindowServices services_;
     DWriteTextSystem text_;
     Renderer renderer_;
+    Caption caption_;
+    std::optional<bool> dark_border_;  // what Windows was last told
     HWND window_ = nullptr;
     UINT dpi_ = USER_DEFAULT_SCREEN_DPI;
     std::unique_ptr<InputContext> input_;

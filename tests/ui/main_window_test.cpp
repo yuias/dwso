@@ -120,6 +120,16 @@ TEST_CASE("A window that stops being in use takes the focus from the field and d
     CHECK(faint == 4);
 }
 
+TEST_CASE("A frame of a window that did not change asks for no other frame") {
+    WindowFixture f(mockSnapshot());
+    f.click("history");
+    f.click("search");
+    f.draw();
+    const int asked = f.host.redraws;
+    f.draw();
+    CHECK(f.host.redraws == asked);
+}
+
 TEST_CASE("A quit from the core closes the window") {
     WindowFixture f(mockSnapshot());
     f.window.onEvent(ui_event::Quit{});

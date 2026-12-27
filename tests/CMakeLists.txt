@@ -277,9 +277,11 @@ catch_discover_tests(dwso_library_tests)
 
 if(WIN32)
     add_executable(dwso_shell_tests
+        shell/clipboard_test.cpp
         shell/d2d_canvas_test.cpp
         shell/dwrite_text_test.cpp
         shell/input_method_test.cpp
+        shell/title_bar_test.cpp
         shell/window_test.cpp
     )
     target_link_libraries(dwso_shell_tests PRIVATE dwso_shell dwso_fields_screen Catch2::Catch2WithMain)

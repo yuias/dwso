@@ -80,6 +80,16 @@ public:
     std::vector<KeyEvent> keys;
     int close_requests = 0;
     std::function<void()> on_draw;
+    TitleZones zones;
+    ShellState shell;
+    int font_changes = 0;
+
+    const TitleZones& titleZones() const override { return zones; }
+    void setShellState(const ShellState& state) override {
+        shell = state;
+        FieldsScreen::setShellState(state);
+    }
+    void fontsChanged() override { ++font_changes; }
 
     void draw(Canvas& canvas, Rect window) override {
         if (on_draw) on_draw();
@@ -109,13 +119,15 @@ struct Fixture {
     bool shift = false;
     bool ctrl = false;
     bool alt = false;
-    Window window{L"dwso test", {.cx = 324, .cy = 124}, Renderer::Software, services()};
+    bool system_dark = true;
+    Window window;
     RecordingScreen screen{window};
     TextField& first = screen.add(kFirstArea);
     TextField& narrow = screen.add(kNarrowArea);
     TextField& disabled = screen.add(kDisabledArea);
 
-    Fixture() {
+    explicit Fixture(Caption caption = Caption::Windows)
+        : window(L"dwso test", {.cx = 324, .cy = 124}, Renderer::Software, services(), caption) {
         disabled.setEnabled(false);
         window.attach(screen);
     }
@@ -131,7 +143,7 @@ struct Fixture {
         given.key_down = [this](int key) {
             return (key == VK_SHIFT && shift) || (key == VK_CONTROL && ctrl) || (key == VK_MENU && alt);
         };
-        given.system_dark = [] { return true; };
+        given.system_dark = [this] { return system_dark; };
         given.wheel_lines = [](bool /*horizontal*/) { return 5U; };
         return given;
     }
@@ -612,6 +624,78 @@ TEST_CASE("Frames are drawn after the renderer was made again") {
     f.window.setRenderer(Renderer::Software);
     f.send(WM_PAINT);
     CHECK(f.window.failure().empty());
+}
+
+// What the window says a point of its client area is.
+LRESULT hitAt(const Fixture& f, POINT point) {
+    ::ClientToScreen(f.window.hwnd(), &point);
+    return ::SendMessageW(f.window.hwnd(), WM_NCHITTEST, 0, MAKELPARAM(point.x, point.y));
+}
+
+TEST_CASE("With an own title bar the client area begins at the top of the window") {
+    const Fixture f(Caption::Own);
+    RECT window{};
+    ::GetWindowRect(f.window.hwnd(), &window);
+    POINT client{};
+    ::ClientToScreen(f.window.hwnd(), &client);
+    CHECK(client.y == window.top);
+    CHECK(client.x > window.left);
+}
+
+TEST_CASE("A window with its own title bar is not made smaller than 720 by 512") {
+    const Fixture f(Caption::Own);
+    ::SetWindowPos(f.window.hwnd(), nullptr, 0, 0, 100, 100, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
+    RECT client{};
+    ::GetClientRect(f.window.hwnd(), &client);
+    CHECK(client.right == 720);
+    CHECK(client.bottom == 512);
+}
+
+TEST_CASE("The maximise button of the title bar is one to Windows") {
+    Fixture f(Caption::Own);
+    f.screen.zones = {.bar = {.x = 0, .y = 0, .width = 720, .height = 40},
+                      .buttons = {Rect{582, 0, 46, 40}, Rect{628, 0, 46, 40}, Rect{674, 0, 46, 40}}};
+    CHECK(hitAt(f, {.x = 650, .y = 20}) == HTMAXBUTTON);
+    CHECK(hitAt(f, {.x = 300, .y = 20}) == HTCAPTION);
+}
+
+TEST_CASE("The pointer on a caption button reaches the screen") {
+    Fixture f(Caption::Own);
+    f.send(WM_NCMOUSEMOVE, HTMAXBUTTON);
+    CHECK(f.screen.shell.hovered == CaptionButton::Maximise);
+    f.send(WM_NCMOUSELEAVE);
+    CHECK_FALSE(f.screen.shell.hovered.has_value());
+}
+
+TEST_CASE("A caption button acts when it is released on the one that was pressed") {
+    Fixture f(Caption::Own);
+    f.send(WM_NCLBUTTONDOWN, HTCLOSE);
+    CHECK(f.screen.shell.pressed == CaptionButton::Close);
+    f.send(WM_NCLBUTTONUP, HTCLOSE);
+    Fixture::pump();
+    CHECK(f.screen.close_requests == 1);
+}
+
+TEST_CASE("A release on another caption button does nothing") {
+    Fixture f(Caption::Own);
+    f.send(WM_NCLBUTTONDOWN, HTMINBUTTON);
+    f.send(WM_NCLBUTTONUP, HTCLOSE);
+    Fixture::pump();
+    CHECK(f.screen.close_requests == 0);
+    CHECK_FALSE(f.screen.shell.pressed.has_value());
+}
+
+TEST_CASE("A change of the theme of Windows reaches the screen") {
+    Fixture f;
+    f.system_dark = false;
+    f.send(WM_SETTINGCHANGE, 0, reinterpret_cast<LPARAM>(L"ImmersiveColorSet"));
+    CHECK_FALSE(f.screen.isDark());
+}
+
+TEST_CASE("A change of the message font reaches the screen") {
+    Fixture f;
+    f.send(WM_SETTINGCHANGE, SPI_SETNONCLIENTMETRICS);
+    CHECK(f.screen.font_changes == 1);
 }
 
 TEST_CASE("A lost device is made again and the frame drawn once more") {
