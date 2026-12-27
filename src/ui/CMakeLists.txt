@@ -22,7 +22,9 @@ add_library(dwso_ui STATIC
     text_field.cpp
     view_state.cpp
     view/bars.cpp
+    view/details.cpp
     view/list.cpp
+    view/log.cpp
     view/title.cpp
     view/tree.cpp
     "${look_tokens}"

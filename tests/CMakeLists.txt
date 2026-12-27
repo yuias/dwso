@@ -195,9 +195,11 @@ dwso_configure_target(dwso_mock_data)
 
 add_executable(dwso_ui_tests
     ui/bars_test.cpp
+    ui/details_test.cpp
     ui/frame_test.cpp
     ui/layout_test.cpp
     ui/list_test.cpp
+    ui/log_test.cpp
     ui/look_test.cpp
     ui/main_window_test.cpp
     ui/parts_test.cpp

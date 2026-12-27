@@ -82,6 +82,8 @@ private:
     void reportFocus();
     void focusField(TextField* field);
     void moveFocus(bool back);
+    // Scrolls the details or the log, when one of them has the keys. False when the key is not one that scrolls.
+    bool scrollPane(Key key);
     void startDrag(const Element& element, Point at);
     void drag(Point at);
     void drawSplitters(Frame& frame) const;

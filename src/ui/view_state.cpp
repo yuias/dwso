@@ -36,4 +36,9 @@ std::vector<const Row*> shownRows(const Snapshot& snapshot, const ViewState& sta
     return shown;
 }
 
+const FocusedTask* shownTask(const Snapshot& snapshot, const ViewState& state) {
+    if (!snapshot.focused || state.selection.focus() != snapshot.focused->task.id) return nullptr;
+    return &*snapshot.focused;
+}
+
 }  // namespace dwso

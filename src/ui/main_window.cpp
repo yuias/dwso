@@ -11,7 +11,9 @@
 #include "ui/parts.h"
 #include "ui/text_field.h"
 #include "ui/view/bars.h"
+#include "ui/view/details.h"
 #include "ui/view/list.h"
+#include "ui/view/log.h"
 #include "ui/view/title.h"
 #include "ui/view/tree.h"
 
@@ -142,14 +144,14 @@ void MainWindow::draw(Canvas& canvas, Rect window) {
                          .width = regions_.toolbar.width,
                          .height = look_.sizes.hairline},
                         p.line);
-        if (regions_.details) canvas.fillRect(*regions_.details, p.surface);
-        if (regions_.log) canvas.fillRect(*regions_.log, p.field);
 
         drawTree(frame, regions_.tree, state_);
         drawList(frame, regions_.list, state_);
         if (state_.drop && !state_.drop->on_row) parts::dropOutline(frame, regions_.list);
         drawSummary(frame, regions_.summary, state_);
         drawStatus(frame, regions_.status_bar, state_);
+        if (regions_.details) drawDetails(frame, *regions_.details, state_);
+        if (regions_.log) drawLog(frame, *regions_.log, state_);
         drawSplitters(frame);
         if (ring_) {
             // The search field shows its focus itself.
@@ -351,6 +353,12 @@ void MainWindow::pointerUp(Button button, Point at) {
     onTree(*clicked, state_, *snapshot_, host_);
     onList(*clicked, state_, *snapshot_, shift_, ctrl_);
     onStatus(*clicked, state_, host_);
+    onDetails(*clicked, state_);
+    onLog(*clicked, state_);
+    // A pane that was closed does not keep the keys.
+    if ((pane_ == Pane::Details && !state_.panes.details) || (pane_ == Pane::Log && !state_.panes.log)) {
+        pane_ = Pane::List;
+    }
     // The search field is only shown in History.
     if (!state_.history && field_ == &state_.search) focusField(nullptr);
     if (!state_.history && pane_ == Pane::Search) pane_ = Pane::List;
@@ -389,7 +397,28 @@ bool MainWindow::keyDown(const KeyEvent& event) {
         pane_ = Pane::List;
         return true;
     }
-    return false;
+    return scrollPane(event.key);
+}
+
+bool MainWindow::scrollPane(Key key) {
+    if (pane_ != Pane::Details && pane_ != Pane::Log) return false;
+    const std::string_view kind = pane_ == Pane::Details ? "details" : "log";
+    const auto area = std::ranges::find_if(scrolls_, [kind](const ScrollArea& one) { return one.id.kind == kind; });
+    // Without a download there is nothing to scroll.
+    if (area == scrolls_.end()) return false;
+    float& y = area->state->y;
+    switch (key) {
+        case Key::Up: y -= area->row; break;
+        case Key::Down: y += area->row; break;
+        case Key::PageUp: y -= area->view.height; break;
+        case Key::PageDown: y += area->view.height; break;
+        case Key::Home: y = 0; break;
+        case Key::End: y = area->content_height; break;
+        default: return false;
+    }
+    clampScroll(*area);
+    host_.requestRedraw();
+    return true;
 }
 
 void MainWindow::moveFocus(bool back) {

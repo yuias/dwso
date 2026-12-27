@@ -8,6 +8,7 @@
 #include <string>
 #include <vector>
 
+#include "base/uuid.h"
 #include "contract/notice.h"
 #include "contract/snapshot.h"
 #include "ui/field_host.h"
@@ -37,6 +38,16 @@ struct Columns {
     std::array<std::optional<float>, kColumnCount - 1> widths{};  // of those after the name
 };
 
+// Where the log of one download is scrolled to.
+struct LogPlace {
+    ScrollState scroll{};
+    bool follows = true;  // its end, until it is scrolled up
+    // Of the last frame: where it was, where its end was, and the height that the lines had.
+    float drawn_y = 0;
+    float drawn_end = 0;
+    float drawn_height = 0;
+};
+
 // What the window remembers between frames.
 struct ViewState {
     explicit ViewState(FieldHost& host) : search(host) {}
@@ -53,6 +64,8 @@ struct ViewState {
     std::array<float, kColumnCount> column_widths{};     // of the last frame
     std::map<std::string, ScrollState> folder_scroll{};  // of the list, by folder
     ScrollState history_scroll{};
+    ScrollState details_scroll{};
+    std::map<Uuid, LogPlace> log_places{};
     size_t page_rows = 1;       // how many rows the list showed, for the page keys
     bool reveal_focus = false;  // the list is to scroll to the focused row, after a key moved it
     std::optional<Notice> notice{};
@@ -66,6 +79,10 @@ struct ViewState {
 // The rows of the list that is shown: those of the folder, or those of History whose name has the searched text in it,
 // without regard to case. Valid as long as the snapshot.
 std::vector<const Row*> shownRows(const Snapshot& snapshot, const ViewState& state);
+
+// The download whose details and log are shown: the focused one of the snapshot, as long as it is also the focus of the
+// list. The snapshot follows a change of the focus a little later, and meanwhile the old one must not be shown.
+const FocusedTask* shownTask(const Snapshot& snapshot, const ViewState& state);
 
 }  // namespace dwso
 

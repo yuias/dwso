@@ -132,6 +132,8 @@ FocusedTask mockFocus(const Row& row) {
     task.size = row.size;
     task.downloaded = row.downloaded;
     task.retry_count = row.retries;
+    // Without a start a download that is Downloading still waits for a slot.
+    if (row.status == DownloadStatus::Downloading && !row.waiting) task.started_at = Timestamp{};
     focus.directory = R"(\\example-nas\media\Downloads)";
 
     if (row.name == "sample-video-4k.mkv") {
