@@ -1,5 +1,6 @@
 add_library(dwso_cli STATIC
     arguments.cpp
+    bridge_command.cpp
     daemon.cpp
     engine_access.cpp
     file_commands.cpp

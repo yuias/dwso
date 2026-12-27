@@ -55,6 +55,7 @@ catch_discover_tests(dwso_log_tests)
 
 add_executable(dwso_cli_tests
     cli/arguments_test.cpp
+    cli/bridge_command_test.cpp
     cli/daemon_test.cpp
     cli/file_commands_test.cpp
     cli/log_commands_test.cpp

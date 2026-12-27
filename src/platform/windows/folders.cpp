@@ -54,6 +54,8 @@ std::optional<std::filesystem::path> homeFolder() { return knownFolder(FOLDERID_
 
 std::optional<std::filesystem::path> userConfigFolder() { return knownFolder(FOLDERID_RoamingAppData); }
 
+std::optional<std::filesystem::path> localDataFolder() { return knownFolder(FOLDERID_LocalAppData); }
+
 std::optional<std::filesystem::path> downloadsFolder() { return knownFolder(FOLDERID_Downloads); }
 
 std::filesystem::path defaultDownloadDirectory() {

@@ -25,6 +25,7 @@
 #include "base/paths.h"
 #include "base/utf.h"
 #include "cli/arguments.h"
+#include "cli/bridge_command.h"
 #include "cli/daemon.h"
 #include "cli/error.h"
 #include "cli/file_commands.h"
@@ -40,6 +41,7 @@
 #include "platform/windows/pipe_client.h"
 #include "platform/windows/pipe_server.h"
 #include "platform/windows/proxy_settings.h"
+#include "platform/windows/registry.h"
 
 namespace dwso {
 namespace {
@@ -164,7 +166,11 @@ int runHere(const Command& command, const ConfigDir& dir, AppLog& log) {
             return written(runFileCommand(
                     command, {.config_dir = dir, .default_directory = pathText(defaultDownloadDirectory())}));
         case Handler::Logs: return runLogs(command, dir, log);
-        case Handler::Bridge: return failed(standardStreams(), {.message = "not implemented yet"});
+        case Handler::Bridge:
+            return written(runBridgeCommand(command, {.manifest_dir = localDataFolder().transform(
+                                                              [](const auto& local) { return local / "dwso"; }),
+                                                      .program = programPath(),
+                                                      .registry = userBridgeRegistry()}));
         case Handler::None: break;
     }
     throw std::logic_error("a command that does not run in this process");

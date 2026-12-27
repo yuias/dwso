@@ -4,6 +4,7 @@
 #include <cstddef>
 #include <span>
 #include <string>
+#include <string_view>
 
 #include "model/completion_log.h"
 #include "model/config.h"
@@ -46,6 +47,11 @@ std::string statisticsJson(const Statistics& statistics);
 std::string managerStateJson(std::span<const DownloadTask> tasks, size_t active);
 std::string folderSlotsJson(std::span<const DownloadTask> tasks);
 std::string queueCheckJson(size_t total, std::span<const std::string> issues);
+
+// ----- bridge -----
+
+// The host manifest that Chrome reads, a file, without a line feed at the end.
+std::string bridgeManifestJson(std::string_view path, std::span<const std::string> origins);
 
 }  // namespace dwso
 

@@ -18,6 +18,7 @@ std::optional<std::filesystem::path> programPath();
 
 std::optional<std::filesystem::path> homeFolder();
 std::optional<std::filesystem::path> userConfigFolder();  // roaming application data
+std::optional<std::filesystem::path> localDataFolder();   // local application data
 std::optional<std::filesystem::path> downloadsFolder();
 
 // Where downloads go when the configuration names no directory.

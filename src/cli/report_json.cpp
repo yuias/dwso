@@ -153,6 +153,14 @@ struct QueueCheck {
     bool is_valid = false;
 };
 
+struct Manifest {
+    std::string_view name{};
+    std::string_view description{};
+    std::string_view path{};
+    std::string_view type{};
+    std::span<const std::string> allowed_origins{};
+};
+
 }  // namespace json_wire
 
 namespace {
@@ -332,6 +340,15 @@ std::string folderSlotsJson(std::span<const DownloadTask> tasks) {
 
 std::string queueCheckJson(size_t total, std::span<const std::string> issues) {
     return withoutUnset(json_wire::QueueCheck{.total_tasks = total, .issues = issues, .is_valid = issues.empty()});
+}
+
+std::string bridgeManifestJson(std::string_view path, std::span<const std::string> origins) {
+    const json_wire::Manifest manifest{.name = "com.dwso.bridge",
+                                       .description = "dwso URL bridge",
+                                       .path = path,
+                                       .type = "stdio",
+                                       .allowed_origins = origins};
+    return glz::prettify_json<json::kPretty>(glz::write<json::kCompact>(manifest).value());
 }
 
 }  // namespace dwso
