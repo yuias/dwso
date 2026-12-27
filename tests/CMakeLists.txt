@@ -202,7 +202,10 @@ dwso_configure_target(dwso_front_tests)
 catch_discover_tests(dwso_front_tests)
 
 add_executable(dwso_tui_tests
+    tui/fit_test.cpp
+    tui/input_test.cpp
     tui/keys_test.cpp
+    tui/line_edit_test.cpp
 )
 target_link_libraries(dwso_tui_tests PRIVATE dwso_tui Catch2::Catch2WithMain)
 dwso_configure_target(dwso_tui_tests)
