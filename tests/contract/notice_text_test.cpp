@@ -38,6 +38,7 @@ std::vector<Notice> noticeForEachMessage() {
             notice::FontMissing{.name = "Noto"},
             notice::ClipboardBusy{},
             notice::ClipboardTooLarge{},
+            notice::DrawingFailed{.error = "x"},
     };
     using enum Refusal::Kind;
     for (const Refusal::Kind kind :

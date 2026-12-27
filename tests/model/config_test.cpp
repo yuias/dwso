@@ -193,9 +193,20 @@ TEST_CASE("A look setting that does not fit does not fail the load") {
     CHECK(lookProblems(quoted).at(0) == R"(gui.theme = "a\"b\\c\n\u{1}" is unknown; the default is used)");
 }
 
+TEST_CASE("The way of drawing is read from the file") {
+    CHECK(decoded("[gui]\ndrawing = \"gpu\"\n").gui.drawingChoice() == Drawing::Gpu);
+}
+
+TEST_CASE("An unknown way of drawing is named and counts as software") {
+    const Gui gui = decoded("[gui]\ndrawing = \"opengl\"\n").gui;
+    CHECK(gui.drawingChoice() == Drawing::Software);
+    CHECK(lookProblems(gui) == std::vector<std::string>{R"(gui.drawing = "opengl" is unknown; the default is used)"});
+}
+
 TEST_CASE("Every name of a look setting is known") {
     for (const char* name : {"system", "light", "dark"}) CHECK(lookProblems(Gui{.theme = name}).empty());
     for (const char* name : {"compact", "comfortable"}) CHECK(lookProblems(Gui{.density = name}).empty());
+    for (const char* name : {"software", "gpu"}) CHECK(lookProblems(Gui{.drawing = name}).empty());
     for (const char* name : {"exit", "ask", "tray"}) CHECK(lookProblems(Gui{.on_close = name}).empty());
     CHECK(Gui{.theme = "light"}.themeChoice() == ThemeChoice::Light);
     CHECK(Gui{.on_close = "ask"}.onCloseChoice() == OnClose::Ask);

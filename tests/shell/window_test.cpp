@@ -4,6 +4,7 @@
 #include "shell/windows/window.h"
 
 #include <imm.h>
+#include <wil/result.h>
 
 #include <catch2/catch_test_macros.hpp>
 
@@ -126,6 +127,9 @@ struct Fixture {
     bool ctrl = false;
     bool alt = false;
     bool system_dark = true;
+    std::vector<Renderer> devices;  // what a device was asked for
+    bool card_usable = true;
+    HRESULT card_error = S_OK;  // what Direct3D answers for the card, when it fails
     Window window;
     RecordingScreen screen{window};
     TextField& first = screen.add(kFirstArea);
@@ -151,6 +155,13 @@ struct Fixture {
         };
         given.system_dark = [this] { return system_dark; };
         given.wheel_lines = [](bool /*horizontal*/) { return 5U; };
+        // No test uses the graphics card of the machine: software stands in for it.
+        given.make_canvas = [this](Renderer renderer) {
+            devices.push_back(renderer);
+            if (renderer == Renderer::Hardware && FAILED(card_error)) THROW_HR(card_error);
+            if (renderer == Renderer::Hardware && !card_usable) throw std::runtime_error("no card");
+            return std::make_unique<D2DCanvas>(Renderer::Software);
+        };
         return given;
     }
 
@@ -744,6 +755,77 @@ TEST_CASE("A change of the message font reaches the screen") {
     Fixture f;
     f.send(WM_SETTINGCHANGE, SPI_SETNONCLIENTMETRICS);
     CHECK(f.screen.font_changes == 1);
+}
+
+TEST_CASE("A way of drawing that is set before the first frame makes no device until that frame") {
+    Fixture f;
+    REQUIRE(f.window.setDrawing(Drawing::Gpu));
+    CHECK(f.devices.empty());
+    f.window.drawNow();
+    CHECK(f.devices == std::vector{Renderer::Hardware});
+}
+
+TEST_CASE("Another way of drawing is set up at once after the first frame") {
+    Fixture f;
+    f.window.drawNow();
+    REQUIRE(f.window.setDrawing(Drawing::Gpu));
+    f.window.drawNow();
+    CHECK(f.devices == std::vector{Renderer::Software, Renderer::Hardware});
+    CHECK(f.window.failure().empty());
+}
+
+TEST_CASE("A way of drawing that cannot be set up leaves what is in use") {
+    Fixture f;
+    f.window.drawNow();
+    f.card_usable = false;
+    const auto set = f.window.setDrawing(Drawing::Gpu);
+    REQUIRE_FALSE(set);
+    CHECK(set.error() == "no card");
+    f.window.drawNow();
+    CHECK(f.devices == std::vector{Renderer::Software, Renderer::Hardware});  // nothing was made anew
+    CHECK(f.window.failure().empty());
+}
+
+TEST_CASE("A check of a graphics card that cannot be used says why and changes nothing") {
+    Fixture f;
+    f.card_usable = false;
+    const auto checked = f.window.checkDrawing(Drawing::Gpu);
+    REQUIRE_FALSE(checked);
+    CHECK(checked.error() == "no card");
+    f.window.drawNow();
+    CHECK(f.devices == std::vector{Renderer::Hardware, Renderer::Software});
+}
+
+TEST_CASE("The reason of a device that Windows refuses is its message and code, without source files") {
+    Fixture f;
+    f.card_error = DXGI_ERROR_UNSUPPORTED;
+    const auto checked = f.window.checkDrawing(Drawing::Gpu);
+    REQUIRE_FALSE(checked);
+    // The message is in the language of Windows.
+    CHECK(checked.error().contains("0x887A0004"));
+    CHECK_FALSE(checked.error().contains(".cpp"));
+}
+
+TEST_CASE("A graphics card that cannot be used for the first frame fails the window with what switches back") {
+    Fixture f;
+    f.card_usable = false;
+    REQUIRE(f.window.setDrawing(Drawing::Gpu));
+    f.window.drawNow();
+    CHECK(f.window.failure() ==
+          "the graphics card cannot be used: no card. \"dwso config set gui.drawing software\" switches to software "
+          "drawing");
+}
+
+TEST_CASE("A lost device is made anew with the same way of drawing") {
+    Fixture f;
+    REQUIRE(f.window.setDrawing(Drawing::Gpu));
+    bool lost = false;
+    f.screen.on_draw = [&lost] {
+        if (!std::exchange(lost, true)) THROW_HR(DXGI_ERROR_DEVICE_REMOVED);
+    };
+    f.window.drawNow();
+    CHECK(f.devices == std::vector{Renderer::Hardware, Renderer::Hardware});
+    CHECK(f.window.failure().empty());
 }
 
 TEST_CASE("A lost device is made again and the frame drawn once more") {

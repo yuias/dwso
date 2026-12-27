@@ -103,6 +103,7 @@ b = true
 [gui]
 theme = "light"
 density = "compact"
+drawing = "gpu"
 on_close = "ask"
 font_family = "Segoe UI"
 font_size = 15
@@ -183,6 +184,7 @@ Config fullConfig() {
                       .files = {{"b", true}, {"a.js", false}}};
     config.gui = {.theme = "light",
                   .density = "compact",
+                  .drawing = "gpu",
                   .on_close = "ask",
                   .font_family = "Segoe UI",
                   .font_size = 15,

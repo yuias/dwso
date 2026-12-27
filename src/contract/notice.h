@@ -70,13 +70,18 @@ struct FontMissing {
 };
 struct ClipboardBusy {};
 struct ClipboardTooLarge {};
+// The way of drawing that the settings ask for could not be used, and the window goes on as it did.
+struct DrawingFailed {
+    std::string error{};
+};
 
 }  // namespace notice
 
-using Notice = std::variant<notice::Added, notice::NoUrl, notice::Busy, notice::Skipped, notice::NotStarted,
-                            notice::Restored, notice::NotMoved, notice::OpenFailed, notice::Failed, notice::SaveFailed,
-                            notice::ConfigReloaded, notice::ScriptsReloaded, notice::RestartRequired,
-                            notice::FontMissing, notice::ClipboardBusy, notice::ClipboardTooLarge>;
+using Notice =
+        std::variant<notice::Added, notice::NoUrl, notice::Busy, notice::Skipped, notice::NotStarted, notice::Restored,
+                     notice::NotMoved, notice::OpenFailed, notice::Failed, notice::SaveFailed, notice::ConfigReloaded,
+                     notice::ScriptsReloaded, notice::RestartRequired, notice::FontMissing, notice::ClipboardBusy,
+                     notice::ClipboardTooLarge, notice::DrawingFailed>;
 
 // Whether anything was refused or left out, so that the notice is shown as an error.
 bool isError(const Notice& notice);

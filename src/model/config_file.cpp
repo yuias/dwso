@@ -270,6 +270,7 @@ private:
     void gui(const toml::table& table, Gui& gui) {
         look(table, "theme", gui.theme);
         look(table, "density", gui.density);
+        look(table, "drawing", gui.drawing);
         look(table, "on_close", gui.on_close);
         look(table, "font_family", gui.font_family);
         look(table, "font_size", gui.font_size);
@@ -512,6 +513,8 @@ std::expected<std::string, Error> encodeConfig(const Config& config) {
     writer.header({"gui"});
     writer.value("theme", gui.theme);
     writer.value("density", gui.density);
+    // Left out at its default, so that a file without this setting stays as it was.
+    if (gui.drawing != Gui{}.drawing) writer.value("drawing", gui.drawing);
     writer.value("on_close", gui.on_close);
     writer.value("font_family", gui.font_family);
     writer.value("font_size", gui.font_size);

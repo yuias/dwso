@@ -25,6 +25,7 @@ namespace {
 constexpr std::array<std::string_view, 5> kPolicies = {"none", "same_as_url", "url_path", "url_origin", "custom"};
 constexpr std::array<std::string_view, 3> kThemes = {"system", "light", "dark"};
 constexpr std::array<std::string_view, 2> kDensities = {"compact", "comfortable"};
+constexpr std::array<std::string_view, 2> kDrawings = {"software", "gpu"};
 constexpr std::array<std::string_view, 3> kCloseActions = {"exit", "ask", "tray"};
 
 std::expected<std::string_view, Error> canonical(std::string_view key) {
@@ -145,6 +146,7 @@ std::expected<void, Error> assign(Config& config, std::string_view key, std::str
     if (key == "scripts.timeout_secs") return assignNumber(scripts.timeout_secs, value);
     if (key == "gui.theme") return assignChoice(gui.theme, value, kThemes);
     if (key == "gui.density") return assignChoice(gui.density, value, kDensities);
+    if (key == "gui.drawing") return assignChoice(gui.drawing, value, kDrawings);
     if (key == "gui.on_close") return assignChoice(gui.on_close, value, kCloseActions);
     if (key == "gui.font_family") return assignText(gui.font_family, value);
     if (key == "gui.font_size") return assignFontSize(gui.font_size, value);
@@ -184,6 +186,7 @@ std::expected<std::string, Error> getConfigValue(const Config& config, std::stri
     if (*name == "scripts.timeout_secs") return std::to_string(scripts.timeout_secs);
     if (*name == "gui.theme") return gui.theme;
     if (*name == "gui.density") return gui.density;
+    if (*name == "gui.drawing") return gui.drawing;
     if (*name == "gui.on_close") return gui.on_close;
     if (*name == "gui.font_family") return gui.font_family;
     if (*name == "gui.font_size") return std::to_string(gui.font_size);

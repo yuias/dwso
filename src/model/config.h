@@ -70,6 +70,8 @@ struct Scripts {
 
 enum class ThemeChoice { System, Light, Dark };
 enum class Density { Compact, Comfortable };
+// Whether the window is drawn by software or by the graphics card.
+enum class Drawing { Software, Gpu };
 enum class OnClose { Exit, Ask, Tray };
 
 // The values are kept as the file has them, so that a typo does not stop the start. They are corrected by the
@@ -77,6 +79,7 @@ enum class OnClose { Exit, Ask, Tray };
 struct Gui {
     std::string theme = "system";
     std::string density = "comfortable";
+    std::string drawing = "software";
     std::string on_close = "exit";
     std::string font_family{};
     uint32_t font_size = 13;
@@ -87,6 +90,7 @@ struct Gui {
 
     ThemeChoice themeChoice() const;
     Density densityChoice() const;
+    Drawing drawingChoice() const;
     OnClose onCloseChoice() const;
     uint32_t fontSize() const;
     uint32_t logFontSize() const;

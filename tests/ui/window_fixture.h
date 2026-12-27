@@ -24,9 +24,16 @@ public:
     std::vector<Intent> intents;
     std::expected<UrlInput, ClipboardError> urls = UrlInput{};
     int closes = 0;
+    std::vector<Drawing> drawings;                  // what setDrawing was asked for
+    std::expected<void, std::string> drawing = {};  // what it and checkDrawing answer
 
     void send(Intent intent) override { intents.push_back(std::move(intent)); }
     std::expected<UrlInput, ClipboardError> readUrls() override { return urls; }
+    std::expected<void, std::string> checkDrawing(Drawing /*wanted*/) override { return drawing; }
+    std::expected<void, std::string> setDrawing(Drawing wanted) override {
+        drawings.push_back(wanted);
+        return drawing;
+    }
     void closeWindow() override { ++closes; }
 
     // The intents of one kind, in the order in which they were sent.

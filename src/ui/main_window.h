@@ -151,6 +151,9 @@ private:
     std::shared_ptr<const Snapshot> snapshot_;
     Look look_;
     std::optional<FontChoice> fonts_;  // what the text system was last given
+    // The way of drawing that the host was last asked for. It stays after a failure, so that not every snapshot asks
+    // again.
+    Drawing drawing_ = Drawing::Software;
     TextCache text_;
     ViewState state_;
     ShellState shell_;

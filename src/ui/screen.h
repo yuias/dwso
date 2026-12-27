@@ -5,9 +5,11 @@
 #include <chrono>
 #include <expected>
 #include <optional>
+#include <string>
 #include <vector>
 
 #include "contract/intent.h"
+#include "model/config.h"
 #include "ui/canvas.h"
 #include "ui/event.h"
 #include "ui/field_host.h"
@@ -49,6 +51,10 @@ public:
     virtual void send(Intent intent) = 0;
     // What a paste gets.
     virtual std::expected<UrlInput, ClipboardError> readUrls() = 0;
+    // Whether the window could be drawn this way; changes nothing.
+    virtual std::expected<void, std::string> checkDrawing(Drawing drawing) = 0;
+    // Draws this way from now on. What is in use stays when that fails.
+    virtual std::expected<void, std::string> setDrawing(Drawing drawing) = 0;
     // After a quit was decided.
     virtual void closeWindow() = 0;
 };

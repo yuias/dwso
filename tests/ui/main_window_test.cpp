@@ -47,6 +47,24 @@ TEST_CASE("A font that is not installed is named in the status bar") {
     CHECK(f.shows("Font not found: Nowhere Sans"));
 }
 
+TEST_CASE("Snapshots that ask for the graphics card set the way of drawing once") {
+    WindowFixture f(mockSnapshot());
+    Snapshot card = mockSnapshot();
+    card.gui.drawing = "gpu";
+    f.show(card);
+    f.show(card);
+    CHECK(f.host.drawings == std::vector{Drawing::Gpu});
+}
+
+TEST_CASE("A way of drawing that cannot be used is told in the status bar") {
+    WindowFixture f(mockSnapshot());
+    f.host.drawing = std::unexpected("no card");
+    Snapshot card = mockSnapshot();
+    card.gui.drawing = "gpu";
+    f.show(card);
+    CHECK(f.shows("The graphics card cannot be used: no card"));
+}
+
 TEST_CASE("No row is lower than the line of the installed font") {
     WindowFixture f;
     f.host.text_system.line_height = 34;

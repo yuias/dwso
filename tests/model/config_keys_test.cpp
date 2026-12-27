@@ -46,6 +46,7 @@ TEST_CASE("Every configuration key is written and read back") {
             {"scripts.timeout_secs", "12", "12"},
             {"gui.theme", "dark", "dark"},
             {"gui.density", "compact", "compact"},
+            {"gui.drawing", "gpu", "gpu"},
             {"gui.on_close", "tray", "tray"},
             {"gui.font_family", "Segoe UI", "Segoe UI"},
             {"gui.font_size", "14", "14"},

@@ -16,7 +16,7 @@
 namespace dwso {
 
 // Every key, without the two older names `download.retry_delay` and `scripts.timeout`, which are accepted too.
-inline constexpr std::array<std::string_view, 25> kConfigKeys = {
+inline constexpr std::array<std::string_view, 26> kConfigKeys = {
         "general.language",
         "general.theme",
         "general.skip_download_preview",
@@ -37,6 +37,7 @@ inline constexpr std::array<std::string_view, 25> kConfigKeys = {
         "scripts.timeout_secs",
         "gui.theme",
         "gui.density",
+        "gui.drawing",
         "gui.on_close",
         "gui.font_family",
         "gui.font_size",

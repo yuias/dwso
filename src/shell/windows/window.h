@@ -42,6 +42,10 @@ struct WindowServices {
     KeyState key_down = [](int key) { return ::GetKeyState(key) < 0; };
     std::function<bool()> system_dark = [] { return true; };
     std::function<UINT(bool horizontal)> wheel_lines = wheelSetting;
+    // What draws with this renderer, and with it its graphics device; throws when that cannot be made.
+    std::function<std::unique_ptr<D2DCanvas>(Renderer)> make_canvas = [](Renderer renderer) {
+        return std::make_unique<D2DCanvas>(renderer);
+    };
 };
 
 // Draws a frame. When that finds the graphics device lost, `rebuild` makes what belongs to the device again and the
@@ -90,6 +94,9 @@ public:
     void finishComposition(CompositionEnd how) override;
     void send(Intent intent) override { services_.send(std::move(intent)); }
     std::expected<UrlInput, ClipboardError> readUrls() override { return services_.read_urls(); }
+    std::expected<void, std::string> checkDrawing(Drawing drawing) override;
+    // Before the first frame only the way is noted, and the frame makes the device.
+    std::expected<void, std::string> setDrawing(Drawing drawing) override;
     // The window is destroyed when the message that is handled now is done with.
     void closeWindow() override;
 
@@ -110,6 +117,8 @@ private:
     // The size of the window around a client area, both in pixels.
     SIZE windowSize(SIZE client, UINT dpi) const;
     void paint();
+    // The error is why the device cannot be made.
+    std::expected<std::unique_ptr<D2DCanvas>, std::string> makeCanvas(Renderer renderer) const;
     FrameResult renderTo(UINT width, UINT height);
     void deliverEvents();
 

@@ -72,6 +72,11 @@ void MainWindow::onEvent(const UiEvent& event) {
 void MainWindow::takeSnapshot(std::shared_ptr<const Snapshot> snapshot) {
     const std::shared_ptr<const Snapshot> before = std::exchange(snapshot_, std::move(snapshot));
     if (!before || before->gui != snapshot_->gui) makeCurrentLook(false);
+    if (const Drawing drawing = snapshot_->gui.drawingChoice(); std::exchange(drawing_, drawing) != drawing) {
+        if (const auto set = host_.setDrawing(drawing); !set) {
+            state_.notice = notice::DrawingFailed{.error = set.error()};
+        }
+    }
     if (!before || before->translator != snapshot_->translator) {
         state_.search.setPlaceholder(snapshot_->translator->text("gui-search-history"));
     }

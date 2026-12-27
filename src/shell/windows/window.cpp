@@ -6,11 +6,13 @@
 #include <wil/result.h>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstddef>
 #include <cstdlib>
 #include <cstring>
 #include <exception>
+#include <format>
 #include <stdexcept>
 #include <utility>
 
@@ -76,7 +78,23 @@ const wchar_t* cursorName(CursorKind kind) {
 
 POINT pointOf(LPARAM lparam) { return {.x = GET_X_LPARAM(lparam), .y = GET_Y_LPARAM(lparam)}; }
 
+Renderer rendererOf(Drawing drawing) { return drawing == Drawing::Gpu ? Renderer::Hardware : Renderer::Software; }
+
 unsigned bitOf(Button button) { return button == Button::Left ? 1U : 2U; }
+
+// The message of Windows for an error code, to stand inside a sentence, with the code behind it. errorText has no text
+// for the codes of Direct3D.
+std::string reasonOf(HRESULT code) {
+    std::array<wchar_t, 512> buffer{};
+    const DWORD length =
+            ::FormatMessageW(FORMAT_MESSAGE_FROM_SYSTEM | FORMAT_MESSAGE_IGNORE_INSERTS, nullptr,
+                             static_cast<DWORD>(code), 0, buffer.data(), static_cast<DWORD>(buffer.size()), nullptr);
+    std::u16string text(buffer.data(), buffer.data() + length);
+    // It ends as a sentence, in the language of Windows, and with a line break.
+    while (!text.empty() && std::u16string_view(u" \r\n.\u3002").contains(text.back())) text.pop_back();
+    const std::string number = std::format("0x{:08X}", static_cast<uint32_t>(code));
+    return text.empty() ? "error " + number : std::format("{} ({})", toUtf8(text), number);
+}
 
 // Of the hit test of a message of the frame.
 std::optional<CaptionButton> buttonOf(WPARAM hit) {
@@ -215,6 +233,39 @@ void Window::setRenderer(Renderer renderer) {
     chain_.reset();  // before the canvas, whose device it belongs to
     canvas_.reset();
     requestRedraw();
+}
+
+std::expected<std::unique_ptr<D2DCanvas>, std::string> Window::makeCanvas(Renderer renderer) const {
+    try {
+        return services_.make_canvas(renderer);
+    } catch (const wil::ResultException& error) {
+        // Not what(), which names source files of the machine that built the program.
+        return std::unexpected(reasonOf(error.GetErrorCode()));
+    } catch (const std::exception& error) {
+        return std::unexpected(std::string(error.what()));
+    }
+}
+
+std::expected<void, std::string> Window::checkDrawing(Drawing drawing) {
+    const Renderer wanted = rendererOf(drawing);
+    if (canvas_ && wanted == renderer_) return {};  // it is in use
+    if (const auto made = makeCanvas(wanted); !made) return std::unexpected(made.error());
+    return {};
+}
+
+std::expected<void, std::string> Window::setDrawing(Drawing drawing) {
+    const Renderer wanted = rendererOf(drawing);
+    if (wanted == renderer_) return {};
+    if (canvas_) {
+        auto made = makeCanvas(wanted);
+        if (!made) return std::unexpected(std::move(made.error()));
+        // The next frame makes the chain: a window takes no second one while the old canvas has not destroyed its own.
+        chain_.reset();
+        canvas_ = std::move(*made);
+        requestRedraw();
+    }
+    renderer_ = wanted;
+    return {};
 }
 
 std::optional<std::chrono::milliseconds> Window::caretBlinkInterval() {
@@ -720,7 +771,18 @@ void Window::drawNow() {
 
 FrameResult Window::renderTo(UINT width, UINT height) {
     try {
-        if (!canvas_) canvas_ = std::make_unique<D2DCanvas>(renderer_);
+        if (!canvas_) {
+            auto made = makeCanvas(renderer_);
+            if (!made) {
+                if (renderer_ != Renderer::Hardware) throw std::runtime_error(made.error());
+                // Also after a lost device: software drawing is for the user to choose.
+                throw std::runtime_error(std::format(
+                        "the graphics card cannot be used: {}. \"dwso config set gui.drawing software\" switches to "
+                        "software drawing",
+                        made.error()));
+            }
+            canvas_ = std::move(*made);
+        }
         if (!chain_) {
             chain_ = std::make_unique<SwapChain>(*canvas_, window_, width, height);
         } else if (const D2D1_SIZE_U size = chain_->backBuffer()->GetPixelSize();

@@ -6,6 +6,10 @@ gui-notice-clipboard-too-large = "The text in the clipboard is too large"
 gui-edit-other-headers = "Other headers"
 gui-edit-path-empty = "Enter a save path"
 gui-referrer-by-policy = "From the referrer policy"
+gui-drawing = "Drawing"
+gui-drawing-software = "Software"
+gui-drawing-gpu = "Graphics card"
+gui-drawing-failed = "The graphics card cannot be used: {{.error}}"
 
 [ja]
 gui-notice-clipboard-busy = "クリップボードが他のプログラムで使用中です。再試行してください"
@@ -13,3 +17,7 @@ gui-notice-clipboard-too-large = "クリップボードのテキストが大き�
 gui-edit-other-headers = "その他のヘッダー"
 gui-edit-path-empty = "保存先を入力してください"
 gui-referrer-by-policy = "リファラーポリシーに従う"
+gui-drawing = "描画"
+gui-drawing-software = "ソフトウェア"
+gui-drawing-gpu = "グラフィックカード"
+gui-drawing-failed = "グラフィックカードを使用できません: {{.error}}"

@@ -121,6 +121,8 @@ public:
     void finishComposition(CompositionEnd /*how*/) override {}
     void send(Intent /*intent*/) override {}
     std::expected<UrlInput, ClipboardError> readUrls() override { return UrlInput{}; }
+    std::expected<void, std::string> checkDrawing(Drawing /*drawing*/) override { return {}; }
+    std::expected<void, std::string> setDrawing(Drawing /*drawing*/) override { return {}; }
     void closeWindow() override {}
 
 private:

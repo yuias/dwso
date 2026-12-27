@@ -31,6 +31,12 @@ std::optional<Density> parseDensity(std::string_view text) {
     return std::nullopt;
 }
 
+std::optional<Drawing> parseDrawing(std::string_view text) {
+    if (text == "software") return Drawing::Software;
+    if (text == "gpu") return Drawing::Gpu;
+    return std::nullopt;
+}
+
 std::optional<OnClose> parseOnClose(std::string_view text) {
     if (text == "exit") return OnClose::Exit;
     if (text == "ask") return OnClose::Ask;
@@ -42,6 +48,7 @@ std::optional<OnClose> parseOnClose(std::string_view text) {
 
 ThemeChoice Gui::themeChoice() const { return parseTheme(theme).value_or(ThemeChoice::System); }
 Density Gui::densityChoice() const { return parseDensity(density).value_or(Density::Comfortable); }
+Drawing Gui::drawingChoice() const { return parseDrawing(drawing).value_or(Drawing::Software); }
 OnClose Gui::onCloseChoice() const { return parseOnClose(on_close).value_or(OnClose::Exit); }
 uint32_t Gui::fontSize() const { return std::clamp(font_size, kSmallestFont, kLargestFont); }
 uint32_t Gui::logFontSize() const { return std::clamp(log_font_size, kSmallestFont, kLargestFont); }
@@ -53,6 +60,7 @@ std::vector<std::string> lookProblems(const Gui& gui) {
     };
     if (!parseTheme(gui.theme)) unknown("theme", gui.theme);
     if (!parseDensity(gui.density)) unknown("density", gui.density);
+    if (!parseDrawing(gui.drawing)) unknown("drawing", gui.drawing);
     if (!parseOnClose(gui.on_close)) unknown("on_close", gui.on_close);
     for (const auto& [key, size] :
          {std::pair("font_size", gui.font_size), std::pair("log_font_size", gui.log_font_size)}) {

@@ -124,6 +124,7 @@ TEST_CASE("The configuration has the keys of config.toml without the unset ones 
   "gui": {
     "theme": "system",
     "density": "comfortable",
+    "drawing": "software",
     "on_close": "exit",
     "font_family": "",
     "font_size": 13,

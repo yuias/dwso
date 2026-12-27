@@ -165,6 +165,10 @@ struct Writer {
     std::string operator()(const notice::ClipboardTooLarge& /*large*/) const {
         return translator.text("gui-notice-clipboard-too-large");
     }
+
+    std::string operator()(const notice::DrawingFailed& failed) const {
+        return translator.text("gui-drawing-failed", {{"error", failed.error}});
+    }
 };
 
 }  // namespace
