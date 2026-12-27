@@ -21,6 +21,11 @@ namespace dwso::testing {
 // The directory of the build under which the work directories of these tests lie. Created by the call.
 std::filesystem::path bridgeWorkRoot();
 
+// Whether `name` is a variable of dwso, and whether `path` lies in `directory`, as the checks below and those of
+// dwso_process.h ask it.
+bool isVariableOfDwso(const std::wstring& name);
+bool isBelow(const std::filesystem::path& path, const std::filesystem::path& directory);
+
 // Throws std::invalid_argument unless DWSO_CONFIG_DIR of `environment` is an existing directory below `work`, which
 // lies in the build directory, and the other variables of dwso cannot lead to another dwso: only
 // DWSO_BRIDGE_ALLOW_PIPE_OVERRIDE, and DWSO_PIPE with a name of testPipeName or one that is invalid.

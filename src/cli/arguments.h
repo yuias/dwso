@@ -5,6 +5,7 @@
 #include <expected>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <variant>
 #include <vector>
 
@@ -25,6 +26,7 @@ struct GlobalOptions {
 namespace command {
 
 struct Add {
+    static constexpr std::string_view kName = "add";
     std::string url{};
     std::optional<std::string> folder = std::nullopt;
     std::optional<std::string> referrer = std::nullopt;
@@ -35,42 +37,52 @@ struct Add {
     bool no_expand = false;
 };
 struct BatchAdd {
+    static constexpr std::string_view kName = "batch-add";
     std::string file{};
     std::optional<std::string> folder = std::nullopt;
     bool no_expand = false;
 };
 struct List {
+    static constexpr std::string_view kName = "list";
     bool json = false;
     std::optional<std::string> status = std::nullopt;
     std::optional<std::string> folder = std::nullopt;
 };
 struct Status {
+    static constexpr std::string_view kName = "status";
     std::string id{};
     bool json = false;
     bool show_secrets = false;
 };
 struct Start {
+    static constexpr std::string_view kName = "start";
     std::string id{};
     bool wait = false;
 };
 struct Pause {
+    static constexpr std::string_view kName = "pause";
     std::string id{};
 };
 struct Remove {
+    static constexpr std::string_view kName = "remove";
     std::string id{};
 };
 struct StartAll {
+    static constexpr std::string_view kName = "start-all";
     std::optional<std::string> folder = std::nullopt;
 };
 struct PauseAll {
+    static constexpr std::string_view kName = "pause-all";
     std::optional<std::string> folder = std::nullopt;
 };
 struct Wait {
+    static constexpr std::string_view kName = "wait";
     std::string id{};
     std::optional<uint64_t> timeout = std::nullopt;  // seconds
     bool json = false;
 };
 struct Modify {
+    static constexpr std::string_view kName = "modify";
     std::string id{};
     std::optional<std::string> referrer = std::nullopt;
     bool clear_referrer = false;
@@ -78,11 +90,13 @@ struct Modify {
     std::vector<std::string> remove_headers{};
 };
 struct Priority {
+    static constexpr std::string_view kName = "priority";
     std::string id{};
     uint8_t set = 0;
 };
 // At most one of the four places is given. A move without one is invalid input.
 struct Move {
+    static constexpr std::string_view kName = "move";
     std::string id{};
     bool to_top = false;
     bool to_bottom = false;
@@ -90,114 +104,156 @@ struct Move {
     std::optional<std::string> folder = std::nullopt;
 };
 struct Clear {
+    static constexpr std::string_view kName = "clear";
     std::string status{};
     std::optional<std::string> folder = std::nullopt;
 };
 struct ConfigGet {
+    static constexpr std::string_view kName = "config get";
     std::string key{};
 };
 struct ConfigSet {
+    static constexpr std::string_view kName = "config set";
     std::string key{};
     std::string value{};
 };
 struct ConfigShow {
+    static constexpr std::string_view kName = "config show";
     bool json = false;
 };
 struct FolderList {
+    static constexpr std::string_view kName = "folder list";
     bool json = false;
 };
 struct FolderShow {
+    static constexpr std::string_view kName = "folder show";
     std::string id{};
     bool json = false;
 };
 struct FolderCreate {
+    static constexpr std::string_view kName = "folder create";
     std::string id{};
     std::string path{};
     bool auto_start = false;
 };
 struct FolderConfig {
+    static constexpr std::string_view kName = "folder config";
     std::string id{};
     std::string set{};  // key=value
 };
 struct FolderDelete {
+    static constexpr std::string_view kName = "folder delete";
     std::string id{};
 };
 struct ExportQueue {
+    static constexpr std::string_view kName = "export queue";
     std::string output{};
 };
 struct ExportConfig {
+    static constexpr std::string_view kName = "export config";
     std::string output{};
 };
 struct ImportQueue {
+    static constexpr std::string_view kName = "import queue";
     std::string input{};
 };
 struct ImportConfig {
+    static constexpr std::string_view kName = "import config";
     std::string input{};
     std::string default_folder{};  // `keep` when not given
 };
 struct Logs {
+    static constexpr std::string_view kName = "logs";
     bool follow = false;
     std::optional<std::string> level = std::nullopt;
     std::optional<uint64_t> lines = std::nullopt;
 };
 struct History {
+    static constexpr std::string_view kName = "history";
     bool today = false;
     std::optional<std::string> folder = std::nullopt;
     bool json = false;
 };
 struct Stats {
+    static constexpr std::string_view kName = "stats";
     std::optional<std::string> folder = std::nullopt;
     bool json = false;
 };
 struct DebugManagerState {
+    static constexpr std::string_view kName = "debug manager-state";
     bool json = false;
 };
 struct DebugFolderSlots {
+    static constexpr std::string_view kName = "debug folder-slots";
     bool json = false;
 };
 struct DebugTask {
+    static constexpr std::string_view kName = "debug task";
     std::string id{};
     bool json = false;
 };
-struct DebugValidateConfig {};
+struct DebugValidateConfig {
+    static constexpr std::string_view kName = "debug validate-config";
+};
 struct DebugCheckQueue {
+    static constexpr std::string_view kName = "debug check-queue";
     bool json = false;
 };
 struct TestGenerateTasks {
+    static constexpr std::string_view kName = "test generate-tasks";
     uint64_t count = 0;
     std::optional<std::string> folder = std::nullopt;
 };
-struct TestResetQueue {};
+struct TestResetQueue {
+    static constexpr std::string_view kName = "test reset-queue";
+};
 struct TestResetConfig {
+    static constexpr std::string_view kName = "test reset-config";
     std::string default_folder{};  // `keep` when not given
 };
 struct BridgeInstall {
+    static constexpr std::string_view kName = "bridge install";
     std::vector<std::string> extension_ids{};
     std::optional<std::string> bridge_path = std::nullopt;
 };
-struct BridgeUninstall {};
-struct BridgeStatus {};
-struct DaemonPing {};
+struct BridgeUninstall {
+    static constexpr std::string_view kName = "bridge uninstall";
+};
+struct BridgeStatus {
+    static constexpr std::string_view kName = "bridge status";
+};
+struct DaemonPing {
+    static constexpr std::string_view kName = "daemon ping";
+};
 struct DaemonStatus {
+    static constexpr std::string_view kName = "daemon status";
     bool json = false;
 };
-struct DaemonStop {};
+struct DaemonStop {
+    static constexpr std::string_view kName = "daemon stop";
+};
 struct ScriptList {
+    static constexpr std::string_view kName = "script list";
     bool enabled_only = false;
     bool json = false;
 };
 struct ScriptEnable {
+    static constexpr std::string_view kName = "script enable";
     std::string name{};
 };
 struct ScriptDisable {
+    static constexpr std::string_view kName = "script disable";
     std::string name{};
 };
 struct ScriptTest {
+    static constexpr std::string_view kName = "script test";
     std::string name{};
     std::string event{};
     std::string url{};
 };
-struct ScriptReload {};
+struct ScriptReload {
+    static constexpr std::string_view kName = "script reload";
+};
 
 }  // namespace command
 
@@ -228,6 +284,17 @@ struct ParseExit {
 
 // `arguments` are those after the program name. Prints nothing and never exits.
 std::expected<Arguments, ParseExit> parseArguments(std::vector<std::string> arguments);
+
+// The number of this program, as the daemon reports it.
+std::string_view programVersion();
+
+// The words of the command, such as `config set`. Without one: `headless`, `tui` or `window`.
+std::string_view commandName(const Arguments& arguments);
+
+// The command line for the log, without what can be a credential: the values of headers, of --referrer, of
+// `config set` and of `folder config`, all but scheme, host, port and path of a URL, and a text in the place of an id
+// that is none.
+std::string loggedArguments(const Arguments& arguments);
 
 }  // namespace dwso
 

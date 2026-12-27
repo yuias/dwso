@@ -53,6 +53,8 @@ T commandOf(std::string_view line) {
     return commandOf<T>(split(line));
 }
 
+std::string loggedOf(const Words& words) { return loggedArguments(parsed(words)); }
+
 struct CommandCase {
     std::string_view valid;
     std::string_view invalid;  // a usage error
@@ -285,7 +287,9 @@ TEST_CASE("The version is asked for with -V or --version before a command") {
     for (const std::string_view line : {"-V", "--version", "--version list"}) {
         const ParseExit version = exitOf(line);
         CHECK(version.code == 0);
-        CHECK(version.output == "dwso 0.1.0\n");
+        // The commit is that of the build.
+        CHECK(version.output.starts_with("dwso 0.1.0 ("));
+        CHECK(version.output.ends_with(")\n"));
         CHECK(version.error.empty());
     }
 }
@@ -332,6 +336,59 @@ TEST_CASE("Parsing prints nothing") {
     std::cerr.rdbuf(old_err);
     CHECK(out.str().empty());
     CHECK(err.str().empty());
+}
+
+TEST_CASE("The logged URL of add has no user, query or fragment") {
+    CHECK(loggedOf({"add", "https://user:SECRET@example.com:8080/a?token=SECRET#SECRET"}) ==
+          "add url=https://example.com:8080/a");
+}
+
+TEST_CASE("The logged text of a URL without a scheme is none of it") {
+    CHECK(loggedOf({"add", "user:SECRET@example.com/a"}) == "add url=<invalid URL>");
+}
+
+TEST_CASE("The logged header is its name, and nothing of a text without a name") {
+    CHECK(loggedOf({"add", "https://example.com/a", "--header", "Cookie: sid=SECRET", "--header", "SECRET", "--header",
+                    "Bearer SECRET: x"}) ==
+          "add url=https://example.com/a header=Cookie: <redacted> header=<redacted> header=<redacted>");
+}
+
+TEST_CASE("The logged referrer is hidden whole") {
+    CHECK(loggedOf({"add", "https://example.com/a", "--referrer", "https://example.org/SECRET-PATH"}) ==
+          "add url=https://example.com/a referrer=<redacted>");
+}
+
+TEST_CASE("The logged modify has no value of a header, also behind a name to remove") {
+    CHECK(loggedOf({"modify", "0b7e5c52-4a0e-4f7a-9d2b-3c1f9a6e8d10", "--header", "Cookie: SECRET", "--referrer",
+                    "SECRET", "--remove-header", "X-A", "--remove-header", "Cookie: SECRET"}) ==
+          "modify id=0b7e5c52-4a0e-4f7a-9d2b-3c1f9a6e8d10 referrer=<redacted> header=Cookie: <redacted> "
+          "remove-header=X-A remove-header=<redacted>");
+}
+
+TEST_CASE("The logged config set has no value") {
+    CHECK(loggedOf({"config", "set", "download.referrer.custom", "https://example.org/SECRET"}) ==
+          "config set key=download.referrer.custom value=<redacted>");
+}
+
+TEST_CASE("The logged folder config has no value") {
+    CHECK(loggedOf({"folder", "config", "videos", "--set", "user_agent=SECRET"}) ==
+          "folder config folder=videos set=user_agent=<redacted>");
+    CHECK(loggedOf({"folder", "config", "videos", "--set", "SECRET"}) == "folder config folder=videos set=<redacted>");
+}
+
+TEST_CASE("The logged script test has the URL without its query") {
+    CHECK(loggedOf({"script", "test", "a.js", "--event", "beforeRequest", "--url", "https://example.com/?k=SECRET"}) ==
+          "script test url=https://example.com/ name=a.js event=beforeRequest");
+}
+
+TEST_CASE("A text that is typed in the place of an id is not logged") {
+    CHECK(loggedOf({"status", "https://user:SECRET@example.com/", "--json"}) == "status id=<invalid id> json");
+}
+
+TEST_CASE("The logged line names the config directory, and the mode without a command") {
+    CHECK(loggedOf({"--config", "dir", "-v", "--headless"}) == "headless config=dir");
+    CHECK(loggedOf({"--tui"}) == "tui");
+    CHECK(loggedOf({}) == "window");
 }
 
 }  // namespace

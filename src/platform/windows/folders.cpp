@@ -11,6 +11,7 @@
 #include <utility>
 
 #include "base/paths.h"
+#include "base/utf.h"
 
 namespace dwso {
 namespace {
@@ -54,6 +55,21 @@ std::optional<std::filesystem::path> homeFolder() { return knownFolder(FOLDERID_
 std::optional<std::filesystem::path> userConfigFolder() { return knownFolder(FOLDERID_RoamingAppData); }
 
 std::optional<std::filesystem::path> downloadsFolder() { return knownFolder(FOLDERID_Downloads); }
+
+std::filesystem::path defaultDownloadDirectory() {
+    if (auto downloads = downloadsFolder()) return std::move(*downloads);
+    if (auto home = homeFolder()) return *home / "Downloads";
+    return "Downloads";
+}
+
+std::optional<std::string> pipeOverride() {
+    const auto value = environmentVariable(L"DWSO_PIPE");
+    if (!value) return std::nullopt;
+    const std::u16string wide(value->begin(), value->end());
+    std::string text = toUtf8(wide);
+    if (toUtf16(text) != wide) return std::nullopt;
+    return text;
+}
 
 ConfigDirLookup processConfigDirLookup(std::optional<std::filesystem::path> override_dir) {
     ConfigDirLookup lookup{.override_dir = std::move(override_dir),

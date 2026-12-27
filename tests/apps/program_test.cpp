@@ -1,0 +1,173 @@
+#include <windows.h>
+
+#include <algorithm>
+#include <catch2/catch_test_macros.hpp>
+#include <filesystem>
+#include <fstream>
+#include <stdexcept>
+#include <string>
+#include <vector>
+
+#include "support/bridge_process.h"
+#include "support/dwso_process.h"
+#include "support/pipe_server.h"
+#include "support/temp_dir.h"
+
+// dwso.exe: how it starts, and what of its command line reaches the log.
+
+namespace dwso {
+namespace {
+
+namespace fs = std::filesystem;
+
+// The config directory of one test with a config.toml whose downloads stay in the directory of the test.
+struct Setup {
+    testing::TempDir work{testing::bridgeWorkRoot()};
+    fs::path config = work.file(u8"config-設定");
+    std::string pipe = testing::testPipeName();
+
+    Setup() {
+        fs::create_directory(config);
+        std::ofstream(config / "config.toml") << "[download]\ndefault_directory = 'downloads'\n";
+    }
+
+    testing::DwsoOptions options(std::vector<std::wstring> arguments) const {
+        return {.program = fs::path(u8"" DWSO_PROGRAM), .config = config, .pipe = pipe, .arguments = arguments};
+    }
+
+    testing::DwsoRun run(std::vector<std::wstring> arguments) const {
+        return testing::runDwso(options(std::move(arguments)));
+    }
+
+    // The lines of the application log, of whatever day.
+    std::vector<std::string> logLines() const {
+        std::vector<std::string> lines;
+        std::error_code missing;
+        for (const auto& entry : fs::directory_iterator(config / "logs", missing)) {
+            std::ifstream file(entry.path());
+            for (std::string line; std::getline(file, line);) lines.push_back(line);
+        }
+        return lines;
+    }
+};
+
+TEST_CASE("dwso is not started outside the rules of the tests") {
+    const Setup setup;
+    const testing::TempDir elsewhere;  // not in the build directory
+    std::ofstream(elsewhere.file(u8"config.toml")) << "";
+    const fs::path without_file = setup.work.file(u8"without");
+    fs::create_directory(without_file);
+    // A program that does not exist: a start that the check let through would fail in another way.
+    const testing::DwsoOptions allowed{
+            .program = setup.work.path() / "none.exe", .config = setup.config, .pipe = setup.pipe};
+    const auto refused = [&allowed](auto change) {
+        testing::DwsoOptions options = allowed;
+        change(options);
+        CHECK_THROWS_AS(testing::startDwso(options), std::invalid_argument);
+    };
+
+    for (const fs::path& config : {fs::path(), fs::path("config-設定"), elsewhere.path(), testing::bridgeWorkRoot(),
+                                   setup.config / ".." / "..", without_file, setup.work.file(u8"missing")}) {
+        INFO("config " << config.string());
+        refused([&](testing::DwsoOptions& options) { options.config = config; });
+    }
+    for (const std::string& pipe :
+         {std::string(), std::string(R"(\\.\pipe\dwso-0123456789abcdef)"), std::string(R"(\\.\PIPE\other)")}) {
+        INFO("pipe " << pipe);
+        refused([&](testing::DwsoOptions& options) { options.pipe = pipe; });
+    }
+    for (const std::vector<std::wstring>& arguments :
+         std::vector<std::vector<std::wstring>>{{L"bridge", L"status"},
+                                                {L"-v", L"bridge", L"uninstall"},
+                                                {L"help", L"bridge"},
+                                                {L"list", L"--config", L"x"},
+                                                {L"list", L"--config=x"}}) {
+        refused([&](testing::DwsoOptions& options) { options.arguments = arguments; });
+    }
+    // The same with nothing changed gets as far as the program that is not there.
+    CHECK_THROWS_AS(testing::startDwso(allowed), std::system_error);
+}
+
+TEST_CASE("The variables of dwso and of proxies of the test process do not reach dwso") {
+    const Setup setup;
+    REQUIRE(SetEnvironmentVariableW(L"DWSO_CONFIG_DIR", L"somewhere else"));
+    REQUIRE(SetEnvironmentVariableW(L"dwso_other", L"1"));
+    REQUIRE(SetEnvironmentVariableW(L"http_proxy", L"http://127.0.0.1:9"));
+    REQUIRE(SetEnvironmentVariableW(L"HTTPS_PROXY", L"http://127.0.0.1:9"));
+    const testing::Environment environment = testing::dwsoEnvironment(setup.options({}));
+    CHECK_FALSE(environment.contains(L"DWSO_CONFIG_DIR"));
+    CHECK_FALSE(environment.contains(L"DWSO_OTHER"));
+    CHECK_FALSE(environment.contains(L"HTTP_PROXY"));
+    CHECK_FALSE(environment.contains(L"HTTPS_PROXY"));
+    CHECK(environment.at(L"NO_PROXY") == L"127.0.0.1");
+}
+
+TEST_CASE("The version names the program and the commit, and creates nothing") {
+    const Setup setup;
+    const testing::DwsoRun run = setup.run({L"--version"});
+    CHECK(run.code == 0u);
+    CHECK(run.output.starts_with("dwso 0.1.0 ("));
+    CHECK(run.output.ends_with(")\n"));
+    CHECK(run.errors.empty());
+    CHECK_FALSE(fs::exists(setup.config / "logs"));
+}
+
+TEST_CASE("The terminal interface and the window are said to be missing") {
+    const Setup setup;
+    const testing::DwsoRun tui = setup.run({L"--tui"});
+    CHECK(tui.code == 1u);
+    CHECK(tui.errors == "Error: the terminal interface is not available in this version yet; run dwso --headless\n");
+    const testing::DwsoRun window = setup.run({});
+    CHECK(window.code == 1u);
+    CHECK(window.errors == "Error: the window is not available in this version yet; run dwso --headless\n");
+}
+
+TEST_CASE("A script command says that scripts are not available") {
+    const Setup setup;
+    const testing::DwsoRun run = setup.run({L"script", L"list"});
+    CHECK(run.code == 1u);
+    CHECK(run.errors == "Error: scripts are not available in this version yet\n");
+}
+
+TEST_CASE("Arguments with Japanese and quotes arrive as they are typed") {
+    const Setup setup;
+    const testing::DwsoRun run = setup.run({L"help", L"ダウン \"ロード\"\\"});
+    CHECK(run.code == 2u);
+    CHECK(run.errors.contains("unrecognized subcommand 'ダウン \"ロード\"\\'"));
+}
+
+TEST_CASE("A start writes one line into the log, with the command and without its arguments") {
+    const Setup setup;
+    setup.run({L"config", L"get", L"download.user_agent"});
+    const std::vector<std::string> lines = setup.logLines();
+    REQUIRE(lines.size() == 1);
+    CHECK(lines.front().contains(R"x("level":"INFO","msg":"starting dwso 0.1.0 (config get)")x"));
+}
+
+TEST_CASE("With -v the log has the arguments without the credentials in them") {
+    const Setup setup;
+    setup.run({L"-v", L"add", L"https://user:SECRET@example.com/f?token=SECRET#SECRET", L"--header",
+               L"Cookie: sid=SECRET", L"--referrer", L"https://example.org/SECRET-PATH"});
+    const std::vector<std::string> lines = setup.logLines();
+    const auto traced = std::ranges::find_if(lines, [](const std::string& line) {
+        return line.contains(R"("level":"TRACE","msg":"CLI arguments: add )");
+    });
+    REQUIRE(traced != lines.end());
+    CHECK(traced->contains("url=https://example.com/f "));
+    CHECK(traced->contains("header=Cookie: <redacted>"));
+    CHECK(traced->contains("referrer=<redacted>"));
+    for (const std::string& line : lines) CHECK_FALSE(line.contains("SECRET"));
+}
+
+TEST_CASE("A logs directory that is a file gives a warning, and the program goes on") {
+    const Setup setup;
+    std::ofstream(setup.config / "logs") << "not a directory";
+    const testing::DwsoRun run = setup.run({L"script", L"list"});
+    CHECK(run.code == 1u);
+    CHECK(run.errors.starts_with("Warning: file logging is off: "));
+    // What the command says follows the warning.
+    CHECK(run.errors.ends_with("\nError: scripts are not available in this version yet\n"));
+}
+
+}  // namespace
+}  // namespace dwso

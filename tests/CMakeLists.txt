@@ -63,7 +63,12 @@ dwso_configure_target(dwso_cli_tests)
 catch_discover_tests(dwso_cli_tests)
 
 # What the tests of programs share.
-add_library(dwso_test_process STATIC support/bridge_process.cpp support/process.cpp support/pipe_server.cpp)
+add_library(dwso_test_process STATIC
+    support/bridge_process.cpp
+    support/dwso_process.cpp
+    support/process.cpp
+    support/pipe_server.cpp
+)
 target_include_directories(dwso_test_process PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
 target_compile_definitions(dwso_test_process PRIVATE "DWSO_TEST_BUILD_DIR=\"${CMAKE_BINARY_DIR}\"")
 target_link_libraries(dwso_test_process PUBLIC WIL::WIL PRIVATE dwso_model)
@@ -96,15 +101,16 @@ if(WIN32)
     target_link_libraries(dwso_record_arguments PRIVATE dwso_platform)
     dwso_configure_target(dwso_record_arguments)
 
-    add_executable(dwso_app_tests apps/bridge_test.cpp apps/launcher_test.cpp)
+    add_executable(dwso_app_tests apps/bridge_test.cpp apps/launcher_test.cpp apps/program_test.cpp)
     target_compile_definitions(dwso_app_tests
         PRIVATE
             "DWSO_BRIDGE=\"$<TARGET_FILE:dwso_bridge>\""
             "DWSO_LAUNCHER=\"$<TARGET_FILE:dwsow>\""
+            "DWSO_PROGRAM=\"$<TARGET_FILE:dwso>\""
             "DWSO_RECORD_ARGUMENTS=\"$<TARGET_FILE:dwso_record_arguments>\""
     )
     target_link_libraries(dwso_app_tests PRIVATE dwso_model dwso_test_process Catch2::Catch2WithMain)
-    add_dependencies(dwso_app_tests dwso_bridge dwsow dwso_record_arguments)
+    add_dependencies(dwso_app_tests dwso dwso_bridge dwsow dwso_record_arguments)
     dwso_configure_target(dwso_app_tests)
     catch_discover_tests(dwso_app_tests)
 endif()

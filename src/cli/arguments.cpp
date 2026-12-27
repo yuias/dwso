@@ -10,22 +10,28 @@
 #include <expected>
 #include <format>
 #include <functional>
+#include <iterator>
 #include <limits>
 #include <list>
 #include <optional>
 #include <string>
 #include <string_view>
 #include <system_error>
+#include <type_traits>
 #include <utility>
+#include <variant>
 #include <vector>
+
+#include "base/uuid.h"
+#include "cli/error.h"
+#include "engine/url.h"
+#include "git_hash.h"
+#include "model/header_rules.h"
 
 namespace dwso {
 namespace {
 
 using argparse::ArgumentParser;
-
-// The exit code of a usage error.
-constexpr int kUsageError = 2;
 
 // The command of a parser that has parsed, or what is wrong with its values.
 using Parsed = std::expected<Command, std::string>;
@@ -541,7 +547,7 @@ ParseExit helpOf(const Node& node) {
 }
 
 ParseExit usageError(const Node& node, std::string_view problem) {
-    return {.code = kUsageError,
+    return {.code = exit_code::kUsage,
             .error = std::format("error: {}\n\n{}\n\nFor more information, try '--help'.\n", problem,
                                  withFullPath(node, node.parser.usage()))};
 }
@@ -557,7 +563,135 @@ const Node& reached(const Node& root) {
     }
 }
 
+constexpr std::string_view kHidden = "<redacted>";
+
+// `Name: <redacted>`, or nothing of the text when its start is no header name.
+std::string loggedHeader(std::string_view header) {
+    const size_t colon = header.find(':');
+    if (colon == std::string_view::npos) return std::string(kHidden);
+    const std::string_view name = header.substr(0, colon);
+    if (!isHeaderName(name)) return std::string(kHidden);
+    return std::format("{}: {}", name, kHidden);
+}
+
+// The fields of a command as `name=value`. What is not named here is not logged, so that a new field stays out of the
+// log until it is known to hold no credential.
+template <class T>
+void appendFields(const T& command, std::string& line) {
+    const auto add = [&line](std::string_view name, std::string_view value) {
+        std::format_to(std::back_inserter(line), " {}={}", name, value);
+    };
+    const auto addGiven = [&add](std::string_view name, const std::optional<std::string>& value) {
+        if (value) add(name, *value);
+    };
+    const auto addFlag = [&line](std::string_view name, bool set) {
+        if (set) std::format_to(std::back_inserter(line), " {}", name);
+    };
+    const auto addId = [&add](std::string_view name, std::string_view value) {
+        // A URL typed in the place of an id could hold a password.
+        add(name, Uuid::parse(value) ? value : "<invalid id>");
+    };
+    // The `id` of a folder command is a key or a name of a folder.
+    constexpr bool kOfFolder = std::is_same_v<T, command::FolderShow> || std::is_same_v<T, command::FolderCreate> ||
+                               std::is_same_v<T, command::FolderConfig> || std::is_same_v<T, command::FolderDelete>;
+
+    if constexpr (requires { command.id; }) {
+        if constexpr (kOfFolder) {
+            add("folder", command.id);
+        } else {
+            addId("id", command.id);
+        }
+    }
+    if constexpr (requires { command.url; }) add("url", loggableUrl(command.url));
+    if constexpr (requires { command.file; }) add("file", command.file);
+    if constexpr (requires { command.name; }) add("name", command.name);
+    if constexpr (requires { command.event; }) add("event", command.event);
+    if constexpr (requires { command.key; }) add("key", std::string_view(command.key).substr(0, command.key.find('=')));
+    if constexpr (requires { command.value; }) add("value", kHidden);
+    if constexpr (requires { command.set; }) {
+        if constexpr (std::is_same_v<std::remove_cvref_t<decltype(command.set)>, std::string>) {
+            const size_t equals = command.set.find('=');
+            add("set", equals == std::string::npos ? std::string(kHidden)
+                                                   : std::format("{}={}", command.set.substr(0, equals), kHidden));
+        } else {
+            add("set", std::to_string(command.set));
+        }
+    }
+    if constexpr (requires { command.folder; }) addGiven("folder", command.folder);
+    if constexpr (requires { command.referrer; }) {
+        if (command.referrer) add("referrer", kHidden);
+    }
+    if constexpr (requires { command.headers; }) {
+        for (const std::string& header : command.headers) add("header", loggedHeader(header));
+    }
+    if constexpr (requires { command.remove_headers; }) {
+        // A name alone, also when a value was typed behind it.
+        for (const std::string& name : command.remove_headers) {
+            add("remove-header", isHeaderName(name) ? std::string_view(name) : kHidden);
+        }
+    }
+    if constexpr (requires { command.before; }) {
+        if (command.before) addId("before", *command.before);
+    }
+    if constexpr (requires { command.status; }) {
+        if constexpr (std::is_same_v<std::remove_cvref_t<decltype(command.status)>, std::string>) {
+            add("status", command.status);
+        } else {
+            addGiven("status", command.status);
+        }
+    }
+    if constexpr (requires { command.level; }) addGiven("level", command.level);
+    if constexpr (requires { command.lines; }) {
+        if (command.lines) add("lines", std::to_string(*command.lines));
+    }
+    if constexpr (requires { command.timeout; }) {
+        if (command.timeout) add("timeout", std::to_string(*command.timeout));
+    }
+    if constexpr (requires { command.count; }) add("count", std::to_string(command.count));
+    if constexpr (requires { command.path; }) add("path", command.path);
+    if constexpr (requires { command.input; }) add("input", command.input);
+    if constexpr (requires { command.output; }) add("output", command.output);
+    if constexpr (requires { command.default_folder; }) add("default-folder", command.default_folder);
+    if constexpr (requires { command.extension_ids; }) {
+        for (const std::string& id : command.extension_ids) add("extension-id", id);
+    }
+    if constexpr (requires { command.bridge_path; }) addGiven("bridge-path", command.bridge_path);
+
+    if constexpr (requires { command.immediate; }) addFlag("immediate", command.immediate);
+    if constexpr (requires { command.quiet; }) addFlag("quiet", command.quiet);
+    if constexpr (requires { command.json; }) addFlag("json", command.json);
+    if constexpr (requires { command.no_expand; }) addFlag("no-expand", command.no_expand);
+    if constexpr (requires { command.show_secrets; }) addFlag("show-secrets", command.show_secrets);
+    if constexpr (requires { command.wait; }) addFlag("wait", command.wait);
+    if constexpr (requires { command.clear_referrer; }) addFlag("clear-referrer", command.clear_referrer);
+    if constexpr (requires { command.to_top; }) addFlag("to-top", command.to_top);
+    if constexpr (requires { command.to_bottom; }) addFlag("to-bottom", command.to_bottom);
+    if constexpr (requires { command.today; }) addFlag("today", command.today);
+    if constexpr (requires { command.follow; }) addFlag("follow", command.follow);
+    if constexpr (requires { command.enabled_only; }) addFlag("enabled-only", command.enabled_only);
+    if constexpr (requires { command.auto_start; }) addFlag("auto-start", command.auto_start);
+}
+
 }  // namespace
+
+std::string_view programVersion() { return DWSO_VERSION; }
+
+std::string_view commandName(const Arguments& arguments) {
+    if (arguments.command) {
+        return std::visit([](const auto& command) { return command.kName; }, *arguments.command);
+    }
+    if (arguments.global.headless) return "headless";
+    return arguments.global.tui ? "tui" : "window";
+}
+
+std::string loggedArguments(const Arguments& arguments) {
+    std::string line(commandName(arguments));
+    if (arguments.global.config) std::format_to(std::back_inserter(line), " config={}", *arguments.global.config);
+    if (arguments.command) {
+        std::visit([&line](const auto& command) { appendFields(command, line); }, *arguments.command);
+    }
+    return line;
+}
 
 std::expected<Arguments, ParseExit> parseArguments(std::vector<std::string> arguments) {
     arguments.insert(arguments.begin(), "dwso");  // argparse takes the first for the program
@@ -567,7 +701,8 @@ std::expected<Arguments, ParseExit> parseArguments(std::vector<std::string> argu
     } catch (const HelpWanted& wanted) {
         return std::unexpected(helpOf(*wanted.node));
     } catch (const VersionWanted&) {
-        return std::unexpected(ParseExit{.code = 0, .output = std::format("dwso {}\n", DWSO_VERSION)});
+        return std::unexpected(
+                ParseExit{.code = 0, .output = std::format("dwso {} ({})\n", DWSO_VERSION, DWSO_GIT_HASH)});
     } catch (const std::exception& error) {
         std::string problem = error.what();
         // What follows `=` in an unknown option can be a credential, as in a misspelt `--header=...`.

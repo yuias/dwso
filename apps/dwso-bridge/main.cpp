@@ -146,14 +146,7 @@ Answer answerTo(std::string_view payload, const std::expected<std::string, std::
 std::expected<std::string, std::string> findDefaultPipe() {
     const auto dir = resolveConfigDir(processConfigDirLookup());
     if (!dir) return std::unexpected(dir.error().message);
-    std::optional<std::string> override_name;
-    if (const auto value = environmentVariable(L"DWSO_PIPE")) {
-        // A value that is not Unicode counts as none.
-        const std::u16string wide(value->begin(), value->end());
-        std::string text = toUtf8(wide);
-        if (toUtf16(text) == wide) override_name = std::move(text);
-    }
-    auto name = pipeName(*dir, override_name);
+    auto name = pipeName(*dir, pipeOverride());
     if (!name) return std::unexpected(name.error().message);
     return std::move(*name);
 }

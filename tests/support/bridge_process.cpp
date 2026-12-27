@@ -20,7 +20,6 @@
 #include "support/temp_dir.h"
 
 namespace dwso::testing {
-namespace {
 
 bool isVariableOfDwso(const std::wstring& name) {
     return name.size() >= 5 && CompareStringOrdinal(name.c_str(), 5, L"DWSO_", 5, TRUE) == CSTR_EQUAL;
@@ -36,8 +35,6 @@ bool isBelow(const std::filesystem::path& path, const std::filesystem::path& dir
     return text.size() > start.size() && text[start.size()] == L'\\' &&
            CompareStringOrdinal(text.c_str(), length, start.c_str(), length, TRUE) == CSTR_EQUAL;
 }
-
-}  // namespace
 
 std::filesystem::path bridgeWorkRoot() {
     std::filesystem::path root(u8"" DWSO_TEST_BUILD_DIR);
