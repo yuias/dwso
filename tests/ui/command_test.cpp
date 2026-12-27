@@ -255,11 +255,6 @@ TEST_CASE("Clear history needs an entry") {
     CHECK_FALSE(c.can(ClearHistory));
 }
 
-TEST_CASE("New folder is off") {
-    Commands c;
-    CHECK_FALSE(c.can(NewFolder));
-}
-
 TEST_CASE("Add needs a folder that the downloads can go to") {
     Commands c;
     CHECK(c.can(AddDialog));

@@ -42,6 +42,8 @@ public:
 
     // What the box of a number shows: what was typed, else the value.
     std::string text(const Number& number) const;
+    // Whether the box holds what was typed into it, which also a text that is no number does.
+    bool typed(const Number& number) const { return typed_.contains(number); }
     // A number that the text says goes into the settings. The text is kept, so that it is not rewritten while it is
     // typed.
     void type(const Number& number, std::string text);

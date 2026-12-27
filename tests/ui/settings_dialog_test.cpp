@@ -107,7 +107,7 @@ TEST_CASE("OK with a box that holds no number shows that box and sends nothing")
     f.ok();
     CHECK(f.applied().empty());
     CHECK(f.find("tab", "1")->selected);
-    CHECK(f.shows("Invalid number: 'x'. Enter a whole number."));
+    CHECK(f.shows("Enter a whole number from 1."));
     CHECK(f.window.focusedField() == f.find("setting", "max-concurrent")->field);
 }
 

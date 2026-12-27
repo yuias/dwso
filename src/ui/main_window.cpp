@@ -71,7 +71,18 @@ void MainWindow::onEvent(const UiEvent& event) {
         }
         followList();
         if (const auto* read = std::get_if<ui_event::SettingsRead>(&event)) {
-            if (std::exchange(settings_wanted_, false) && dialogs_.empty()) openSettings(*read);
+            if (std::exchange(settings_wanted_, false) && dialogs_.empty()) {
+                openSettings(read->config, read->script_files);
+            }
+        } else if (const auto* created = std::get_if<ui_event::FolderCreated>(&event)) {
+            // Another dialog that is open is not replaced.
+            if (std::exchange(folder_wanted_, false) && dialogs_.empty()) {
+                openSettings(created->config, created->script_files);
+                if (settings_ != nullptr) {
+                    DialogContext context = dialogContext();
+                    settings_->onEvent(event, context);
+                }
+            }
         }
     }
     host_.requestRedraw();
@@ -85,10 +96,10 @@ void MainWindow::showNotice(Notice notice) {
     }
 }
 
-void MainWindow::openSettings(const ui_event::SettingsRead& read) {
+void MainWindow::openSettings(const Config& config, const std::vector<std::string>& script_files) {
     if (!snapshot_) return;
     // The fonts are read once for the dialog.
-    auto dialog = std::make_unique<SettingsDialog>(host_, read.config, host_.textSystem().families());
+    auto dialog = std::make_unique<SettingsDialog>(host_, config, host_.textSystem().families(), script_files);
     SettingsDialog* const opened = dialog.get();
     pushDialog(std::move(dialog));
     settings_ = opened;
@@ -493,6 +504,11 @@ void MainWindow::openDialog(Command command, std::optional<std::string> folder) 
             settings_wanted_ = true;
             host_.send(intent::OpenSettings{});
             break;
+        case Command::NewFolder:
+            // The settings open on the folder when the core has made it.
+            folder_wanted_ = true;
+            host_.send(intent::CreateFolder{});
+            break;
         case Command::Shortcuts: pushDialog(std::make_unique<ShortcutsDialog>()); break;
         case Command::About: pushDialog(std::make_unique<AboutDialog>(program_)); break;
         case Command::Delete: {
@@ -606,16 +622,30 @@ void MainWindow::revealDialogFocus() {
     if (element == nullptr || !element->scroll_area) return;
     const auto area = std::ranges::find(topScrolls(), *element->scroll_area, &ScrollArea::id);
     if (area == topScrolls().end()) return;
-    float move = 0;
-    const float below = element->whole.y + element->whole.height - (area->view.y + area->view.height);
-    const float above = element->whole.y - area->view.y;
-    // The top counts where the element is higher than the view.
-    if (below > 0) move = std::min(below, above);
-    if (above < 0) move = above;
-    if (move == 0) return;
-    area->state->y += move;
-    clampScroll(*area);
-    host_.requestRedraw();
+    Rect wanted = element->whole;
+    const auto bring = [this, &wanted](const ScrollArea& into) {
+        float move = 0;
+        const float below = wanted.y + wanted.height - (into.view.y + into.view.height);
+        const float above = wanted.y - into.view.y;
+        // The top counts where the element is higher than the view.
+        if (below > 0) move = std::min(below, above);
+        if (above < 0) move = above;
+        if (move == 0) return;
+        const float before = into.state->y;
+        into.state->y += move;
+        clampScroll(into);
+        wanted.y -= into.state->y - before;
+        host_.requestRedraw();
+    };
+    bring(*area);
+    // Also into the areas around that one, which were registered before it: a list that scrolls inside a form that
+    // does.
+    for (auto outer = area; outer != topScrolls().begin();) {
+        --outer;
+        const bool around =
+                outer->view.x <= area->view.x && outer->view.x + outer->view.width >= area->view.x + area->view.width;
+        if (around) bring(*outer);
+    }
 }
 
 void MainWindow::clickDialog(const ElementId& id) {
@@ -631,8 +661,10 @@ void MainWindow::clickDialog(const ElementId& id) {
     } else {
         dialogs_[top].dialog->click(id, context);
     }
+    std::unique_ptr<Dialog> asked = dialogs_[top].dialog->takeDialog();
     if (after == After::Close) closeDialogs(top);
     followList();
+    if (asked) pushDialog(std::move(asked));
     host_.requestRedraw();
 }
 

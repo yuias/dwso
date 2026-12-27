@@ -41,13 +41,11 @@ TEST_CASE("The buttons and the limit are where the mock has them") {
     CHECK(f.rectOf("limit") == Rect{516, 50, 56, 28});
 }
 
-TEST_CASE("The buttons of what is not there yet are shown and off") {
+TEST_CASE("A button of what cannot run is shown and off") {
     WindowFixture f(mockSnapshot());
-    for (const char* const name : {"gui-cmd-new-folder", "gui-cmd-delete"}) {
-        const Element* const element = f.find("tool", name);
-        REQUIRE(element != nullptr);
-        CHECK_FALSE(element->enabled);
-    }
+    const Element* const element = f.find("tool", "gui-cmd-delete");
+    REQUIRE(element != nullptr);
+    CHECK_FALSE(element->enabled);
 }
 
 TEST_CASE("A click on a button runs its command") {

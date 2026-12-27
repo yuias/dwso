@@ -27,6 +27,7 @@ add_library(dwso_ui STATIC
     scroll.cpp
     selection.cpp
     settings/draft.cpp
+    settings/folders.cpp
     settings/form.cpp
     settings/settings_dialog.cpp
     text_cache.cpp

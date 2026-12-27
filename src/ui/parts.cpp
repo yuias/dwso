@@ -164,7 +164,7 @@ void field(Frame& frame, ElementId id, const Rect& rect, TextField& text_field, 
 }
 
 void select(Frame& frame, ElementId id, const Rect& rect, std::string_view value, std::string_view name, bool open,
-            bool enabled, bool invalid) {
+            bool enabled, bool invalid, bool muted) {
     const tokens::Palette& p = frame.look.palette;
     const tokens::Sizes& sizes = frame.look.sizes;
     const bool pressed = enabled && (open || frame.pressed(id));
@@ -178,7 +178,10 @@ void select(Frame& frame, ElementId id, const Rect& rect, std::string_view value
     frame.canvas.strokeRect(rect, border, sizes.hairline, sizes.radius_md);
     const float inset = sizes.hairline + sizes.space_3;
     const float chevron = rect.x + rect.width - inset - sizes.icon_size;
-    text(frame, value, frame.look.body, enabled ? p.text : p.faint,
+    text(frame, value, frame.look.body,
+         !enabled ? p.faint
+         : muted  ? p.muted
+                  : p.text,
          {.x = rect.x + inset, .y = rect.y, .width = chevron - sizes.space_3 - rect.x - inset, .height = rect.height});
     icon(frame, IconName::ChevronDown, {.x = chevron + sizes.icon_size / 2, .y = rect.y + rect.height / 2},
          enabled ? p.muted : p.faint);

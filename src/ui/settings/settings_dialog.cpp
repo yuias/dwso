@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cmath>
 #include <initializer_list>
+#include <memory>
 
 #include "base/lowercase.h"
 #include "contract/intent.h"
@@ -37,16 +38,15 @@ constexpr std::array<std::string_view, 2> kDrawingValues = {"software", "gpu"};
 constexpr std::array<std::string_view, 2> kLanguageValues = {"en", "ja"};
 constexpr std::array<std::string_view, 2> kLanguageNames = {"English", "日本語"};
 
-ElementId settingId(std::string_view name) { return {.kind = "setting", .key = std::string(name)}; }
 ElementId tabId(Tab tab) { return {.kind = "tab", .key = std::to_string(static_cast<int>(tab))}; }
 
 }  // namespace
 
-const SettingsDialog::Info& SettingsDialog::info(Setting setting) {
+std::span<const SettingsDialog::Info> SettingsDialog::infos() {
     using enum Setting;
     using enum Control;
-    // In the order of the enumerators, which is that of the rows.
-    static constexpr std::array<Info, 18> kRows = {{
+    // In the order of the enumerators.
+    static constexpr std::array<Info, static_cast<size_t>(LogFontSize) + 1> kRows = {{
             {Language, Tab::General, Select, "language", "settings-app-language"},
             {SkipPreview, Tab::General, Check, "skip-preview", "settings-app-skip-download-preview"},
             {OnClose, Tab::General, Select, "on-close", "gui-on-close"},
@@ -58,6 +58,19 @@ const SettingsDialog::Info& SettingsDialog::info(Setting setting) {
             {UserAgent, Tab::Downloads, Text, "user-agent", "settings-app-user-agent"},
             {ReferrerPolicy, Tab::Downloads, Select, "referrer-policy", "settings-app-referrer-policy"},
             {ReferrerCustom, Tab::Downloads, Text, "referrer-custom", "settings-app-referrer-policy"},
+            {ScriptsEnabled, Tab::Scripts, Check, "scripts-enabled", "settings-app-scripts-enabled"},
+            {FolderName, Tab::Folders, Text, "folder-name", "settings-folder-name"},
+            {FolderPath, Tab::Folders, Text, "folder-path", "settings-folder-save-path"},
+            {FolderAutoDate, Tab::Folders, Check, "folder-auto-date", "settings-folder-auto-date"},
+            {FolderAutoStart, Tab::Folders, Check, "folder-auto-start", "settings-folder-auto-start"},
+            {FolderPreventDuplicate, Tab::Folders, Check, "folder-prevent-duplicate",
+             "settings-folder-prevent-duplicate-url"},
+            {FolderScripts, Tab::Folders, Select, "folder-scripts", "settings-folder-scripts"},
+            {FolderLimit, Tab::Folders, Number, "folder-limit", "settings-folder-max-concurrent"},
+            {FolderAgent, Tab::Folders, Text, "folder-agent", "settings-folder-user-agent"},
+            {FolderReferrer, Tab::Folders, Select, "folder-referrer", "settings-folder-referrer-policy"},
+            {FolderReferrerCustom, Tab::Folders, Text, "folder-referrer-custom", "settings-folder-referrer-policy"},
+            {FolderHeaders, Tab::Folders, ReadOnly, "folder-headers", "settings-folder-headers"},
             {Theme, Tab::Appearance, Select, "theme", "gui-theme"},
             {Density, Tab::Appearance, Select, "density", "gui-density"},
             {Drawing, Tab::Appearance, Select, "drawing", "gui-drawing"},
@@ -66,47 +79,109 @@ const SettingsDialog::Info& SettingsDialog::info(Setting setting) {
             {LogFont, Tab::Appearance, Select, "log-font", "gui-log-font"},
             {LogFontSize, Tab::Appearance, Number, "log-font-size", "gui-log-font-size"},
     }};
-    return kRows.at(static_cast<size_t>(setting));
+    return kRows;
 }
 
-std::optional<Number> SettingsDialog::numberOf(Setting setting) {
+const SettingsDialog::Info& SettingsDialog::info(Setting setting) { return infos()[static_cast<size_t>(setting)]; }
+
+ElementId SettingsDialog::elementId(const Cell& cell) {
+    const Info& row = info(cell.setting);
+    // With the key of the folder, so that the focus does not pass to the same row of another folder.
+    if (row.tab == Tab::Folders) return {.kind = row.name, .key = cell.folder};
+    return {.kind = "setting", .key = std::string(row.name)};
+}
+
+std::optional<SettingsDialog::Cell> SettingsDialog::cellOf(const ElementId& id) {
+    for (const Info& row : infos()) {
+        if (row.tab == Tab::Folders) {
+            if (id.kind == row.name) return Cell{.setting = row.setting, .folder = id.key};
+        } else if (id.kind == "setting" && id.key == row.name) {
+            return Cell{.setting = row.setting};
+        }
+    }
+    return std::nullopt;
+}
+
+std::optional<Number> SettingsDialog::numberOf(const Cell& cell) {
     using Kind = Number::Kind;
-    switch (setting) {
+    switch (cell.setting) {
         case Setting::MaxConcurrent: return Number{.kind = Kind::MaxConcurrent};
         case Setting::MaxPerFolder: return Number{.kind = Kind::MaxPerFolder};
         case Setting::MaxFolders: return Number{.kind = Kind::MaxFolders};
         case Setting::RetryCount: return Number{.kind = Kind::RetryCount};
         case Setting::FontSize: return Number{.kind = Kind::FontSize};
         case Setting::LogFontSize: return Number{.kind = Kind::LogFontSize};
+        case Setting::FolderLimit: return Number{.kind = Kind::FolderLimit, .folder = cell.folder};
         default: return std::nullopt;
     }
 }
 
-std::optional<SettingsDialog::Setting> SettingsDialog::settingOf(const ElementId& id) {
-    if (id.kind != "setting") return std::nullopt;
-    for (int i = 0; i <= static_cast<int>(Setting::LogFontSize); ++i) {
-        if (info(static_cast<Setting>(i)).name == id.key) return static_cast<Setting>(i);
+SettingsDialog::Cell SettingsDialog::cellOf(const Number& number) {
+    using Kind = Number::Kind;
+    switch (number.kind) {
+        case Kind::MaxConcurrent: return {.setting = Setting::MaxConcurrent};
+        case Kind::MaxPerFolder: return {.setting = Setting::MaxPerFolder};
+        case Kind::MaxFolders: return {.setting = Setting::MaxFolders};
+        case Kind::RetryCount: return {.setting = Setting::RetryCount};
+        case Kind::FontSize: return {.setting = Setting::FontSize};
+        case Kind::LogFontSize: return {.setting = Setting::LogFontSize};
+        case Kind::FolderLimit: return {.setting = Setting::FolderLimit, .folder = number.folder};
+    }
+    return {};
+}
+
+std::optional<SettingsDialog::Cell> SettingsDialog::cellOf(const SettingsTarget& target) const {
+    if (const auto* app = std::get_if<AppSettingsField>(&target)) {
+        switch (*app) {
+            case AppSettingsField::Language: return Cell{.setting = Setting::Language};
+            case AppSettingsField::SkipDownloadPreview: return Cell{.setting = Setting::SkipPreview};
+            case AppSettingsField::UserAgent: return Cell{.setting = Setting::UserAgent};
+            case AppSettingsField::ReferrerPolicy: return Cell{.setting = Setting::ReferrerPolicy};
+            case AppSettingsField::RetryCount: return Cell{.setting = Setting::RetryCount};
+            case AppSettingsField::MaxConcurrent: return Cell{.setting = Setting::MaxConcurrent};
+            case AppSettingsField::MaxConcurrentPerFolder: return Cell{.setting = Setting::MaxPerFolder};
+            case AppSettingsField::MaxActiveFolders: return Cell{.setting = Setting::MaxFolders};
+            case AppSettingsField::ScriptsEnabled: return Cell{.setting = Setting::ScriptsEnabled};
+            case AppSettingsField::DefaultDirectory: return Cell{.setting = Setting::DefaultDirectory};
+        }
+    }
+    const auto* of_folder = std::get_if<FolderSettingsTarget>(&target);
+    if (of_folder == nullptr || folder(of_folder->folder) == nullptr) return std::nullopt;
+    const auto at = [of_folder](Setting setting) { return Cell{.setting = setting, .folder = of_folder->folder}; };
+    switch (of_folder->field) {
+        case FolderSettingsField::Name: return at(Setting::FolderName);
+        case FolderSettingsField::SavePath: return at(Setting::FolderPath);
+        case FolderSettingsField::AutoDate: return at(Setting::FolderAutoDate);
+        case FolderSettingsField::AutoStart: return at(Setting::FolderAutoStart);
+        case FolderSettingsField::PreventDuplicateUrl: return at(Setting::FolderPreventDuplicate);
+        case FolderSettingsField::Scripts: return at(Setting::FolderScripts);
+        case FolderSettingsField::MaxConcurrent: return at(Setting::FolderLimit);
+        case FolderSettingsField::UserAgent: return at(Setting::FolderAgent);
+        case FolderSettingsField::ReferrerPolicy: return at(Setting::FolderReferrer);
+        case FolderSettingsField::Headers: return at(Setting::FolderHeaders);
     }
     return std::nullopt;
 }
 
-SettingsDialog::SettingsDialog(FieldHost& host, Config config, std::vector<std::string> families)
-    : host_(host), draft_(std::move(config)), families_(std::move(families)) {}
+SettingsDialog::SettingsDialog(FieldHost& host, Config config, std::vector<std::string> families,
+                               std::vector<std::string> script_files)
+    : host_(host), draft_(std::move(config)), families_(std::move(families)), script_files_(std::move(script_files)) {}
 
 void SettingsDialog::setStyle(const Look& look) {
     style_ = look.body;
-    for (auto& [setting, input] : fields_) input.setStyle(style_);
+    for (auto& [cell, input] : fields_) input.setStyle(style_);
 }
 
 void SettingsDialog::notice(Notice shown) { notice_ = std::pair(std::move(shown), draft_.revision()); }
 
 std::optional<SelectList> SettingsDialog::list() {
     if (!list_) return std::nullopt;
-    return SelectList{.panel = &list_->panel, .anchor = settingId(info(list_->setting).name)};
+    return SelectList{.panel = &list_->panel, .anchor = elementId(list_->cell)};
 }
 
-SettingsDialog::Choices SettingsDialog::choices(Setting setting, const Translator& t) const {
+SettingsDialog::Choices SettingsDialog::choices(const Cell& cell, const Translator& t) const {
     const Config& config = draft_.config();
+    const Setting setting = cell.setting;
     Choices found;
     const auto texts = [&](std::initializer_list<std::string_view> ids) {
         for (const std::string_view id : ids) found.labels.push_back(t.text(id));
@@ -126,6 +201,17 @@ SettingsDialog::Choices SettingsDialog::choices(Setting setting, const Translato
             texts({"settings-referrer-none", "settings-referrer-same-as-url", "settings-referrer-url-path",
                    "settings-referrer-url-origin", "settings-referrer-custom"});
             found.selected = static_cast<size_t>(std::ranges::find(kPolicies, config.download.referrer.policy) -
+                                                 kPolicies.begin());
+            break;
+        case Setting::FolderScripts:
+            // In the order of the values that folderScripts() gives.
+            texts({"gui-inherited", "settings-value-enabled", "settings-value-disabled"});
+            found.selected = folderScripts(cell.folder);
+            break;
+        case Setting::FolderReferrer:
+            texts({"settings-referrer-none", "settings-referrer-same-as-url", "settings-referrer-url-path",
+                   "settings-referrer-url-origin", "settings-referrer-custom"});
+            found.selected = static_cast<size_t>(std::ranges::find(kPolicies, folderReferrer(cell.folder).policy) -
                                                  kPolicies.begin());
             break;
         case Setting::Theme:
@@ -160,24 +246,40 @@ SettingsDialog::Choices SettingsDialog::choices(Setting setting, const Translato
     return found;
 }
 
-std::string SettingsDialog::shownValue(Setting setting, const Translator& t) const {
+std::string SettingsDialog::shownValue(const Cell& cell, const Translator& t) const {
     const Gui& gui = draft_.config().gui;
     // The fonts are not listed for every frame.
-    if (setting == Setting::Font) return gui.font_family.empty() ? t.text("gui-font-default") : gui.font_family;
-    if (setting == Setting::LogFont) {
+    if (cell.setting == Setting::Font) return gui.font_family.empty() ? t.text("gui-font-default") : gui.font_family;
+    if (cell.setting == Setting::LogFont) {
         return gui.log_font_family.empty() ? std::string(kLogFontDefault) : gui.log_font_family;
     }
-    Choices found = choices(setting, t);
+    Choices found = choices(cell, t);
     if (found.selected) return std::move(found.labels.at(*found.selected));
     // Only the language can be none of its choices.
     return draft_.config().general.language;
 }
 
-void SettingsDialog::choose(Setting setting, size_t index) {
-    switch (setting) {
+void SettingsDialog::choose(const Cell& cell, size_t index) {
+    switch (cell.setting) {
         case Setting::Language: draft_.edit().general.language = kLanguageValues.at(index); break;
         case Setting::OnClose: draft_.edit().gui.on_close = kOnCloseValues.at(index); break;
         case Setting::ReferrerPolicy: draft_.edit().download.referrer.policy = kPolicies.at(index); break;
+        case Setting::FolderScripts:
+            editFolder(cell.folder, [index](Folder& edited) {
+                if (index == 0) {
+                    // Everything is that of the application, the files too: their list is hidden.
+                    edited.scripts_enabled.reset();
+                    edited.script_files.reset();
+                } else {
+                    edited.scripts_enabled = index == 1;
+                }
+            });
+            break;
+        case Setting::FolderReferrer: {
+            const Referrer chosen{.policy = kPolicies.at(index), .custom = folderReferrer(cell.folder).custom};
+            editFolder(cell.folder, [&chosen](Folder& edited) { edited.referrer = chosen; });
+            break;
+        }
         case Setting::Theme: draft_.edit().gui.theme = kThemeValues.at(index); break;
         case Setting::Density: draft_.edit().gui.density = kDensityValues.at(index); break;
         case Setting::Drawing: draft_.edit().gui.drawing = kDrawingValues.at(index); break;
@@ -185,16 +287,16 @@ void SettingsDialog::choose(Setting setting, size_t index) {
         case Setting::LogFont: {
             const std::string family = index == 0 ? std::string() : list_->panel.lines.at(index).label;
             Gui& gui = draft_.edit().gui;
-            (setting == Setting::Font ? gui.font_family : gui.log_font_family) = family;
+            (cell.setting == Setting::Font ? gui.font_family : gui.log_font_family) = family;
             break;
         }
         default: break;
     }
 }
 
-void SettingsDialog::open(Setting setting, const Translator& t, bool keyboard) {
-    const Choices found = choices(setting, t);
-    OpenList opened{.setting = setting, .panel = {}};
+void SettingsDialog::open(const Cell& cell, const Translator& t, bool keyboard) {
+    const Choices found = choices(cell, t);
+    OpenList opened{.cell = cell, .panel = {}};
     for (size_t i = 0; i < found.labels.size(); ++i) {
         opened.panel.lines.push_back({.label = found.labels[i], .mark = found.selected == i});
     }
@@ -203,6 +305,36 @@ void SettingsDialog::open(Setting setting, const Translator& t, bool keyboard) {
     opened.panel.reveal = true;
     list_ = std::move(opened);
     prefix_.clear();
+}
+
+bool SettingsDialog::checked(const Cell& cell) const {
+    const Config& config = draft_.config();
+    if (cell.setting == Setting::SkipPreview) return config.general.skip_download_preview;
+    if (cell.setting == Setting::ScriptsEnabled) return config.scripts.enabled;
+    const Folder* const shown = folder(cell.folder);
+    if (shown == nullptr) return false;
+    if (cell.setting == Setting::FolderAutoDate) return shown->auto_date_directory;
+    if (cell.setting == Setting::FolderAutoStart) return shown->auto_start_downloads;
+    return shown->prevent_duplicate_url;
+}
+
+void SettingsDialog::toggle(const Cell& cell) {
+    const bool on = !checked(cell);
+    if (cell.setting == Setting::SkipPreview) {
+        draft_.edit().general.skip_download_preview = on;
+    } else if (cell.setting == Setting::ScriptsEnabled) {
+        draft_.edit().scripts.enabled = on;
+    } else {
+        editFolder(cell.folder, [&cell, on](Folder& edited) {
+            if (cell.setting == Setting::FolderAutoDate) {
+                edited.auto_date_directory = on;
+            } else if (cell.setting == Setting::FolderAutoStart) {
+                edited.auto_start_downloads = on;
+            } else {
+                edited.prevent_duplicate_url = on;
+            }
+        });
+    }
 }
 
 bool SettingsDialog::keyInList(const KeyEvent& event) {
@@ -226,7 +358,7 @@ bool SettingsDialog::keyInList(const KeyEvent& event) {
         }
         case Key::Enter:
             if (event.repeat) return true;
-            if (panel.highlight) choose(list_->setting, *panel.highlight);
+            if (panel.highlight) choose(list_->cell, *panel.highlight);
             list_.reset();
             return true;
         case Key::Escape:
@@ -240,15 +372,24 @@ bool SettingsDialog::keyInList(const KeyEvent& event) {
 bool SettingsDialog::key(const KeyEvent& event, const std::optional<ElementId>& focus, DialogContext& context) {
     if (list_) return keyInList(event);
     if (event.alt || event.ctrl || event.shift || !focus) return false;
+    if (focus->kind == "folder-list" && (event.key == Key::Up || event.key == Key::Down)) {
+        const std::vector<std::string> ids = folderIds();
+        const auto at = std::ranges::find(ids, folder_);
+        if (at == ids.end()) return true;
+        if (event.key == Key::Up && at != ids.begin()) folder_ = *(at - 1);
+        if (event.key == Key::Down && at + 1 != ids.end()) folder_ = *(at + 1);
+        reveal_folder_ = true;
+        return true;
+    }
     if (focus->kind == "tab" && (event.key == Key::Left || event.key == Key::Right)) {
         const size_t step = event.key == Key::Right ? 1 : kTabCount - 1;
         selectTab(static_cast<Tab>((static_cast<size_t>(tab_) + step) % kTabCount));
         wanted_ = tabId(tab_);
         return true;
     }
-    const std::optional<Setting> setting = settingOf(*focus);
-    if (event.key == Key::Down && setting && info(*setting).control == Control::Select && !pending_) {
-        open(*setting, *context.snapshot.translator, true);
+    const std::optional<Cell> cell = cellOf(*focus);
+    if (event.key == Key::Down && cell && info(cell->setting).control == Control::Select && !pending_) {
+        open(*cell, *context.snapshot.translator, true);
         return true;
     }
     return false;
@@ -274,7 +415,7 @@ void SettingsDialog::typed(std::string_view text, DialogContext& context) {
 void SettingsDialog::click(const ElementId& id, DialogContext& context) {
     if (list_) {
         // The scroll bar of the list is used without closing it.
-        if (id.kind == "option") choose(list_->setting, static_cast<size_t>(std::stoul(id.key)));
+        if (id.kind == "option") choose(list_->cell, static_cast<size_t>(std::stoul(id.key)));
         if (id.kind == "option" || id.kind == "beside") list_.reset();
         return;
     }
@@ -283,22 +424,32 @@ void SettingsDialog::click(const ElementId& id, DialogContext& context) {
         wanted_ = id;
         return;
     }
-    const std::optional<Setting> setting = settingOf(id);
-    if (!setting || pending_) return;
-    if (info(*setting).control == Control::Check) {
-        bool& checked = draft_.edit().general.skip_download_preview;
-        checked = !checked;
-    } else if (info(*setting).control == Control::Select) {
-        open(*setting, *context.snapshot.translator, false);
+    if (id.kind == "folder-row") {
+        folder_ = id.key;
+        // The list is the control, which Up and Down then move in.
+        wanted_ = ElementId{.kind = "folder-list"};
+        return;
+    }
+    if (pending_ || clickOther(id, context)) return;
+    const std::optional<Cell> cell = cellOf(id);
+    if (!cell) return;
+    if (info(cell->setting).control == Control::Check) {
+        toggle(*cell);
+    } else if (info(cell->setting).control == Control::Select) {
+        open(*cell, *context.snapshot.translator, false);
     }
 }
 
 void SettingsDialog::selectTab(Tab tab) { tab_ = tab; }
 
-void SettingsDialog::show(Setting setting) {
-    tab_ = info(setting).tab;
-    wanted_ = settingId(info(setting).name);
-    reveal_ = setting;
+void SettingsDialog::show(const Cell& cell) {
+    tab_ = info(cell.setting).tab;
+    if (ofFolder(cell.setting)) {
+        folder_ = cell.folder;
+        reveal_folder_ = true;
+    }
+    wanted_ = elementId(cell);
+    reveal_ = cell;
 }
 
 After SettingsDialog::press(size_t button, DialogContext& context) {
@@ -311,11 +462,8 @@ After SettingsDialog::press(size_t button, DialogContext& context) {
     }
     if (button != kOkButton || pending_) return After::Stay;
     if (const std::optional<Number> wrong = draft_.firstWrong()) {
-        problem_ = Problem{.cause = *wrong, .revision = draft_.revision()};
-        for (int i = 0; i <= static_cast<int>(Setting::LogFontSize); ++i) {
-            if (numberOf(static_cast<Setting>(i)) == *wrong) problem_->row = static_cast<Setting>(i);
-        }
-        if (problem_->row) show(*problem_->row);
+        problem_ = Problem{.row = cellOf(*wrong), .cause = *wrong, .revision = draft_.revision()};
+        show(*problem_->row);
         return After::Stay;
     }
     if (!draft_.changed()) return After::Close;
@@ -323,8 +471,9 @@ After SettingsDialog::press(size_t button, DialogContext& context) {
     const Drawing drawing = draft_.config().gui.drawingChoice();
     if (drawing == Drawing::Gpu && drawing != draft_.original().gui.drawingChoice()) {
         if (const auto usable = context.host.checkDrawing(drawing); !usable) {
-            problem_ = Problem{.row = Setting::Drawing, .cause = usable.error(), .revision = draft_.revision()};
-            show(Setting::Drawing);
+            problem_ = Problem{
+                    .row = Cell{.setting = Setting::Drawing}, .cause = usable.error(), .revision = draft_.revision()};
+            show(*problem_->row);
             return After::Stay;
         }
     }
@@ -332,7 +481,7 @@ After SettingsDialog::press(size_t button, DialogContext& context) {
     notice_.reset();
     pending_ = ++context.requests;
     // At once, so that nothing is typed into the draft between this and the next frame.
-    for (auto& [setting, input] : fields_) input.setEnabled(false);
+    for (auto& [cell, input] : fields_) input.setEnabled(false);
     context.host.send(
             intent::ApplySettings{.request = *pending_, .original = draft_.original(), .draft = draft_.config()});
     return After::Stay;
@@ -343,80 +492,111 @@ After SettingsDialog::onEvent(const UiEvent& event, DialogContext& /*context*/) 
         answer != nullptr && pending_ == answer->request) {
         pending_.reset();
         if (!answer->refusal) return After::Close;
-        for (auto& [setting, input] : fields_) input.setEnabled(true);
         problem_ = Problem{.cause = answer->refusal->refusal, .revision = draft_.revision()};
-        if (const std::optional<SettingsTarget>& target = answer->refusal->target) {
-            if (const auto* app = std::get_if<AppSettingsField>(&*target)) {
-                switch (*app) {
-                    case AppSettingsField::Language: problem_->row = Setting::Language; break;
-                    case AppSettingsField::SkipDownloadPreview: problem_->row = Setting::SkipPreview; break;
-                    case AppSettingsField::UserAgent: problem_->row = Setting::UserAgent; break;
-                    case AppSettingsField::ReferrerPolicy: problem_->row = Setting::ReferrerPolicy; break;
-                    case AppSettingsField::RetryCount: problem_->row = Setting::RetryCount; break;
-                    case AppSettingsField::MaxConcurrent: problem_->row = Setting::MaxConcurrent; break;
-                    case AppSettingsField::MaxConcurrentPerFolder: problem_->row = Setting::MaxPerFolder; break;
-                    case AppSettingsField::MaxActiveFolders: problem_->row = Setting::MaxFolders; break;
-                    case AppSettingsField::DefaultDirectory: problem_->row = Setting::DefaultDirectory; break;
-                    // Its tab has no rows yet.
-                    case AppSettingsField::ScriptsEnabled: break;
-                }
-            }
-        }
+        if (answer->refusal->target) problem_->row = cellOf(*answer->refusal->target);
         if (problem_->row) show(*problem_->row);
     } else if (const auto* read = std::get_if<ui_event::SettingsRead>(&event)) {
         draft_.rebase(read->config);
-        // A composition is not in the text yet; it becomes a change of the user when it is completed.
-        for (auto& [setting, input] : fields_) {
-            if (input.composing()) continue;
-            if (const std::string text = fieldText(setting); input.text() != text) input.setText(text);
-        }
+        script_files_ = read->script_files;
+        // At once: a key that is handled before the next frame must not write an old text back.
+        for (auto& [cell, input] : fields_) syncField(cell, input);
+    } else if (const auto* created = std::get_if<ui_event::FolderCreated>(&event)) {
+        draft_.folderCreated(created->id, created->config);
+        script_files_ = created->script_files;
+        select_name_ = created->id;
+        show({.setting = Setting::FolderName, .folder = created->id});
+    } else if (const auto* deleted = std::get_if<ui_event::FolderDeleted>(&event)) {
+        draft_.folderDeleted(deleted->id);
+        if (list_ && list_->cell.folder == deleted->id) list_.reset();
     }
     return After::Stay;
 }
 
-std::string SettingsDialog::fieldText(Setting setting) const {
-    if (const std::optional<Number> number = numberOf(setting)) return draft_.text(*number);
+std::string SettingsDialog::fieldText(const Cell& cell) const {
     const Download& download = draft_.config().download;
-    if (setting == Setting::DefaultDirectory) return download.default_directory;
-    if (setting == Setting::UserAgent) return download.user_agent;
-    return download.referrer.custom;
+    if (const std::optional<Number> number = numberOf(cell)) {
+        if (cell.setting == Setting::FolderLimit && !ownLimit(cell.folder)) {
+            // What a folder that sets none runs with.
+            return std::to_string(download.max_concurrent_per_folder.value_or(download.max_concurrent));
+        }
+        return draft_.text(*number);
+    }
+    if (cell.setting == Setting::DefaultDirectory) return download.default_directory;
+    if (cell.setting == Setting::UserAgent) return download.user_agent;
+    if (cell.setting == Setting::ReferrerCustom) return download.referrer.custom;
+    const Folder* const shown = folder(cell.folder);
+    if (shown == nullptr) return {};
+    if (cell.setting == Setting::FolderName) return shown->name;
+    if (cell.setting == Setting::FolderPath) return shown->save_path;
+    if (cell.setting == Setting::FolderAgent) return shown->user_agent.value_or(download.user_agent);
+    return folderReferrer(cell.folder).custom;
 }
 
-TextField& SettingsDialog::field(Setting setting, Frame& frame) {
-    const auto [at, made] = fields_.try_emplace(setting, host_);
-    TextField& input = at->second;
-    if (made) {
-        input.setStyle(style_);
-        const std::optional<Number> number = numberOf(setting);
-        input.setAlignRight(number.has_value());
-        if (number && number->optional()) {
-            input.setPlaceholder(frame.snapshot.translator->text("settings-value-not-set"));
-        }
-        input.setText(fieldText(setting));
-        // A number is short, and the next digit goes behind it. A long text shows its start.
-        if (number) input.select(input.text().size(), input.text().size());
-        input.setOnChange([this, setting] {
-            const std::string& text = fields_.at(setting).text();
-            if (const std::optional<Number> numbered = numberOf(setting)) {
-                draft_.type(*numbered, text);
-                return;
-            }
-            Download& download = draft_.edit().download;
-            if (setting == Setting::DefaultDirectory) {
-                download.default_directory = text;
-            } else if (setting == Setting::UserAgent) {
-                download.user_agent = text;
+void SettingsDialog::typedInto(const Cell& cell, const std::string& text) {
+    // A composition can end after the folder of its field is gone.
+    if (ofFolder(cell.setting) && folder(cell.folder) == nullptr) return;
+    if (const std::optional<Number> number = numberOf(cell)) {
+        draft_.type(*number, text);
+    } else if (cell.setting == Setting::DefaultDirectory) {
+        draft_.edit().download.default_directory = text;
+    } else if (cell.setting == Setting::UserAgent) {
+        draft_.edit().download.user_agent = text;
+    } else if (cell.setting == Setting::ReferrerCustom) {
+        draft_.edit().download.referrer.custom = text;
+    } else {
+        editFolder(cell.folder, [&cell, &text](Folder& edited) {
+            if (cell.setting == Setting::FolderName) {
+                edited.name = text;
+            } else if (cell.setting == Setting::FolderPath) {
+                edited.save_path = text;
+            } else if (cell.setting == Setting::FolderAgent) {
+                edited.user_agent = text;
             } else {
-                download.referrer.custom = text;
+                edited.referrer = Referrer{.policy = dwso::ReferrerPolicy::Custom, .custom = text};
             }
         });
     }
-    input.setEnabled(!pending_);
+}
+
+void SettingsDialog::syncField(const Cell& cell, TextField& input) const {
+    // A composition is not in the text yet; it becomes a change of the user when it is completed.
+    if (input.composing() || (ofFolder(cell.setting) && folder(cell.folder) == nullptr)) return;
+    const std::string text = fieldText(cell);
+    if (input.text() == text) return;
+    input.setText(text);
+    // A number is short, and the next digit goes behind it. A long text shows its start.
+    if (numberOf(cell)) input.select(input.text().size(), input.text().size());
+}
+
+TextField& SettingsDialog::field(const Cell& cell, Frame& frame) {
+    const auto [at, made] = fields_.try_emplace(cell, host_);
+    TextField& input = at->second;
+    if (made) {
+        const std::optional<Number> number = numberOf(cell);
+        input.setStyle(style_);
+        input.setAlignRight(number.has_value());
+        if (number && number->optional() && !ofFolder(cell.setting)) {
+            input.setPlaceholder(frame.snapshot.translator->text("settings-value-not-set"));
+        }
+        input.setOnChange([this, cell] { typedInto(cell, fields_.at(cell).text()); });
+    }
+    // Also what was inherited since the last frame.
+    syncField(cell, input);
+    input.setEnabled(!pending_ && !(cell.setting == Setting::FolderName && isDefaultFolder(cell.folder)));
+    if (cell.setting == Setting::FolderName && select_name_ == cell.folder) {
+        input.select(0, input.text().size());
+        select_name_.reset();
+    }
     return input;
 }
 
 const SettingsDialog::Problem* SettingsDialog::problem() const {
     return problem_ && problem_->revision == draft_.revision() ? &*problem_ : nullptr;
+}
+
+std::string SettingsDialog::messageAt(const Cell& cell, const Translator& t) const {
+    const Problem* const found = problem();
+    return found != nullptr && found->row == cell ? message(*found, t) : std::string();
 }
 
 std::string SettingsDialog::message(const Problem& problem, const Translator& t) const {
@@ -431,8 +611,10 @@ std::string SettingsDialog::message(const Problem& problem, const Translator& t)
         return t.text("gui-font-size-invalid", {{"min", std::to_string(Gui{.font_size = 0}.fontSize())},
                                                 {"max", std::to_string(Gui{.font_size = UINT32_MAX}.fontSize())}});
     }
-    return t.text(number.optional() ? "settings-invalid-number-optional" : "settings-invalid-number",
-                  {{"value", draft_.text(number)}});
+    if (number.kind == Number::Kind::RetryCount) {
+        return t.text("settings-invalid-number", {{"value", draft_.text(number)}});
+    }
+    return t.text(number.optional() ? "gui-limit-invalid-optional" : "gui-limit-invalid");
 }
 
 DialogView SettingsDialog::view(Frame& frame, float /*width*/) {
@@ -491,7 +673,7 @@ void SettingsDialog::drawTabs(Frame& frame, const Rect& area) {
     for (size_t i = 0; i < kTabCount; ++i) {
         const Tab tab = static_cast<Tab>(i);
         const std::string label = t.text(kTabTexts[i]);
-        const bool marked = found != nullptr && found->row && info(*found->row).tab == tab;
+        const bool marked = found != nullptr && found->row && info(found->row->setting).tab == tab;
         const Rect place{.x = x, .y = area.y, .width = parts::tabWidth(frame, label, marked), .height = area.height};
         parts::tab(frame, tabId(tab), place, label, tab == tab_, marked);
         x += place.width + sizes.space_1;
@@ -499,25 +681,30 @@ void SettingsDialog::drawTabs(Frame& frame, const Rect& area) {
 }
 
 void SettingsDialog::drawRows(Frame& frame, const Rect& area) {
+    if (tab_ == Tab::Scripts) {
+        drawScripts(frame, area);
+        return;
+    }
+    if (tab_ == Tab::Folders) {
+        drawFolders(frame, area);
+        return;
+    }
     const Translator& t = *frame.snapshot.translator;
     const tokens::Sizes& sizes = frame.look.sizes;
     struct Row {
-        Setting setting;
+        Cell cell;
         form::Label label;
         std::string message{};
         float height = 0;
     };
     std::vector<Row> rows;
     std::vector<form::Label> labels;
-    const Problem* const found = problem();
-    for (int i = 0; i <= static_cast<int>(Setting::LogFontSize); ++i) {
-        const Setting setting = static_cast<Setting>(i);
-        if (info(setting).tab != tab_ || setting == Setting::ReferrerCustom) continue;
-        const form::Label label{.text = t.text(info(setting).label), .restart = setting == Setting::RetryCount};
+    for (const Info& found : infos()) {
+        if (found.tab != tab_ || found.setting == Setting::ReferrerCustom) continue;
+        const form::Label label{.text = t.text(found.label), .restart = found.setting == Setting::RetryCount};
         labels.push_back(label);
-        Row row{.setting = setting, .label = label};
-        if (found != nullptr && found->row == setting) row.message = message(*found, t);
-        rows.push_back(std::move(row));
+        const Cell cell{.setting = found.setting};
+        rows.push_back({.cell = cell, .label = label, .message = messageAt(cell, t)});
     }
 
     const float label_width = form::labelColumn(frame, labels);
@@ -542,7 +729,7 @@ void SettingsDialog::drawRows(Frame& frame, const Rect& area) {
     if (reveal_) {
         float top = 0;
         for (const Row& row : rows) {
-            if (row.setting == *reveal_) {
+            if (row.cell == *reveal_) {
                 scroll.y = std::min(std::max(scroll.y, top + row.height - area.height), top);
                 break;
             }
@@ -560,52 +747,139 @@ void SettingsDialog::drawRows(Frame& frame, const Rect& area) {
     frame.pushClip(area);
     float y = area.y - scroll.y;
     for (const Row& row : rows) {
-        const Rect control = form::row(frame, {.x = area.x, .y = y, .width = width, .height = row.height}, label_width,
-                                       row.label, row.message, info(row.setting).name, t.text("gui-restart-required"));
-        drawControl(frame, control, row.setting, !row.message.empty());
+        const Rect control =
+                form::row(frame, {.x = area.x, .y = y, .width = width, .height = row.height}, label_width, row.label,
+                          row.message, info(row.cell.setting).name, t.text("gui-restart-required"));
+        drawControl(frame, control, row.cell, !row.message.empty());
         y += row.height + sizes.space_3;
     }
     frame.popClip();
     parts::scrollBars(frame, view);
 }
 
-void SettingsDialog::drawControl(Frame& frame, const Rect& area, Setting setting, bool refused) {
+void SettingsDialog::drawControl(Frame& frame, const Rect& area, const Cell& cell, bool refused) {
     const Translator& t = *frame.snapshot.translator;
     const tokens::Sizes& sizes = frame.look.sizes;
-    const Info& row = info(setting);
+    const Info& row = info(cell.setting);
     const std::string name = t.text(row.label);
     Rect place = area;
     switch (row.control) {
         case Control::Check:
             place.width = sizes.check_size;
-            parts::checkBox(frame, settingId(row.name), place, draft_.config().general.skip_download_preview, name,
-                            !pending_);
+            parts::checkBox(frame, elementId(cell), place, checked(cell), name, !pending_);
             break;
         case Control::Text:
         case Control::Number: {
             if (row.control == Control::Number) place.width = sizes.number_box_width * 3 / 2;
-            TextField& input = field(setting, frame);
+            TextField& input = field(cell, frame);
             input.setInvalid(refused);
-            parts::field(frame, settingId(row.name), place, input, name);
+            input.setMuted((cell.setting == Setting::FolderLimit && !ownLimit(cell.folder)) ||
+                           (cell.setting == Setting::FolderAgent && !folder(cell.folder)->user_agent));
+            parts::field(frame, elementId(cell), place, input, name);
             break;
         }
         case Control::Select: {
-            const bool narrow = setting == Setting::ReferrerPolicy;
+            const bool app_referrer = cell.setting == Setting::ReferrerPolicy;
+            const bool folder_referrer = cell.setting == Setting::FolderReferrer;
+            const bool narrow = app_referrer || folder_referrer || cell.setting == Setting::FolderScripts;
             place.width = std::min(area.width, narrow ? sizes.number_box_width * 5 / 2 : sizes.field_width * 5 / 4);
-            parts::select(frame, settingId(row.name), place, shownValue(setting, t), name,
-                          list_ && list_->setting == setting, !pending_, refused);
-            if (narrow && draft_.config().download.referrer.policy == dwso::ReferrerPolicy::Custom) {
+            const bool inherited = (folder_referrer && !folder(cell.folder)->referrer) ||
+                                   (cell.setting == Setting::FolderScripts && folderScripts(cell.folder) == 0);
+            parts::select(frame, elementId(cell), place, shownValue(cell, t), name, list_ && list_->cell == cell,
+                          !pending_, refused, inherited);
+            const bool custom =
+                    (app_referrer && draft_.config().download.referrer.policy == dwso::ReferrerPolicy::Custom) ||
+                    (folder_referrer && folderReferrer(cell.folder).policy == dwso::ReferrerPolicy::Custom);
+            if (custom) {
                 const float x = place.x + place.width + sizes.space_3;
-                const Info& custom = info(Setting::ReferrerCustom);
-                TextField& input = field(Setting::ReferrerCustom, frame);
+                const Cell text{.setting = app_referrer ? Setting::ReferrerCustom : Setting::FolderReferrerCustom,
+                                .folder = cell.folder};
+                TextField& input = field(text, frame);
                 input.setInvalid(refused);
-                parts::field(frame, settingId(custom.name),
+                input.setMuted(inherited);
+                parts::field(frame, elementId(text),
                              {.x = x, .y = area.y, .width = area.x + area.width - x, .height = area.height}, input,
                              name);
             }
             break;
         }
+        case Control::ReadOnly: break;
     }
+}
+
+void SettingsDialog::drawScripts(Frame& frame, const Rect& area) {
+    const Translator& t = *frame.snapshot.translator;
+    const tokens::Palette& p = frame.look.palette;
+    const tokens::Sizes& sizes = frame.look.sizes;
+    const Cell enabled{.setting = Setting::ScriptsEnabled};
+    const form::Label label{.text = t.text(info(Setting::ScriptsEnabled).label), .restart = true};
+    const std::string message = messageAt(enabled, t);
+
+    const float label_width = form::labelColumn(frame, std::span(&label, 1));
+    const float files = static_cast<float>(std::max<size_t>(1, script_files_.size()));
+    const float card_height = 2 * sizes.space_3 + sizes.control_height + files * (sizes.space_3 + sizes.control_height);
+    float width = area.width;
+    float row_height = form::rowHeight(frame, width - label_width - sizes.space_5, message);
+    float content = row_height + sizes.space_5 + card_height;
+    if (content > area.height) {
+        width -= sizes.scrollbar_width + sizes.space_3;
+        row_height = form::rowHeight(frame, width - label_width - sizes.space_5, message);
+        content = row_height + sizes.space_5 + card_height;
+    }
+
+    ScrollState& scroll = scroll_[static_cast<size_t>(tab_)];
+    if (reveal_) {
+        scroll.y = 0;
+        reveal_.reset();
+    }
+    const ScrollArea view{.id = {.kind = "settings-scroll", .key = std::to_string(static_cast<int>(tab_))},
+                          .view = area,
+                          .content_width = area.width,
+                          .content_height = content,
+                          .state = &scroll,
+                          .row = sizes.control_height + sizes.space_3};
+    frame.addScroll(view);
+    frame.pushClip(area);
+    float y = area.y - scroll.y;
+    const Rect control = form::row(frame, {.x = area.x, .y = y, .width = width, .height = row_height}, label_width,
+                                   label, message, info(Setting::ScriptsEnabled).name, t.text("gui-restart-required"));
+    drawControl(frame, control, enabled, !message.empty());
+    y += row_height + sizes.space_5;
+
+    // The card pads its rows, so its label column gives the padding back and the controls stay on the edge of the row
+    // above.
+    frame.canvas.fillRect({.x = area.x, .y = y, .width = width, .height = card_height}, p.well, sizes.radius_md);
+    const float left = area.x + sizes.space_4;
+    const float right = area.x + width - sizes.space_4;
+    y += sizes.space_3;
+    const std::string reload = t.text("gui-reload-scripts");
+    const float button = parts::textButtonWidth(frame, reload);
+    parts::text(frame, t.text("settings-scripts-header", {{"count", std::to_string(script_files_.size())}}),
+                frame.look.strong, p.text,
+                {.x = left, .y = y, .width = right - button - left, .height = sizes.control_height});
+    parts::textButton(frame, {.kind = "reload-scripts"},
+                      {.x = right - button, .y = y, .width = button, .height = sizes.control_height}, reload, false,
+                      !pending_);
+    y += sizes.control_height + sizes.space_3;
+
+    const float name_width = label_width - sizes.space_4;
+    if (script_files_.empty()) {
+        parts::text(frame, t.text("settings-scripts-none"), frame.look.body, p.muted,
+                    {.x = left, .y = y, .width = right - left, .height = sizes.control_height});
+    }
+    for (const std::string& file : script_files_) {
+        parts::tippedText(frame, {.kind = "script-name", .key = file}, file, frame.look.body, p.text,
+                          {.x = left, .y = y, .width = name_width, .height = sizes.control_height});
+        parts::checkBox(frame, {.kind = "script", .key = file},
+                        {.x = area.x + label_width + sizes.space_5,
+                         .y = y,
+                         .width = sizes.check_size,
+                         .height = sizes.control_height},
+                        appScript(file), file, !pending_);
+        y += sizes.control_height + sizes.space_3;
+    }
+    frame.popClip();
+    parts::scrollBars(frame, view);
 }
 
 }  // namespace dwso

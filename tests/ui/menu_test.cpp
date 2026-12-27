@@ -95,6 +95,14 @@ TEST_CASE("The menu of a folder that is not shown starts that folder") {
     CHECK(f.find("folder", "k3")->selected);
 }
 
+TEST_CASE("New folder of the menu of a folder asks for a folder") {
+    WindowFixture f(mockSnapshot());
+    f.host.intents.clear();
+    f.rightClick("folder", "k2");
+    f.click("menu", "3");
+    CHECK(f.host.sent<intent::CreateFolder>().size() == 1);
+}
+
 TEST_CASE("A menu whose row is gone stays open with every entry off") {
     SelectedRow f;
     f.rightClick("row", f.id);

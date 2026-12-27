@@ -45,9 +45,10 @@ void checkBox(Frame& frame, ElementId id, const Rect& rect, bool checked, std::s
 void field(Frame& frame, ElementId id, const Rect& rect, TextField& text_field, std::string_view name,
            std::string tooltip = {});
 
-// The box of a choice with its value; a click opens its list, which lies beside it while `open` is true.
+// The box of a choice with its value; a click opens its list, which lies beside it while `open` is true. A `muted`
+// value is one that is taken from elsewhere.
 void select(Frame& frame, ElementId id, const Rect& rect, std::string_view value, std::string_view name, bool open,
-            bool enabled = true, bool invalid = false);
+            bool enabled = true, bool invalid = false, bool muted = false);
 // A tab of a tab bar is this wide; `marked` says that it holds a value that was refused.
 float tabWidth(Frame& frame, std::string_view label, bool marked);
 // Only the selected tab is a stop of Tab.

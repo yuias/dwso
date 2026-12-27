@@ -34,6 +34,8 @@ public:
     void setStyle(const TextStyle& style);
     // The text ends at the right edge, as a number does.
     void setAlignRight(bool right);
+    // The text is not one of this field, such as a value that is taken from elsewhere.
+    void setMuted(bool muted) { muted_ = muted; }
     // The border says that the text cannot be taken.
     void setInvalid(bool invalid);
     // Room at the left, for an icon that the caller draws.
@@ -120,6 +122,7 @@ private:
     TextStyle style_{};
     bool align_right_ = false;
     bool invalid_ = false;
+    bool muted_ = false;
     float inset_ = 0;
     std::optional<Composition> composition_;  // has a value while composing
     size_t anchor_ = 0;

@@ -87,8 +87,7 @@ bool canRun(Command command, const ViewState& state, const Snapshot& snapshot) {
     const auto rows = [&] { return shownRows(snapshot, state); };
 
     switch (command) {
-        // Its answer opens the settings on the new folder, which they do not show yet.
-        case Command::NewFolder: return false;
+        case Command::NewFolder:
         case Command::OpenSettings:
         case Command::Shortcuts:
         case Command::About: return true;
@@ -226,7 +225,7 @@ bool canRunIn(const std::string& folder, Command command, const Snapshot& snapsh
                                        [](const Row& row) { return row.status == DownloadStatus::Pending; });
         case Command::StopFolder: return std::ranges::any_of(found->rows, &Row::in_flight);
         case Command::DeleteFolderTasks: return !found->rows.empty();
-        // New folder needs the settings, which the window does not have yet.
+        case Command::NewFolder: return true;
         default: return false;
     }
 }

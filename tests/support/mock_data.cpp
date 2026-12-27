@@ -128,8 +128,23 @@ Config mockConfig() {
     for (const FolderEntry& folder : emptyMockSnapshot().folders) {
         config.folders[folder.id] = {.name = folder.name, .save_path = folder.save_path};
     }
+    config.scripts.files = {{"rename-by-date.js", false}};
+    Folder& music = config.folders["k2"];
+    music.auto_date_directory = true;
+    music.scripts_enabled = false;
+    music.default_headers = {{"Accept-Language", "en-US"}};
+    Folder& downloads = config.folders["k3"];
+    downloads.auto_start_downloads = true;
+    downloads.prevent_duplicate_url = true;
+    downloads.scripts_enabled = true;
+    downloads.script_files = {{"notify-done.js", false}};
+    downloads.max_concurrent = 2;
+    downloads.referrer = Referrer{.policy = ReferrerPolicy::Custom, .custom = "https://example.com/"};
+    downloads.default_headers = {{"Accept-Language", "en-US"}, {"Cookie", "sid=7f3a9c0b51d2e8a4"}};
     return config;
 }
+
+std::vector<std::string> mockScriptFiles() { return {"add-referer.js", "notify-done.js", "rename-by-date.js"}; }
 
 FocusedTask mockFocus(const Row& row) {
     using enum LogLevel;

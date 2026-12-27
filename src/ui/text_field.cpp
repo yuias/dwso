@@ -374,7 +374,8 @@ void TextField::draw(Canvas& canvas, const Look& look) const {
             canvas.drawText(*placeholder_layout_, {.x = x, .y = caret.y}, enabled_ ? palette.muted : palette.faint);
         }
     } else {
-        canvas.drawText(shaped, {.x = origin, .y = caret.y}, enabled_ ? palette.text : palette.faint);
+        const Color ink = muted_ ? palette.muted : palette.text;
+        canvas.drawText(shaped, {.x = origin, .y = caret.y}, enabled_ ? ink : palette.faint);
     }
 
     if (showsComposition()) {

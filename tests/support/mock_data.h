@@ -1,6 +1,9 @@
 #ifndef DWSO_TESTS_SUPPORT_MOCK_DATA_H_
 #define DWSO_TESTS_SUPPORT_MOCK_DATA_H_
 
+#include <string>
+#include <vector>
+
 #include "contract/snapshot.h"
 #include "model/config.h"
 
@@ -15,6 +18,8 @@ Snapshot mockSnapshot();
 Snapshot emptyMockSnapshot();
 // The settings that the pages of the mock show, with its three folders.
 Config mockConfig();
+// The script files that the pages of the mock list.
+std::vector<std::string> mockScriptFiles();
 // The task behind a row, as it comes for the focused one. The row with the error and the first of History have the
 // details and the log that the page shows.
 FocusedTask mockFocus(const Row& row);

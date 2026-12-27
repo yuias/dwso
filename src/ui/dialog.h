@@ -4,6 +4,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <functional>
+#include <memory>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -96,6 +97,8 @@ public:
     virtual std::optional<SelectList> list() { return std::nullopt; }
     // Closes the list without a choice.
     virtual void closeList() {}
+    // A dialog to be opened above this one, given once after a click on an element or a button.
+    virtual std::unique_ptr<Dialog> takeDialog() { return nullptr; }
     // Characters that were typed while no field had the keys.
     virtual void typed(std::string_view /*text*/, DialogContext& /*context*/) {}
 

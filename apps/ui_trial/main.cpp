@@ -234,7 +234,7 @@ struct Shot {
     std::string_view state{};  // of the name after the theme; empty for the default state
     bool compact = false;
     // Of the page of the settings, over the main window in its default state.
-    enum class Settings { General, Downloads, Refused, Appearance };
+    enum class Settings { General, Downloads, Refused, Scripts, Folders, DeleteFolder, Appearance };
     std::optional<Settings> settings{};
     View view = View::Folder;
     bool details = true;
@@ -383,10 +383,21 @@ void writeShot(const Shot& shot, bool dark, const Options& options, DWriteTextSy
         press(Key::Comma, true);
         Config config = mockConfig();
         config.gui.density = shot.compact ? "compact" : "comfortable";
-        window.onEvent(ui_event::SettingsRead{.config = std::move(config)});
+        window.onEvent(ui_event::SettingsRead{.config = std::move(config), .script_files = mockScriptFiles()});
         draw();
         if (shot.settings == Shot::Settings::Downloads || shot.settings == Shot::Settings::Refused) {
             click({.kind = "tab", .key = "1"});
+        }
+        if (shot.settings == Shot::Settings::Scripts) click({.kind = "tab", .key = "2"});
+        // The page shows the default folder, and asks about Music.
+        if (shot.settings == Shot::Settings::Folders) {
+            click({.kind = "tab", .key = "3"});
+            click({.kind = "folder-row", .key = "k3"});
+        }
+        if (shot.settings == Shot::Settings::DeleteFolder) {
+            click({.kind = "tab", .key = "3"});
+            click({.kind = "folder-row", .key = "k2"});
+            click({.kind = "folder-delete"});
         }
         if (shot.settings == Shot::Settings::Appearance) click({.kind = "tab", .key = "4"});
         // The core refuses the number that was typed.
@@ -417,7 +428,7 @@ void writeShot(const Shot& shot, bool dark, const Options& options, DWriteTextSy
 }
 
 void writeShots(const Options& options) {
-    const std::array<Shot, 35> shots{
+    const std::array<Shot, 38> shots{
             Shot{},
             {.state = "density-compact", .compact = true},
             {.state = "view-history", .view = Shot::View::History},
@@ -451,6 +462,9 @@ void writeShots(const Options& options) {
             {.settings = Shot::Settings::General},
             {.state = "density-compact", .compact = true, .settings = Shot::Settings::General},
             {.state = "tab-downloads", .settings = Shot::Settings::Downloads},
+            {.state = "tab-scripts", .settings = Shot::Settings::Scripts},
+            {.state = "tab-folders", .settings = Shot::Settings::Folders},
+            {.state = "tab-folders_state-delete-folder", .settings = Shot::Settings::DeleteFolder},
             {.state = "tab-appearance", .settings = Shot::Settings::Appearance},
             {.state = "tab-downloads_state-error", .settings = Shot::Settings::Refused}};
     std::filesystem::create_directories(options.shots);

@@ -26,7 +26,7 @@ struct SettingsFixture : WindowFixture {
     }
 
     void read(Config read_config) {
-        window.onEvent(ui_event::SettingsRead{.config = std::move(read_config)});
+        window.onEvent(ui_event::SettingsRead{.config = std::move(read_config), .script_files = mockScriptFiles()});
         draw();
     }
 

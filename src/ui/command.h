@@ -53,7 +53,7 @@ bool opensDialog(Command command);
 // Whether the command would do something for the selection in the list that is shown.
 bool canRun(Command command, const ViewState& state, const Snapshot& snapshot);
 // Does what the command does, if it can run. The notice of the action before goes away then. False for a command that
-// can run and that the window has to carry out: Quit and those that open a dialog.
+// can run and that the window has to carry out: Quit and those that open a dialog, New folder among them.
 bool run(Command command, ViewState& state, const Snapshot& snapshot, WindowHost& host);
 
 // The same two for a command of the menu of a folder, which need not be the one that is shown.

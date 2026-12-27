@@ -140,7 +140,7 @@ private:
     void followList();
     void closeList();
     // Opens the settings on what the core has read.
-    void openSettings(const ui_event::SettingsRead& read);
+    void openSettings(const Config& config, const std::vector<std::string>& script_files);
     // In the note of the settings while they are open, else in the status bar.
     void showNotice(Notice notice);
     // Gives the field that the highest dialog has in focus the keys, as far as the window is in use.
@@ -181,6 +181,8 @@ private:
     // The settings were asked for. Their answer also follows a reload, which must not bring back a dialog that was
     // closed.
     bool settings_wanted_ = false;
+    // A new folder was asked for by the toolbar or a menu. Its answer opens the settings on it.
+    bool folder_wanted_ = false;
     bool list_layer_ = false;  // the highest layer is the list of a select
     std::optional<Menu> menu_;
     // Of a menu that a key opened: the next frame puts it below this element.

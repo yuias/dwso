@@ -225,6 +225,8 @@ add_executable(dwso_ui_tests
     ui/select_test.cpp
     ui/selection_test.cpp
     ui/settings_dialog_test.cpp
+    ui/settings_folders_test.cpp
+    ui/settings_scripts_test.cpp
     ui/text_cache_test.cpp
     ui/text_field_test.cpp
     ui/toolbar_test.cpp
