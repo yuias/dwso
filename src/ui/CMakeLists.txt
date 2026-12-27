@@ -12,11 +12,17 @@ add_custom_command(
 
 add_library(dwso_ui STATIC
     frame.cpp
+    layout.cpp
     look.cpp
+    main_window.cpp
     parts.cpp
     scroll.cpp
     text_cache.cpp
     text_field.cpp
+    view_state.cpp
+    view/bars.cpp
+    view/title.cpp
+    view/tree.cpp
     "${look_tokens}"
     "${look_icons}"
 )

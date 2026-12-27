@@ -1,0 +1,130 @@
+#include "ui/main_window.h"
+
+#include <catch2/catch_test_macros.hpp>
+
+#include <chrono>
+#include <string>
+#include <vector>
+
+#include "ui/look_tokens.h"
+#include "window_fixture.h"
+
+namespace dwso {
+namespace {
+
+using std::chrono::milliseconds;
+
+TEST_CASE("Before the first snapshot the window has its title bar and nothing else") {
+    WindowFixture f;
+    f.draw();
+    CHECK(f.window.elements().empty());
+    CHECK(f.fills({0, 0, 1120, 40}, tokens::kDark.chrome));
+    CHECK(f.window.titleZones().buttons[2] == Rect{1074, 0, 46, 40});
+}
+
+TEST_CASE("The fonts are set with the first look, also when the settings name none") {
+    const WindowFixture f;
+    CHECK(f.host.text_system.fonts == std::vector{FontChoice{}});
+}
+
+TEST_CASE("A snapshot with another theme changes the colours of the next frame") {
+    WindowFixture f(mockSnapshot());
+    CHECK(f.fills(f.area, tokens::kDark.frame));
+    Snapshot light = mockSnapshot();
+    light.gui.theme = "light";
+    f.show(light);
+    CHECK(f.fills(f.area, tokens::kLight.frame));
+    CHECK_FALSE(f.window.isDark());
+}
+
+TEST_CASE("A font that is not installed is named in the status bar") {
+    WindowFixture f(mockSnapshot());
+    f.host.text_system.missing = {"Nowhere Sans"};
+    Snapshot named = mockSnapshot();
+    named.gui.font_family = "Nowhere Sans";
+    f.show(named);
+    CHECK(f.host.text_system.fonts.back() == FontChoice{.interface_family = "Nowhere Sans"});
+    CHECK(f.shows("Font not found: Nowhere Sans"));
+}
+
+TEST_CASE("No row is lower than the line of the installed font") {
+    WindowFixture f;
+    f.host.text_system.line_height = 34;
+    f.window.fontsChanged();
+    f.show(mockSnapshot());
+    CHECK(f.rectOf("folder", "k1").height == 34);
+}
+
+TEST_CASE("A splitter stops where a pane would be too narrow") {
+    WindowFixture f(mockSnapshot());
+    const Point line{216.5F, 300};
+    f.window.pointerDown(Button::Left, {.position = line, .shift = false, .click_count = 1});
+    f.window.pointerMove({0, 300});
+    f.draw();
+    CHECK(f.rectOf("folder", "k1").width == 120);
+
+    // Two panes of 160 and the line between them stay beside the tree.
+    f.window.pointerMove({1119, 300});
+    f.draw();
+    CHECK(f.rectOf("folder", "k1").width == 798);
+}
+
+TEST_CASE("A tooltip is shown after 500 ms and goes with a key") {
+    WindowFixture f(mockSnapshot());
+    const std::string path = R"(\\example-nas\media\Movies)";
+    f.window.pointerMove(WindowFixture::centreOf(f.rectOf("folder", "k1")));
+    CHECK(f.window.untilNextFrame() == milliseconds(500));
+    f.host.time += milliseconds(499);
+    f.draw();
+    CHECK_FALSE(f.shows(path));
+
+    f.host.time += milliseconds(1);
+    f.draw();
+    CHECK(f.shows(path));
+    CHECK_FALSE(f.window.untilNextFrame().has_value());
+
+    f.key(Key::Other);
+    CHECK_FALSE(f.shows(path));
+}
+
+TEST_CASE("Tab goes from the tree to the search field and on to the list in History") {
+    WindowFixture f(mockSnapshot());
+    f.click("history");
+    CHECK(f.window.focusedField() == nullptr);
+    f.key(Key::Tab);
+    CHECK(f.window.focusedField() != nullptr);
+    f.key(Key::Tab);
+    CHECK(f.window.focusedField() == nullptr);
+    CHECK(f.host.finishes == std::vector{CompositionEnd::Complete});
+    // The ring of the list.
+    bool ringed = false;
+    for (const DrawCall& call : f.canvas.calls) {
+        ringed = ringed || (call.type == DrawCall::Type::Stroke && call.rect == Rect{217, 124, 903, 279});
+    }
+    CHECK(ringed);
+}
+
+TEST_CASE("A window that stops being in use takes the focus from the field and draws its title faint") {
+    WindowFixture f(mockSnapshot());
+    f.click("history");
+    f.click("search");
+    REQUIRE(f.window.focusedField() != nullptr);
+    f.window.setShellState({.active = false});
+    f.draw();
+    CHECK(f.window.focusedField() == nullptr);
+    int faint = 0;
+    for (const DrawCall& call : f.canvas.calls) {
+        if (call.type == DrawCall::Type::Icon && call.rect.y < 40 && call.color == tokens::kDark.faint) ++faint;
+    }
+    // The icon of the program and the three buttons.
+    CHECK(faint == 4);
+}
+
+TEST_CASE("A quit from the core closes the window") {
+    WindowFixture f(mockSnapshot());
+    f.window.onEvent(ui_event::Quit{});
+    CHECK(f.host.closes == 1);
+}
+
+}  // namespace
+}  // namespace dwso

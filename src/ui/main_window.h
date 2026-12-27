@@ -1,0 +1,112 @@
+#ifndef DWSO_UI_MAIN_WINDOW_H_
+#define DWSO_UI_MAIN_WINDOW_H_
+
+#include <chrono>
+#include <memory>
+#include <optional>
+#include <span>
+#include <vector>
+
+#include "contract/event.h"
+#include "contract/snapshot.h"
+#include "ui/frame.h"
+#include "ui/layout.h"
+#include "ui/look.h"
+#include "ui/screen.h"
+#include "ui/scroll.h"
+#include "ui/text_cache.h"
+#include "ui/text_layout.h"
+#include "ui/view_state.h"
+
+namespace dwso {
+
+// The main window. It holds what the window remembers, the pointer, the focus and the tooltip; the files in view/ draw
+// the regions and handle the clicks on them.
+class MainWindow final : public Screen {
+public:
+    // Draws an empty window until the first snapshot.
+    MainWindow(WindowHost& host, bool system_dark);
+
+    void onEvent(const UiEvent& event);
+    // Of the last frame, from below to above; for tests.
+    std::span<const Element> elements() const { return elements_; }
+    // A drag from another program is over the window, and then is not.
+    void dragOver(Point at);
+    void dragLeave();
+
+    void draw(Canvas& canvas, Rect window) override;
+    void pointerMove(Point at) override;
+    void pointerLeave() override;
+    void pointerDown(Button button, const PointerEvent& event) override;
+    void pointerUp(Button button, Point at) override;
+    void captureLost() override;
+    void wheel(const WheelEvent& event) override;
+    bool keyDown(const KeyEvent& event) override;
+    TextField* focusedField() override { return field_; }
+    CursorKind cursorAt(Point at) const override;
+    void setShellState(const ShellState& state) override;
+    void setSystemDark(bool dark) override;
+    bool isDark() const override { return look_.dark; }
+    void fontsChanged() override;
+    void requestClose() override { host_.closeWindow(); }
+    std::optional<std::chrono::milliseconds> untilNextFrame() const override;
+    const TitleZones& titleZones() const override { return title_zones_; }
+
+private:
+    // What has the keys, in the order of Tab.
+    enum class Pane { Tree, Search, List, Details, Log };
+
+    // A splitter or a thumb that is held, with what its new place is computed from.
+    struct Drag {
+        ElementId id;
+        float grip = 0;  // from where the pointer is to the edge that it moves
+    };
+
+    struct Tooltip {
+        ElementId element;
+        Point at{};
+        std::chrono::steady_clock::time_point since{};
+        bool drawn = false;
+    };
+
+    // The look for the settings of the last snapshot and the theme of Windows.
+    void makeCurrentLook(bool fonts_changed);
+    // Raises the heights that hold a line of text to the line of the installed fonts.
+    void fitLines();
+    void takeSnapshot(std::shared_ptr<const Snapshot> snapshot);
+    void focusField(TextField* field);
+    void moveFocus(bool back);
+    void startDrag(const Element& element, Point at);
+    void drag(Point at);
+    void drawSplitters(Frame& frame) const;
+    void drawTooltip(Canvas& canvas, const Rect& window);
+    // Starts the wait for a tooltip over, or ends it where there is none.
+    void restTooltip(Point at);
+
+    WindowHost& host_;
+    bool system_dark_;
+    std::shared_ptr<const Snapshot> snapshot_;
+    Look look_;
+    std::optional<FontChoice> fonts_;  // what the text system was last given
+    TextCache text_;
+    ViewState state_;
+    ShellState shell_;
+
+    // Of the last frame.
+    Regions regions_{};
+    TitleZones title_zones_;
+    std::vector<Element> elements_;
+    std::vector<ScrollArea> scrolls_;
+
+    Pointer pointer_;
+    std::optional<Point> pointer_at_;  // nothing while the pointer is outside the window
+    std::optional<Drag> drag_;
+    std::optional<Tooltip> tooltip_;
+    Pane pane_ = Pane::List;
+    bool ring_ = false;  // shown after a key moved the focus, not after a click
+    TextField* field_ = nullptr;
+};
+
+}  // namespace dwso
+
+#endif  // DWSO_UI_MAIN_WINDOW_H_

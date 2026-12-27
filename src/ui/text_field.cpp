@@ -10,7 +10,7 @@
 namespace dwso {
 namespace {
 
-constexpr float kSidePadding = 6;
+constexpr float kSidePadding = 7;
 constexpr float kCaretWidth = 1;
 constexpr size_t kMaxUndoStates = 100;
 constexpr float kUnderlineWidth = 1;
@@ -119,7 +119,7 @@ bool TextField::keyDown(const KeyEvent& event) {
     const bool command = event.ctrl && !event.alt;
     // The keys from A on are only shortcuts. Keys that are not handled leave the undo step and the composition
     // alone: a typed letter, and every key that the input method takes, arrives as a key too.
-    if (event.key == Key::Other || (event.key >= Key::A && !command)) return false;
+    if (event.key == Key::Other || event.key > Key::Z || (event.key >= Key::A && !command)) return false;
     finishComposing(CompositionEnd::Complete);
     const size_t begin = std::min(anchor_, caret_);
     const size_t end = std::max(anchor_, caret_);
@@ -178,7 +178,7 @@ bool TextField::keyDown(const KeyEvent& event) {
         }
         case Key::Z: restore(undo_, redo_); return true;
         case Key::Y: restore(redo_, undo_); return true;
-        case Key::Other: break;
+        default: break;
     }
     return false;
 }

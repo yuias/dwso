@@ -1,0 +1,415 @@
+#include "ui/main_window.h"
+
+#include <algorithm>
+#include <cmath>
+#include <string>
+#include <utility>
+#include <variant>
+
+#include "contract/notice.h"
+#include "contract/translator.h"
+#include "ui/parts.h"
+#include "ui/text_field.h"
+#include "ui/view/bars.h"
+#include "ui/view/title.h"
+#include "ui/view/tree.h"
+
+namespace dwso {
+namespace {
+
+constexpr std::chrono::milliseconds kTooltipDelay{500};
+constexpr float kTooltipWidth = 500;
+// From the pointer down to the tooltip, so that the cursor does not cover it.
+constexpr float kCursorHeight = 20;
+
+}  // namespace
+
+MainWindow::MainWindow(WindowHost& host, bool system_dark)
+    : host_(host), system_dark_(system_dark), text_(host.textSystem()), state_(host) {
+    makeCurrentLook(false);
+}
+
+void MainWindow::onEvent(const UiEvent& event) {
+    if (const auto* changed = std::get_if<ui_event::SnapshotChanged>(&event)) {
+        takeSnapshot(changed->snapshot);
+    } else if (const auto* noticed = std::get_if<ui_event::Noticed>(&event)) {
+        state_.notice = noticed->notice;
+    } else if (std::holds_alternative<ui_event::Quit>(event)) {
+        host_.closeWindow();
+        return;
+    } else {
+        return;
+    }
+    host_.requestRedraw();
+}
+
+void MainWindow::takeSnapshot(std::shared_ptr<const Snapshot> snapshot) {
+    const std::shared_ptr<const Snapshot> before = std::exchange(snapshot_, std::move(snapshot));
+    if (!before || before->gui != snapshot_->gui) makeCurrentLook(false);
+    if (!before || before->translator != snapshot_->translator) {
+        state_.search.setPlaceholder(snapshot_->translator->text("gui-search-history"));
+    }
+
+    // The folder that was shown was deleted, or none was chosen yet.
+    const std::vector<FolderEntry>& folders = snapshot_->folders;
+    if (!folders.empty() && std::ranges::find(folders, state_.folder, &FolderEntry::id) == folders.end()) {
+        const auto preferred = std::ranges::find_if(folders, &FolderEntry::is_default);
+        state_.folder = preferred == folders.end() ? folders.front().id : preferred->id;
+        host_.send(intent::SelectFolder{.folder = state_.folder});
+    }
+}
+
+void MainWindow::makeCurrentLook(bool fonts_changed) {
+    const Gui gui = snapshot_ ? snapshot_->gui : Gui{};
+    look_ = makeLook(gui, system_dark_);
+    const FontChoice fonts{.interface_family = gui.font_family, .log_family = gui.log_font_family};
+    if (fonts_changed || fonts_ != fonts) {
+        fonts_ = fonts;
+        text_.clear();
+        const std::vector<std::string> missing = host_.textSystem().setFonts(fonts);
+        if (!missing.empty()) {
+            std::string names = missing.front();
+            for (size_t i = 1; i < missing.size(); ++i) names += ", " + missing[i];
+            state_.notice = notice::FontMissing{.name = std::move(names)};
+        }
+    }
+    fitLines();
+    state_.search.setStyle(look_.body);
+    host_.requestRedraw();
+}
+
+// The tokens grow with the size of the font, which is enough for a font whose line is little higher than its size. A
+// taller one, such as Meiryo UI, would be cut.
+void MainWindow::fitLines() {
+    const auto lineOf = [this](const TextStyle& style) {
+        return std::ceil(host_.textSystem().createLayout("", style)->height());
+    };
+    const float line = lineOf(look_.body);
+    tokens::Sizes& sizes = look_.sizes;
+    for (float* height : {&sizes.menu_bar_height, &sizes.menu_bar_item_height, &sizes.control_height, &sizes.row_height,
+                          &sizes.header_height, &sizes.summary_height, &sizes.status_bar_height, &sizes.tab_height,
+                          &sizes.menu_item_height, &sizes.dialog_button_height}) {
+        *height = std::max(*height, line);
+    }
+    // The title of a dialog has the height of its fields.
+    sizes.dialog_control_height = std::max({sizes.dialog_control_height, line, lineOf(look_.title)});
+    sizes.log_row_height = std::max(sizes.log_row_height, lineOf(look_.log));
+}
+
+void MainWindow::setSystemDark(bool dark) {
+    if (dark == system_dark_) return;
+    system_dark_ = dark;
+    makeCurrentLook(false);
+}
+
+void MainWindow::fontsChanged() { makeCurrentLook(true); }
+
+void MainWindow::draw(Canvas& canvas, Rect window) {
+    const Snapshot nothing;
+    const Snapshot& snapshot = snapshot_ ? *snapshot_ : nothing;
+    Frame frame(canvas, text_, look_, snapshot, pointer_);
+    const tokens::Palette& p = look_.palette;
+    canvas.fillRect(window, p.frame);
+    regions_ = regions(window, state_.panes, look_.sizes);
+    title_zones_ = titleZonesOf(regions_.menu_bar, look_.sizes);
+
+    if (snapshot_) {
+        canvas.fillRect(regions_.toolbar, p.chrome);
+        canvas.fillRect({.x = regions_.toolbar.x,
+                         .y = regions_.toolbar.y,
+                         .width = regions_.toolbar.width,
+                         .height = look_.sizes.hairline},
+                        p.line);
+        canvas.fillRect(regions_.list, p.field);
+        if (regions_.details) canvas.fillRect(*regions_.details, p.surface);
+        if (regions_.log) canvas.fillRect(*regions_.log, p.field);
+
+        drawTree(frame, regions_.tree, state_);
+        if (state_.drop && !state_.drop->on_row) parts::dropOutline(frame, regions_.list);
+        drawSummary(frame, regions_.summary, state_);
+        drawStatus(frame, regions_.status_bar, state_);
+        drawSplitters(frame);
+        if (ring_) {
+            // The search field shows its focus itself.
+            if (pane_ == Pane::Tree) parts::focusRing(frame, regions_.tree);
+            if (pane_ == Pane::List) parts::focusRing(frame, regions_.list);
+            if (pane_ == Pane::Details && regions_.details) parts::focusRing(frame, *regions_.details);
+            if (pane_ == Pane::Log && regions_.log) parts::focusRing(frame, *regions_.log);
+        }
+    }
+    drawTitle(frame, title_zones_, shell_);
+    elements_ = frame.takeElements();
+    scrolls_ = frame.takeScrolls();
+
+    // What is under a pointer that rests can have moved.
+    if (pointer_at_ && !drag_) {
+        const std::optional<ElementId> hovered = pointer_.hovered;
+        pointer_.move(elements_, *pointer_at_);
+        if (hovered != pointer_.hovered) host_.requestRedraw();
+    }
+    drawTooltip(canvas, window);
+    text_.endFrame();
+}
+
+void MainWindow::drawSplitters(Frame& frame) const {
+    const Translator& t = *frame.snapshot.translator;
+    parts::splitter(frame, {.kind = "splitter", .key = "tree"}, regions_.tree_splitter, t.text("gui-folders"));
+    if (regions_.lower_splitter) {
+        parts::splitter(frame, {.kind = "splitter", .key = "lower"}, *regions_.lower_splitter,
+                        t.text(state_.panes.details ? "gui-details" : "gui-log"));
+    }
+    if (regions_.details_splitter) {
+        parts::splitter(frame, {.kind = "splitter", .key = "details"}, *regions_.details_splitter, t.text("gui-log"));
+    }
+}
+
+void MainWindow::drawTooltip(Canvas& canvas, const Rect& window) {
+    if (!tooltip_ || host_.now() - tooltip_->since < kTooltipDelay) return;
+    const Element* const element = tooltipAt(elements_, tooltip_->at);
+    if (element == nullptr || element->id != tooltip_->element) {
+        tooltip_.reset();
+        return;
+    }
+    const tokens::Sizes& sizes = look_.sizes;
+    const float padding = sizes.space_2;
+    const TextLayout& layout =
+            text_.get(element->tooltip, look_.body,
+                      {.kind = TextLimit::Kind::Wrap, .width = std::min(kTooltipWidth, window.width - 2 * padding)});
+    Rect box{.x = tooltip_->at.x,
+             .y = tooltip_->at.y + kCursorHeight,
+             .width = layout.width() + 2 * padding,
+             .height = layout.height() + 2 * padding};
+    // Above the pointer where there is no room below it.
+    if (box.y + box.height > window.y + window.height) box.y = tooltip_->at.y - box.height;
+    box.x = std::max(window.x, std::min(box.x, window.x + window.width - box.width));
+    box.y = std::max(window.y, box.y);
+    canvas.dropShadow(box, sizes.radius_lg, look_.palette.shadow_popup);
+    canvas.fillRect(box, look_.palette.popup, sizes.radius_lg);
+    canvas.strokeRect(box, look_.palette.border, sizes.hairline, sizes.radius_lg);
+    canvas.drawText(layout, {.x = box.x + padding, .y = box.y + padding}, look_.palette.text);
+    tooltip_->drawn = true;
+}
+
+void MainWindow::restTooltip(Point at) {
+    const Element* const element = drag_ || pointer_.down ? nullptr : tooltipAt(elements_, at);
+    if (element == nullptr) {
+        if (tooltip_ && tooltip_->drawn) host_.requestRedraw();
+        tooltip_.reset();
+        return;
+    }
+    // A tooltip that is shown stays where it is while the pointer is on the same element.
+    if (tooltip_ && tooltip_->element == element->id && tooltip_->drawn) return;
+    if (tooltip_ && tooltip_->drawn) host_.requestRedraw();
+    tooltip_ = Tooltip{.element = element->id, .at = at, .since = host_.now()};
+}
+
+void MainWindow::pointerMove(Point at) {
+    pointer_at_ = at;
+    if (drag_) {
+        drag(at);
+        return;
+    }
+    if (field_ != nullptr && pointer_.down) field_->pointerMove({.position = at, .shift = false, .click_count = 1});
+    const std::optional<ElementId> hovered = pointer_.hovered;
+    pointer_.move(elements_, at);
+    if (hovered != pointer_.hovered) host_.requestRedraw();
+    restTooltip(at);
+}
+
+void MainWindow::pointerLeave() {
+    pointer_at_.reset();
+    pointer_.leave();
+    tooltip_.reset();
+    host_.requestRedraw();
+}
+
+void MainWindow::pointerDown(Button button, const PointerEvent& event) {
+    const Point at = event.position;
+    pointer_at_ = at;
+    tooltip_.reset();
+    host_.requestRedraw();
+
+    const Element* const element = elementAt(elements_, at);
+    if (element != nullptr && element->field != nullptr) {
+        focusField(element->field);
+        pane_ = Pane::Search;
+        ring_ = false;
+    } else {
+        focusField(nullptr);
+        // A press in a pane gives it the keys, without a ring.
+        const std::optional<Rect> panes[] = {regions_.tree, regions_.list, regions_.details, regions_.log};
+        const Pane names[] = {Pane::Tree, Pane::List, Pane::Details, Pane::Log};
+        for (size_t i = 0; i < std::size(names); ++i) {
+            if (panes[i] && contains(*panes[i], at)) {
+                pane_ = names[i];
+                ring_ = false;
+            }
+        }
+    }
+    if (button != Button::Left) return;
+
+    pointer_.press(elements_, at);
+    if (element == nullptr) return;
+    if (element->field != nullptr) element->field->pointerDown(event);
+    if (element->role == Role::Splitter || element->role == Role::ScrollBar) startDrag(*element, at);
+}
+
+void MainWindow::startDrag(const Element& element, Point at) {
+    if (element.role == Role::ScrollBar) {
+        const std::optional<ScrollBarOf> of = scrollOfBar(scrolls_, element.id);
+        if (!of) return;
+        const std::optional<ScrollBar> bar = scrollBar(*of->area, of->axis, look_.sizes.scrollbar_width);
+        if (!bar) return;
+        if (contains(bar->thumb, at)) {
+            const bool across = of->axis == ScrollAxis::X;
+            drag_ = Drag{.id = element.id, .grip = across ? at.x - bar->thumb.x : at.y - bar->thumb.y};
+        } else {
+            pageScroll(*of->area, of->axis, at, look_.sizes.scrollbar_width);
+        }
+        return;
+    }
+    // Where the line was taken, so that it does not jump to the pointer.
+    float grip = 0;
+    if (element.id.key == "tree") {
+        grip = at.x - regions_.tree_splitter.x;
+    } else if (element.id.key == "lower" && regions_.lower_splitter) {
+        grip = at.y - regions_.lower_splitter->y;
+    } else if (element.id.key == "details" && regions_.details_splitter) {
+        grip = at.x - regions_.details_splitter->x;
+    }
+    drag_ = Drag{.id = element.id, .grip = grip};
+}
+
+void MainWindow::drag(Point at) {
+    host_.requestRedraw();
+    if (const std::optional<ScrollBarOf> of = scrollOfBar(scrolls_, drag_->id)) {
+        const float start = (of->axis == ScrollAxis::X ? at.x : at.y) - drag_->grip;
+        dragThumb(*of->area, of->axis, start, look_.sizes.scrollbar_width);
+    } else if (drag_->id.key == "tree") {
+        state_.panes.tree_width = at.x - drag_->grip - regions_.tree.x;
+    } else if (drag_->id.key == "lower" && regions_.lower) {
+        const float edge = at.y - drag_->grip;
+        state_.panes.lower_height = regions_.lower->y + regions_.lower->height - edge - look_.sizes.hairline;
+    } else if (drag_->id.key == "details" && regions_.lower) {
+        const float edge = at.x - drag_->grip;
+        state_.panes.details_share = (edge - regions_.lower->x) / (regions_.lower->width - look_.sizes.hairline);
+    }
+}
+
+void MainWindow::pointerUp(Button button, Point at) {
+    host_.requestRedraw();
+    if (button != Button::Left) return;
+    drag_.reset();
+    if (field_ != nullptr) field_->pointerUp();
+    const std::optional<ElementId> clicked = pointer_.release(elements_, at);
+    if (!clicked || !snapshot_) return;
+
+    onTree(*clicked, state_, *snapshot_, host_);
+    onStatus(*clicked, state_, host_);
+    // The search field is only shown in History.
+    if (!state_.history && field_ == &state_.search) focusField(nullptr);
+    if (!state_.history && pane_ == Pane::Search) pane_ = Pane::List;
+}
+
+void MainWindow::captureLost() {
+    pointer_.cancel();
+    drag_.reset();
+    tooltip_.reset();
+    if (field_ != nullptr) field_->pointerUp();
+    host_.requestRedraw();
+}
+
+void MainWindow::wheel(const WheelEvent& event) {
+    tooltip_.reset();
+    scrollByWheel(scrolls_, event.position, event.x, event.y, event.rows);
+    host_.requestRedraw();
+}
+
+bool MainWindow::keyDown(const KeyEvent& event) {
+    if (tooltip_) host_.requestRedraw();
+    tooltip_.reset();
+    if (field_ != nullptr) {
+        if (field_->keyDown(event)) return true;
+        if (event.key != Key::Tab && event.key != Key::Enter && event.key != Key::Escape) return false;
+    }
+    if (event.ctrl || event.alt) return false;
+    if (event.key == Key::Tab) {
+        moveFocus(event.shift);
+        return true;
+    }
+    if (field_ != nullptr) {
+        focusField(nullptr);
+        pane_ = Pane::List;
+        return true;
+    }
+    return false;
+}
+
+void MainWindow::moveFocus(bool back) {
+    std::vector<Pane> panes{Pane::Tree};
+    if (state_.history) panes.push_back(Pane::Search);
+    panes.push_back(Pane::List);
+    if (state_.panes.details) panes.push_back(Pane::Details);
+    if (state_.panes.log) panes.push_back(Pane::Log);
+    const auto found = std::ranges::find(panes, pane_);
+    const size_t at = found == panes.end() ? 0 : static_cast<size_t>(found - panes.begin());
+    pane_ = panes[(at + (back ? panes.size() - 1 : 1)) % panes.size()];
+    ring_ = true;
+    focusField(pane_ == Pane::Search ? &state_.search : nullptr);
+    host_.requestRedraw();
+}
+
+void MainWindow::focusField(TextField* field) {
+    if (field == field_) return;
+    if (field_ != nullptr) {
+        host_.finishComposition(CompositionEnd::Complete);
+        field_->setFocused(false);
+    }
+    field_ = field;
+    if (field_ != nullptr) field_->setFocused(true);
+}
+
+CursorKind MainWindow::cursorAt(Point at) const {
+    const Element* const element =
+            drag_ ? findElement(elements_, drag_->id) : elementAt(std::span<const Element>(elements_), at);
+    return element == nullptr ? CursorKind::Arrow : element->cursor;
+}
+
+void MainWindow::setShellState(const ShellState& state) {
+    if (state == shell_) return;
+    shell_ = state;
+    if (!shell_.active) {
+        focusField(nullptr);
+        tooltip_.reset();
+    }
+    host_.requestRedraw();
+}
+
+std::optional<std::chrono::milliseconds> MainWindow::untilNextFrame() const {
+    std::optional<std::chrono::milliseconds> next;
+    if (tooltip_ && !tooltip_->drawn) {
+        const auto left = std::chrono::ceil<std::chrono::milliseconds>(tooltip_->since + kTooltipDelay - host_.now());
+        next = std::max(left, std::chrono::milliseconds(0));
+    }
+    if (field_ != nullptr) {
+        if (const auto blink = field_->untilBlink()) next = next ? std::min(*next, *blink) : *blink;
+    }
+    return next;
+}
+
+void MainWindow::dragOver(Point at) {
+    const Element* const element = elementAt(elements_, at);
+    const bool on_row = element != nullptr && element->id.kind == "folder";
+    const DropTarget target{.folder = on_row ? element->id.key : state_.folder, .on_row = on_row};
+    if (state_.drop == target) return;
+    state_.drop = target;
+    host_.requestRedraw();
+}
+
+void MainWindow::dragLeave() {
+    if (!state_.drop) return;
+    state_.drop.reset();
+    host_.requestRedraw();
+}
+
+}  // namespace dwso

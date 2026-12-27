@@ -28,8 +28,9 @@ inline constexpr float kFakeHeight = 16;
 class FakeLayout : public TextLayout {
 public:
     FakeLayout(std::string text, std::vector<size_t> boundaries, std::vector<size_t> word_breaks,
-               const TextStyle& style = {}, const TextLimit& limit = {})
-        : text_(std::move(text)),
+               const TextStyle& style = {}, const TextLimit& limit = {}, float line_height = kFakeHeight)
+        : line_height_(line_height),
+          text_(std::move(text)),
           boundaries_(std::move(boundaries)),
           word_breaks_(std::move(word_breaks)),
           style_(style),
@@ -45,7 +46,7 @@ public:
         if (elided()) return kFakeAdvance * std::floor(limit_.width / kFakeAdvance);
         return lines() > 1 ? limit_.width : natural();
     }
-    float height() const override { return kFakeHeight * static_cast<float>(lines()); }
+    float height() const override { return line_height_ * static_cast<float>(lines()); }
     bool elided() const override { return limit_.kind == TextLimit::Kind::Ellipsis && natural() > limit_.width; }
 
     float caretX(size_t offset) const override {
@@ -77,6 +78,7 @@ private:
         return static_cast<int>(std::ceil(natural() / std::max(limit_.width, kFakeAdvance)));
     }
 
+    float line_height_;
     std::string text_;
     std::vector<size_t> boundaries_;
     std::vector<size_t> word_breaks_;
@@ -92,6 +94,7 @@ public:
     std::map<std::string, std::vector<size_t>, std::less<>> words;
 
     int layouts = 0;
+    float line_height = kFakeHeight;   // of the layouts made from now on
     std::vector<FontChoice> fonts;     // of the calls to setFonts
     std::vector<std::string> missing;  // what setFonts answers
     std::vector<std::string> installed;
@@ -118,11 +121,13 @@ public:
         const auto word = words.find(text);
         std::vector<size_t> word_breaks = word != words.end() ? word->second : boundaries;
         return std::make_unique<FakeLayout>(std::string(text), std::move(boundaries), std::move(word_breaks), style,
-                                            limit);
+                                            limit, line_height);
     }
 };
 
-class FakeHost : public FieldHost {
+// For a FieldHost and for what is built on it.
+template <class Host>
+class BasicFakeHost : public Host {
 public:
     FakeTextSystem text_system;
     std::chrono::steady_clock::time_point time;
@@ -155,6 +160,8 @@ public:
         if (on_finish) on_finish(how);
     }
 };
+
+using FakeHost = BasicFakeHost<FieldHost>;
 
 // One call to a canvas. Members that the call does not have keep their defaults.
 struct DrawCall {

@@ -187,15 +187,25 @@ target_link_libraries(dwso_contract_tests PRIVATE dwso_contract Catch2::Catch2Wi
 dwso_configure_target(dwso_contract_tests)
 catch_discover_tests(dwso_contract_tests)
 
+# The made-up data of the mock of the window.
+add_library(dwso_mock_data STATIC support/mock_data.cpp)
+target_include_directories(dwso_mock_data PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
+target_link_libraries(dwso_mock_data PUBLIC dwso_contract)
+dwso_configure_target(dwso_mock_data)
+
 add_executable(dwso_ui_tests
+    ui/bars_test.cpp
     ui/frame_test.cpp
+    ui/layout_test.cpp
     ui/look_test.cpp
+    ui/main_window_test.cpp
     ui/parts_test.cpp
     ui/scroll_test.cpp
     ui/text_cache_test.cpp
     ui/text_field_test.cpp
+    ui/tree_test.cpp
 )
-target_link_libraries(dwso_ui_tests PRIVATE dwso_ui Catch2::Catch2WithMain)
+target_link_libraries(dwso_ui_tests PRIVATE dwso_ui dwso_mock_data Catch2::Catch2WithMain)
 dwso_configure_target(dwso_ui_tests)
 catch_discover_tests(dwso_ui_tests)
 

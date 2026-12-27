@@ -18,12 +18,12 @@ namespace {
 using std::string_view_literals::operator""sv;
 using std::chrono::milliseconds;
 
-// The text starts 6 to the right of the field, and a line of height 16 is centred in it.
-constexpr Rect kBounds{100, 50, 212, 28};
-constexpr float kTextLeft = 106;
+// The text starts 7 to the right of the field, and a line of height 16 is centred in it.
+constexpr Rect kBounds{100, 50, 214, 28};
+constexpr float kTextLeft = 107;
 constexpr float kTextTop = 56;
 // Room for 50 of text.
-constexpr Rect kNarrowBounds{100, 50, 62, 28};
+constexpr Rect kNarrowBounds{100, 50, 64, 28};
 
 bool press(TextField& field, Key key, bool shift = false, bool ctrl = false, bool alt = false) {
     return field.keyDown({.key = key, .shift = shift, .ctrl = ctrl, .alt = alt});
