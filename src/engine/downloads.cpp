@@ -341,10 +341,19 @@ void Downloads::finishStopped(Uuid id) {
             event = DownloadEvent::Kind::Changed;
             break;
         }
-        case StopKind::Remove:
-            runs_.at(id).end->removed = takeRecord(id);
+        case StopKind::Remove: {
+            std::optional<DownloadTask> removed = takeRecord(id);
+            RunEnd& end = *runs_.at(id).end;
+            if (end.removers > 0) {
+                end.removed = std::move(removed);
+            } else if (removed) {
+                removed->status = DownloadStatus::Deleted;
+                // Before the event below, so that whoever hears of the removal finds the record.
+                history_.add(std::move(*removed));
+            }
             event = DownloadEvent::Kind::Removed;
             break;
+        }
     }
     endRun(id, stop);
     if (!event) return;
@@ -408,7 +417,9 @@ asio::awaitable<std::vector<std::expected<std::optional<DownloadTask>, Busy>>> D
     std::vector<std::shared_ptr<RunEnd>> ends(ids.size());
     std::vector<std::shared_ptr<RunEnd>> stopping;
     for (size_t i = 0; i < ids.size(); ++i) {
-        if (runs_.contains(ids[i])) {
+        if (const auto run = runs_.find(ids[i]); run != runs_.end()) {
+            // Counted before the stop, which ends a run that waits for a slot at once.
+            ++run->second.end->removers;
             ends[i] = requestStop(ids[i], {.kind = StopKind::Remove});
             stopping.push_back(ends[i]);
         } else if (std::optional<DownloadTask> task = takeRecord(ids[i])) {
@@ -421,6 +432,7 @@ asio::awaitable<std::vector<std::expected<std::optional<DownloadTask>, Busy>>> D
     co_await waitFor(std::move(stopping), settings_.claim_wait);
     for (size_t i = 0; i < ids.size(); ++i) {
         if (!ends[i]) continue;
+        --ends[i]->removers;
         if (!ends[i]->done) {
             results[i] = std::unexpected(Busy{ids[i]});
         } else {

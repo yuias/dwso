@@ -519,6 +519,34 @@ TEST_CASE("Runs of a batch that do not end are each answered with Busy, and stop
     f.until([&] { return !f.downloads->hasRuns(); });
 }
 
+TEST_CASE("A download whose remove was given up goes to History as deleted when it is removed") {
+    Fixture f({.claim_wait = 1ms});
+    f.attempts.stubborn = true;
+    const Uuid id = f.add();
+    f.start(id);
+    f.until([&] { return f.attempts.running(id) != nullptr; });
+    REQUIRE_FALSE(f.complete(f.downloads->remove({id})).at(0).has_value());
+    CHECK(f.downloads->historyTask(id) == nullptr);
+
+    f.end(id, {});
+    f.until([&] { return !f.downloads->hasRuns(); });
+
+    CHECK(f.downloads->task(id) == nullptr);
+    REQUIRE(f.downloads->historyTask(id) != nullptr);
+    CHECK(f.downloads->historyTask(id)->status == DownloadStatus::Deleted);
+}
+
+TEST_CASE("A running download that is removed in time is left out of History for the caller") {
+    Fixture f;
+    const Uuid id = f.add();
+    f.start(id);
+    f.until([&] { return f.attempts.running(id) != nullptr; });
+
+    CHECK(f.remove(id).value().id == id);
+
+    CHECK(f.downloads->historyTask(id) == nullptr);
+}
+
 TEST_CASE("A remove of several tasks gives their records in the order of the ids") {
     Fixture f({.total = 1});
     const Uuid running = f.add("http://host.test/1");

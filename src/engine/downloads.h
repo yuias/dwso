@@ -197,7 +197,8 @@ public:
     // pauseRunning of every run of the folder, or of all, except those that are finishing.
     asio::awaitable<BatchCounts> pauseAll(std::optional<std::string> folder_id);
     // Takes the tasks out of the queue and returns their records, in the order of the ids; nothing for one that is
-    // not there. The files stay. Stops are asked for first and then waited for together.
+    // not there. The files stay. Stops are asked for first and then waited for together. A task that is answered Busy
+    // is taken out when its run ends, and then goes to History as Deleted, because no caller gets its record.
     asio::awaitable<std::vector<std::expected<std::optional<DownloadTask>, Busy>>> remove(std::vector<Uuid> ids);
     // Puts the task into the folder. A run is stopped, and its task is Pending there.
     asio::awaitable<std::expected<void, Error>> moveToFolder(Uuid id, std::string folder_id);
@@ -274,6 +275,7 @@ private:
         bool done = false;
         std::optional<StopRequest> stopped{};  // nothing when the run ended by itself
         std::optional<DownloadTask> removed{};
+        size_t removers = 0;                                       // of the commands that still wait for `removed`
         std::vector<std::weak_ptr<asio::steady_timer>> waiters{};  // cancelled when done
     };
 

@@ -63,7 +63,8 @@ bool isMutating(const Request& request) {
 }
 
 std::optional<FinalState> finalState(const Downloads& downloads, Uuid id) {
-    if (const DownloadTask* done = downloads.historyTask(id)) {
+    // History holds the deleted downloads too, which are gone and not completed.
+    if (const DownloadTask* done = downloads.historyTask(id); done && done->status != DownloadStatus::Deleted) {
         return FinalState{.outcome = WaitOutcome::Completed, .task = *done};
     }
     const DownloadTask* task = downloads.task(id);

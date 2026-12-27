@@ -794,6 +794,22 @@ TEST_CASE("A wait ends when its download completes, fails, is paused or is remov
     CHECK(reply.task.has_value() == (outcome != WaitOutcome::Removed));
 }
 
+TEST_CASE("A wait for a download whose remove was given up ends as removed") {
+    Home home;
+    home.config.download.claim_wait_ms = 1;
+    home.attempts->stubborn = true;
+    home.start();
+    const Uuid id = home.add("http://host.test/file.bin", std::nullopt, true);
+    home.untilRunning(id);
+    std::future<Response> future = home.begin(request::Wait{.id = id});
+    CHECK(home.goesOn(future));
+    CHECK(home.expect<response::Error>(request::Remove{.id = id}).code == ErrorCode::InvalidInput);
+
+    home.end(id, {});
+
+    CHECK(waited(future).outcome == WaitOutcome::Removed);
+}
+
 TEST_CASE("A wait whose time limit has passed ends with it, and one with time left goes on") {
     Home home;
     home.start();
