@@ -209,6 +209,51 @@ TEST_CASE("A reply of 16 MiB with its line feed is read, and one byte more is re
     checkFailure(sendRequest(longer, request::Ping{}, kLong), "host response exceeds 16 MiB");
 }
 
+TEST_CASE("A probe finds no dwso for a name that no server has") {
+    CHECK(probeDaemon(testPipeName()).kind == DaemonProbe::Kind::NotRunning);
+}
+
+TEST_CASE("A probe gives the pid of a server that answers") {
+    const std::string name = testPipeName();
+    const PipeServer server(name, replying(kPong));
+
+    const DaemonProbe probe = probeDaemon(name);
+
+    CHECK(probe.kind == DaemonProbe::Kind::Running);
+    CHECK(probe.pid == 7);
+    CHECK(server.lines() == std::vector<std::string>{R"({"type":"ping"})"});
+}
+
+TEST_CASE("A probe of a holder that stays silent gives up after 2 seconds") {
+    const std::string name = testPipeName();
+    const PipeServer server(name, [](Connection& connection) { connection.waitForClose(); });
+    const auto start = std::chrono::steady_clock::now();
+
+    const DaemonProbe probe = probeDaemon(name);
+
+    CHECK(probe.kind == DaemonProbe::Kind::Unreachable);
+    CHECK(probe.detail == "control pipe request timed out");
+    CHECK(std::chrono::steady_clock::now() - start >= std::chrono::seconds(2));
+}
+
+TEST_CASE("A probe cannot reach a dwso of another protocol version or one that answers something else") {
+    const std::string other = testPipeName();
+    const PipeServer newer(other, replying(R"({"type":"pong","protocol":2,"pid":7,"version":"v"})"));
+    const DaemonProbe mismatch = probeDaemon(other);
+    CHECK(mismatch.kind == DaemonProbe::Kind::Unreachable);
+    CHECK(mismatch.detail == "protocol mismatch: host speaks 2, client speaks 1");
+
+    const std::string odd = testPipeName();
+    const PipeServer server(odd, replying(R"({"type":"ok","message":"v"})"));
+    const DaemonProbe unexpected = probeDaemon(odd);
+    CHECK(unexpected.kind == DaemonProbe::Kind::Unreachable);
+    CHECK(unexpected.detail == "unexpected reply to ping: ok");
+
+    const DaemonProbe invalid = probeDaemon("dwso");
+    CHECK(invalid.kind == DaemonProbe::Kind::Unreachable);
+    CHECK(invalid.detail.starts_with("invalid pipe name: "));
+}
+
 TEST_CASE("A reply that is not a response is an error") {
     const std::string name = testPipeName();
     const PipeServer server(name, replying(R"({"type":"none"})"));

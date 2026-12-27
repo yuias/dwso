@@ -2,6 +2,7 @@
 #define DWSO_PLATFORM_WINDOWS_PIPE_CLIENT_H_
 
 #include <chrono>
+#include <cstdint>
 #include <expected>
 #include <optional>
 #include <string>
@@ -32,6 +33,22 @@ std::expected<std::string, PipeError> exchangeLine(std::string_view pipe_name, s
 
 std::expected<Response, PipeError> sendRequest(std::string_view pipe_name, const Request& request,
                                                std::optional<std::chrono::milliseconds> timeout);
+
+// Whether a dwso serves this name, as its answer to a `ping` tells.
+struct DaemonProbe {
+    enum class Kind {
+        Running,
+        NotRunning,
+        Unreachable,  // the name is there, and no answer that can be used
+    };
+
+    Kind kind = Kind::NotRunning;
+    uint32_t pid = 0;      // of Running
+    std::string detail{};  // of Unreachable
+};
+
+// Waits up to 2 seconds for the answer. A dwso of another protocol version is Unreachable.
+DaemonProbe probeDaemon(std::string_view pipe_name);
 
 }  // namespace dwso
 

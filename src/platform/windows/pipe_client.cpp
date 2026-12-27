@@ -17,6 +17,7 @@
 #include <system_error>
 #include <thread>
 #include <utility>
+#include <variant>
 
 #include "base/error.h"
 #include "base/utf.h"
@@ -32,6 +33,7 @@ using Clock = std::chrono::steady_clock;
 
 constexpr std::chrono::seconds kBusyLimit(2);
 constexpr std::chrono::milliseconds kBusyPause(50);
+constexpr std::chrono::seconds kPingLimit(2);
 constexpr size_t kMaxReplyBytes = 16 * 1024 * 1024;  // with the line feed
 
 std::unexpected<PipeError> failure(std::string message, PipeErrorKind kind = PipeErrorKind::Other) {
@@ -175,6 +177,25 @@ std::expected<Response, PipeError> sendRequest(std::string_view pipe_name, const
     auto response = decodeResponse(*reply);
     if (!response) return failure(response.error().message);
     return std::move(*response);
+}
+
+DaemonProbe probeDaemon(std::string_view pipe_name) {
+    using Kind = DaemonProbe::Kind;
+    const auto reply = sendRequest(pipe_name, request::Ping{}, kPingLimit);
+    if (!reply) {
+        if (reply.error().kind == PipeErrorKind::NotFound) return {.kind = Kind::NotRunning};
+        return {.kind = Kind::Unreachable, .detail = reply.error().message};
+    }
+    const auto* pong = std::get_if<response::Pong>(&*reply);
+    if (!pong) {
+        return {.kind = Kind::Unreachable, .detail = std::format("unexpected reply to ping: {}", responseType(*reply))};
+    }
+    if (pong->protocol != kProtocolVersion) {
+        return {.kind = Kind::Unreachable,
+                .detail = std::format("protocol mismatch: host speaks {}, client speaks {}", pong->protocol,
+                                      kProtocolVersion)};
+    }
+    return {.kind = Kind::Running, .pid = pong->pid};
 }
 
 }  // namespace dwso
