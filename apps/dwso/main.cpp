@@ -18,6 +18,7 @@
 #include <string_view>
 #include <thread>
 #include <utility>
+#include <variant>
 #include <vector>
 
 #include "base/file.h"
@@ -27,6 +28,7 @@
 #include "cli/daemon.h"
 #include "cli/error.h"
 #include "cli/file_commands.h"
+#include "cli/log_commands.h"
 #include "cli/route.h"
 #include "cli/streams.h"
 #include "cli/task_commands.h"
@@ -44,6 +46,7 @@ namespace {
 
 constexpr std::chrono::milliseconds kStopProbePeriod(200);  // of `daemon stop`
 constexpr std::chrono::milliseconds kProgressPeriod(500);   // of `start --wait`
+constexpr std::chrono::milliseconds kFollowPeriod(100);     // of `logs -f`
 
 AppLog* g_log = nullptr;  // for onAbort, while there is one
 
@@ -136,6 +139,19 @@ int written(const CommandResult& result) {
     return result.code;
 }
 
+int runLogs(const Command& command, const ConfigDir& dir, AppLog& log) {
+    // Only `logs -f` has an end to wait for. Ctrl+C ends the other commands as Windows does it.
+    const auto* logs = std::get_if<command::Logs>(&command);
+    std::optional<StopEvent> stop;
+    if (logs && logs->follow) stop.emplace();
+    return runLogCommand(command, {.config_dir = dir,
+                                   .default_directory = pathText(defaultDownloadDirectory()),
+                                   .log = log,
+                                   .out = writeOutput,
+                                   .err = standardStreams().err,
+                                   .wait = [&stop] { return !stop || stop->waitFor(kFollowPeriod); }});
+}
+
 // The command, in this process.
 int runHere(const Command& command, const ConfigDir& dir, AppLog& log) {
     switch (handlerOf(command)) {
@@ -147,7 +163,7 @@ int runHere(const Command& command, const ConfigDir& dir, AppLog& log) {
         case Handler::Files:
             return written(runFileCommand(
                     command, {.config_dir = dir, .default_directory = pathText(defaultDownloadDirectory())}));
-        case Handler::Logs:
+        case Handler::Logs: return runLogs(command, dir, log);
         case Handler::Bridge: return failed(standardStreams(), {.message = "not implemented yet"});
         case Handler::None: break;
     }

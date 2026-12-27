@@ -57,6 +57,7 @@ add_executable(dwso_cli_tests
     cli/arguments_test.cpp
     cli/daemon_test.cpp
     cli/file_commands_test.cpp
+    cli/log_commands_test.cpp
     cli/report_json_test.cpp
     cli/report_test.cpp
     cli/route_test.cpp
