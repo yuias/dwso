@@ -1,0 +1,70 @@
+/*
+ * Placement of the regions of the main window. Sizes come from tokens.css;
+ * the parts themselves are styled in parts.css, so this file decides only where
+ * a region sits and which one takes the free space.
+ *
+ *   menu bar
+ *   toolbar
+ *   tree | summary line, list, lower pane (details | log)
+ *   status bar
+ */
+
+.window {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  background: var(--frame);
+}
+.menu-bar,
+.toolbar,
+.status-bar {
+  flex: none;
+}
+
+.workspace {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+}
+
+.tree-pane {
+  flex: none;
+  width: var(--tree-width);
+  overflow: hidden;
+}
+
+.main-col {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+}
+.upper {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+}
+.summary {
+  flex: none;
+}
+
+/* The list takes the free height */
+.upper .list {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+  overflow: hidden;
+}
+.upper .list > * {
+  flex: none;
+}
+.upper .list > .list-empty {
+  flex: 1;
+}
+
+.lower {
+  flex: none;
+}

@@ -1,0 +1,117 @@
+/*
+ * The reset, the fonts, the frame of a page and the focus ring. Values come
+ * from tokens.css; this file holds no colour and no size of its own. The rules
+ * that show and hide a state's markup are in mock.js, which sets `hidden` on
+ * the elements that carry data-when-* or data-unless-*, so a state is added in
+ * one place.
+ */
+
+/* The interface font and the log font are read from the installed fonts. The
+   Japanese family is listed after the Latin one in tokens.css, so a glyph that
+   the first does not have comes from the second. */
+@font-face {
+  font-family: 'Segoe UI';
+  font-weight: 400;
+  src: local('Segoe UI');
+}
+@font-face {
+  font-family: 'Segoe UI';
+  font-weight: 600;
+  src: local('Segoe UI Semibold');
+}
+@font-face {
+  font-family: 'Yu Gothic UI';
+  font-weight: 400;
+  src: local('Yu Gothic UI');
+}
+@font-face {
+  font-family: 'Yu Gothic UI';
+  font-weight: 600;
+  src: local('Yu Gothic UI Semibold');
+}
+@font-face {
+  font-family: 'Consolas';
+  font-weight: 400;
+  src: local('Consolas');
+}
+@font-face {
+  font-family: 'MS Gothic';
+  font-weight: 400;
+  src: local('MS Gothic');
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0;
+}
+
+/* The native parts of a page (scrollbars, form controls) follow the theme */
+:root[data-theme='dark'] {
+  color-scheme: dark;
+}
+:root[data-theme='light'] {
+  color-scheme: light;
+}
+
+html {
+  min-width: var(--window-min-width);
+  min-height: var(--window-min-height);
+  background: var(--frame);
+  color: var(--text);
+  font-family: var(--font-ui);
+  font-size: var(--text-md);
+  font-weight: var(--weight-regular);
+  line-height: var(--leading-md);
+  -webkit-text-size-adjust: none;
+  scrollbar-width: thin;
+  scrollbar-color: var(--scrollbar) transparent;
+}
+
+/* A page is the default window. The gallery and the index are not windows and
+   grow with their content. */
+body {
+  position: relative;
+  width: var(--page-width);
+  height: var(--page-height);
+  overflow: hidden;
+  background: var(--surface);
+}
+body[data-page='gallery'],
+body[data-page='index'] {
+  height: auto;
+  overflow: visible;
+}
+
+button,
+input,
+select,
+textarea {
+  font: inherit;
+  color: inherit;
+}
+button {
+  background: none;
+  border: 0;
+  cursor: default;
+}
+a {
+  color: var(--accent-text);
+}
+ul,
+ol {
+  list-style: none;
+}
+
+[hidden] {
+  display: none !important;
+}
+
+/* One focus ring for every part, drawn inside the part's box so a neighbour
+   or an overflow clip cannot cut it */
+:focus-visible {
+  outline: var(--focus-ring) solid var(--accent);
+  outline-offset: calc(var(--focus-ring) * -1);
+}

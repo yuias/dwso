@@ -167,6 +167,15 @@ add_dependencies(dwso_support_tests dwso_test_child)
 dwso_configure_target(dwso_support_tests)
 catch_discover_tests(dwso_support_tests PROPERTIES LABELS programs)
 
+# The generator of the look headers, and the headers that the build made with it.
+add_executable(dwso_look_tests
+    look/css_test.cpp
+    look/svg_test.cpp
+)
+target_link_libraries(dwso_look_tests PRIVATE dwso_look_generator dwso_ui Catch2::Catch2WithMain)
+dwso_configure_target(dwso_look_tests)
+catch_discover_tests(dwso_look_tests)
+
 add_executable(dwso_ui_tests ui/text_field_test.cpp)
 target_link_libraries(dwso_ui_tests PRIVATE dwso_ui Catch2::Catch2WithMain)
 dwso_configure_target(dwso_ui_tests)

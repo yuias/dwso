@@ -26,6 +26,7 @@ include(cmake/dependencies.cmake)
 include(cmake/targets.cmake)
 
 enable_testing()
+add_subdirectory(tools/generate_look)
 add_subdirectory(src)
 add_subdirectory(tests)
 if(WIN32)
