@@ -1,5 +1,6 @@
 #include "model/text.h"
 
+#include <algorithm>
 #include <array>
 #include <cstddef>
 #include <cstdint>
@@ -58,10 +59,25 @@ std::string formatDuration(uint64_t seconds) {
 }
 
 uint8_t percent(uint64_t downloaded, uint64_t total) {
-    // Checked before the conversion, which is undefined in C++ for a value that does not fit.
-    const double value = static_cast<double>(downloaded) / static_cast<double>(total) * 100.0;
-    if (value >= 255.0) return 255;
-    return value > 0.0 ? static_cast<uint8_t>(value) : 0;  // NaN is not greater than 0
+    constexpr uint64_t kMost = 255;
+    if (total == 0) return downloaded == 0 ? 0 : kMost;
+    const uint64_t whole = downloaded / total;
+    if (whole > kMost / 100) return kMost;
+
+    // In integers, because a double gives 28 for 29 of 100. The hundred times the remainder is not computed, since it
+    // can be larger than 64 bits hold; the remainder is added a hundred times instead, and the totals are counted.
+    const uint64_t rest = downloaded % total;
+    uint64_t hundredths = 0;
+    uint64_t sum = 0;  // always below total
+    for (int i = 0; i < 100; ++i) {
+        if (sum >= total - rest) {
+            sum -= total - rest;
+            ++hundredths;
+        } else {
+            sum += rest;
+        }
+    }
+    return static_cast<uint8_t>(std::min(whole * 100 + hundredths, kMost));
 }
 
 std::string decodeTextFile(std::string_view bytes) {

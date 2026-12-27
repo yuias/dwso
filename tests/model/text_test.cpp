@@ -35,6 +35,8 @@ TEST_CASE("A percentage stops at 255 and is 0 for nothing of nothing") {
     CHECK(percent(254, 100) == 254);
 }
 
+TEST_CASE("A percentage is exact where a double falls short of the whole number") { CHECK(percent(29, 100) == 29); }
+
 TEST_CASE("A text file in UTF-16 with its mark is read") {
     // `[S]`, a line feed, then U+65E5 and U+672C, and one byte too many.
     CHECK(decodeTextFile("\xFF\xFE[\0S\0]\0\n\0\xE5\x65\x2C\x67x"sv) == "[S]\n日本");
