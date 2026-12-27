@@ -200,4 +200,26 @@ std::expected<void, Error> setConfigValue(Config& config, std::string_view key, 
     return {};
 }
 
+std::expected<void, Error> setFolderValue(Folder& folder, std::string_view key, std::string_view value) {
+    const auto set_flag = [&](auto& target) {
+        bool flag = false;
+        return assignBool(flag, value).transform([&] { target = flag; });
+    };
+    if (key == "auto_date_directory") return set_flag(folder.auto_date_directory);
+    if (key == "auto_start_downloads") return set_flag(folder.auto_start_downloads);
+    if (key == "scripts_enabled") return set_flag(folder.scripts_enabled);
+    if (key == "max_concurrent") {
+        uint32_t number = 0;
+        return assignNumber(number, value).transform([&] { folder.max_concurrent = number; });
+    }
+    if (key == "user_agent") {
+        folder.user_agent = std::string(value);
+        return {};
+    }
+    return std::unexpected(Error{std::format(
+            "Unknown configuration key: {}. Valid keys: auto_date_directory, auto_start_downloads, max_concurrent, "
+            "scripts_enabled, user_agent",
+            key)});
+}
+
 }  // namespace dwso

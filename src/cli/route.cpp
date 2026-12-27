@@ -86,6 +86,56 @@ constexpr Route kindOf(const command::ScriptDisable& /*command*/) { return Route
 constexpr Route kindOf(const command::ScriptTest& /*command*/) { return Route::Own; }
 constexpr Route kindOf(const command::ScriptReload& /*command*/) { return Route::Routed; }
 
+// The same for where it runs in this process.
+constexpr Handler handlerFor(const command::Add& /*command*/) { return Handler::Downloads; }
+constexpr Handler handlerFor(const command::BatchAdd& /*command*/) { return Handler::Downloads; }
+constexpr Handler handlerFor(const command::List& /*command*/) { return Handler::Downloads; }
+constexpr Handler handlerFor(const command::Status& /*command*/) { return Handler::Downloads; }
+constexpr Handler handlerFor(const command::Start& /*command*/) { return Handler::Downloads; }
+constexpr Handler handlerFor(const command::Pause& /*command*/) { return Handler::Downloads; }
+constexpr Handler handlerFor(const command::Remove& /*command*/) { return Handler::Downloads; }
+constexpr Handler handlerFor(const command::StartAll& /*command*/) { return Handler::Downloads; }
+constexpr Handler handlerFor(const command::PauseAll& /*command*/) { return Handler::Downloads; }
+constexpr Handler handlerFor(const command::Wait& /*command*/) { return Handler::Downloads; }
+constexpr Handler handlerFor(const command::Modify& /*command*/) { return Handler::Downloads; }
+constexpr Handler handlerFor(const command::Priority& /*command*/) { return Handler::Downloads; }
+constexpr Handler handlerFor(const command::Move& /*command*/) { return Handler::Downloads; }
+constexpr Handler handlerFor(const command::Clear& /*command*/) { return Handler::Files; }
+constexpr Handler handlerFor(const command::ConfigGet& /*command*/) { return Handler::Files; }
+constexpr Handler handlerFor(const command::ConfigSet& /*command*/) { return Handler::Downloads; }
+constexpr Handler handlerFor(const command::ConfigShow& /*command*/) { return Handler::Files; }
+constexpr Handler handlerFor(const command::FolderList& /*command*/) { return Handler::Files; }
+constexpr Handler handlerFor(const command::FolderShow& /*command*/) { return Handler::Files; }
+constexpr Handler handlerFor(const command::FolderCreate& /*command*/) { return Handler::Files; }
+constexpr Handler handlerFor(const command::FolderConfig& /*command*/) { return Handler::Files; }
+constexpr Handler handlerFor(const command::FolderDelete& /*command*/) { return Handler::Files; }
+constexpr Handler handlerFor(const command::ExportQueue& /*command*/) { return Handler::Files; }
+constexpr Handler handlerFor(const command::ExportConfig& /*command*/) { return Handler::Files; }
+constexpr Handler handlerFor(const command::ImportQueue& /*command*/) { return Handler::Files; }
+constexpr Handler handlerFor(const command::ImportConfig& /*command*/) { return Handler::Files; }
+constexpr Handler handlerFor(const command::Logs& /*command*/) { return Handler::Logs; }
+constexpr Handler handlerFor(const command::History& /*command*/) { return Handler::Logs; }
+constexpr Handler handlerFor(const command::Stats& /*command*/) { return Handler::Logs; }
+constexpr Handler handlerFor(const command::DebugManagerState& /*command*/) { return Handler::Files; }
+constexpr Handler handlerFor(const command::DebugFolderSlots& /*command*/) { return Handler::Files; }
+constexpr Handler handlerFor(const command::DebugTask& /*command*/) { return Handler::Files; }
+constexpr Handler handlerFor(const command::DebugValidateConfig& /*command*/) { return Handler::Files; }
+constexpr Handler handlerFor(const command::DebugCheckQueue& /*command*/) { return Handler::Files; }
+constexpr Handler handlerFor(const command::TestGenerateTasks& /*command*/) { return Handler::Files; }
+constexpr Handler handlerFor(const command::TestResetQueue& /*command*/) { return Handler::Files; }
+constexpr Handler handlerFor(const command::TestResetConfig& /*command*/) { return Handler::Files; }
+constexpr Handler handlerFor(const command::BridgeInstall& /*command*/) { return Handler::Bridge; }
+constexpr Handler handlerFor(const command::BridgeUninstall& /*command*/) { return Handler::Bridge; }
+constexpr Handler handlerFor(const command::BridgeStatus& /*command*/) { return Handler::Bridge; }
+constexpr Handler handlerFor(const command::DaemonPing& /*command*/) { return Handler::None; }
+constexpr Handler handlerFor(const command::DaemonStatus& /*command*/) { return Handler::None; }
+constexpr Handler handlerFor(const command::DaemonStop& /*command*/) { return Handler::None; }
+constexpr Handler handlerFor(const command::ScriptList& /*command*/) { return Handler::None; }
+constexpr Handler handlerFor(const command::ScriptEnable& /*command*/) { return Handler::None; }
+constexpr Handler handlerFor(const command::ScriptDisable& /*command*/) { return Handler::None; }
+constexpr Handler handlerFor(const command::ScriptTest& /*command*/) { return Handler::None; }
+constexpr Handler handlerFor(const command::ScriptReload& /*command*/) { return Handler::None; }
+
 std::unexpected<CliError> invalidInput(std::string message) {
     return std::unexpected(CliError{.code = exit_code::kInvalidInput, .message = std::move(message)});
 }
@@ -288,6 +338,10 @@ int sendToDaemon(const Command& command, const DaemonLink& daemon, const Streams
 
 Route routeOf(const Command& command) {
     return std::visit([](const auto& body) { return kindOf(body); }, command);
+}
+
+Handler handlerOf(const Command& command) {
+    return std::visit([](const auto& body) { return handlerFor(body); }, command);
 }
 
 std::expected<Request, CliError> requestFor(const Command& command) {

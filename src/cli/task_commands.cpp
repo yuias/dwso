@@ -30,17 +30,6 @@
 namespace dwso {
 namespace {
 
-// Whether the command is one of those that this file runs.
-bool onDownloads(const Command& command) {
-    return std::holds_alternative<command::Add>(command) || std::holds_alternative<command::BatchAdd>(command) ||
-           std::holds_alternative<command::List>(command) || std::holds_alternative<command::Status>(command) ||
-           std::holds_alternative<command::Start>(command) || std::holds_alternative<command::Pause>(command) ||
-           std::holds_alternative<command::Remove>(command) || std::holds_alternative<command::StartAll>(command) ||
-           std::holds_alternative<command::PauseAll>(command) || std::holds_alternative<command::Wait>(command) ||
-           std::holds_alternative<command::Modify>(command) || std::holds_alternative<command::Priority>(command) ||
-           std::holds_alternative<command::Move>(command) || std::holds_alternative<command::ConfigSet>(command);
-}
-
 // What only a daemon can do, because this process ends with the command.
 std::optional<CliError> needsDaemon(const Command& command) {
     if (const auto* add = std::get_if<command::Add>(&command); add && add->immediate) {
@@ -234,8 +223,6 @@ private:
 }  // namespace
 
 int runOwnCommand(const Command& command, const OwnContext& context) {
-    if (!onDownloads(command)) return failed(context.io, {.message = "not implemented yet"});
-
     EngineOptions options = context.engine();
     writeToLog(options, context.log);
     const ConfigDir dir = options.config_dir;

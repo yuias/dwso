@@ -11,6 +11,7 @@
 #include <optional>
 #include <set>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <variant>
 #include <vector>
@@ -379,6 +380,20 @@ TEST_CASE("daemon stop without a reply succeeds when the daemon is gone") {
     routing.probes = {kRunning};
     CHECK(routing.run(command::DaemonStop{}) == 5);
     CHECK(routing.errors == "Error: closed\n");
+}
+
+template <size_t... Index>
+std::vector<Command> everyCommand(std::index_sequence<Index...> /*indices*/) {
+    return {Command(std::in_place_index<Index>)...};
+}
+
+TEST_CASE("Every command that can run in its own process has what runs it there") {
+    for (const Command& command : everyCommand(std::make_index_sequence<std::variant_size_v<Command>>())) {
+        const std::string_view name = std::visit([](const auto& body) { return body.kName; }, command);
+        INFO(name);
+        const bool never_here = routeOf(command) == Route::Daemon || name.starts_with("script ");
+        CHECK((handlerOf(command) == Handler::None) == never_here);
+    }
 }
 
 }  // namespace

@@ -13,6 +13,7 @@
 #include <format>
 #include <memory>
 #include <optional>
+#include <stdexcept>
 #include <string>
 #include <string_view>
 #include <thread>
@@ -25,6 +26,7 @@
 #include "cli/arguments.h"
 #include "cli/daemon.h"
 #include "cli/error.h"
+#include "cli/file_commands.h"
 #include "cli/route.h"
 #include "cli/streams.h"
 #include "cli/task_commands.h"
@@ -126,15 +128,37 @@ DaemonLink linkTo(const std::string& pipe) {
             .pause = [] { std::this_thread::sleep_for(kStopProbePeriod); }};
 }
 
+int written(const CommandResult& result) {
+    const Streams io = standardStreams();
+    io.err(result.warnings);
+    io.out(result.output);
+    io.err(result.errors);
+    return result.code;
+}
+
+// The command, in this process.
+int runHere(const Command& command, const ConfigDir& dir, AppLog& log) {
+    switch (handlerOf(command)) {
+        case Handler::Downloads:
+            return runOwnCommand(command, {.engine = [&dir] { return engineOptions(dir); },
+                                           .log = log,
+                                           .io = standardStreams(),
+                                           .pause = [] { std::this_thread::sleep_for(kProgressPeriod); }});
+        case Handler::Files:
+            return written(runFileCommand(
+                    command, {.config_dir = dir, .default_directory = pathText(defaultDownloadDirectory())}));
+        case Handler::Logs:
+        case Handler::Bridge: return failed(standardStreams(), {.message = "not implemented yet"});
+        case Handler::None: break;
+    }
+    throw std::logic_error("a command that does not run in this process");
+}
+
 int runOne(const Command& command, const ConfigDir& dir, AppLog& log) {
-    const OwnContext own{.engine = [&dir] { return engineOptions(dir); },
-                         .log = log,
-                         .io = standardStreams(),
-                         .pause = [] { std::this_thread::sleep_for(kProgressPeriod); }};
     return runCommand(command, {.pipe_name = pipeName(dir, pipeOverride()),
                                 .connect = linkTo,
-                                .run_here = [&own](const Command& here) { return runOwnCommand(here, own); },
-                                .io = own.io});
+                                .run_here = [&dir, &log](const Command& here) { return runHere(here, dir, log); },
+                                .io = standardStreams()});
 }
 
 int run(const Arguments& arguments, const ConfigDir& dir, AppLog& log) {

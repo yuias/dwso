@@ -21,7 +21,7 @@ struct OwnContext {
     std::function<void()> pause;
 };
 
-// Gives the exit code.
+// Of a command whose handlerOf is Downloads. Gives the exit code.
 int runOwnCommand(const Command& command, const OwnContext& context);
 
 }  // namespace dwso

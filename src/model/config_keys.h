@@ -53,6 +53,11 @@ std::expected<std::string, Error> getConfigValue(const Config& config, std::stri
 // value.
 std::expected<void, Error> setConfigValue(Config& config, std::string_view key, std::string_view value);
 
+// The settings of a folder that `folder config` changes: `auto_date_directory`, `auto_start_downloads`,
+// `scripts_enabled`, `max_concurrent` and `user_agent`. The values are read as those of setConfigValue. Leaves the
+// folder unchanged on an error.
+std::expected<void, Error> setFolderValue(Folder& folder, std::string_view key, std::string_view value);
+
 }  // namespace dwso
 
 #endif  // DWSO_MODEL_CONFIG_KEYS_H_

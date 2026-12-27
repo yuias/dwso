@@ -28,6 +28,11 @@ enum class Route {
 
 Route routeOf(const Command& command);
 
+// What runs a command in its own process. `None`: it never runs there.
+enum class Handler { Downloads, Files, Logs, Bridge, None };
+
+Handler handlerOf(const Command& command);
+
 // The request that the command stands for. An argument that is wrong is invalid input.
 std::expected<Request, CliError> requestFor(const Command& command);
 

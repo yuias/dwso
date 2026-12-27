@@ -3,6 +3,7 @@
 
 #include <format>
 #include <functional>
+#include <string>
 #include <string_view>
 
 #include "cli/error.h"
@@ -13,6 +14,15 @@ namespace dwso {
 struct Streams {
     std::function<void(std::string_view)> out;
     std::function<void(std::string_view)> err;
+};
+
+// What a command that has nothing to show before it ends says, and its exit code. `warnings` go to standard error
+// before `output` does, `errors` after it.
+struct CommandResult {
+    int code = exit_code::kSuccess;
+    std::string warnings{};
+    std::string output{};
+    std::string errors{};
 };
 
 // Writes `Error: <message>` and gives the exit code.

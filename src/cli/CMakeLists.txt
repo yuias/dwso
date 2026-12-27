@@ -2,6 +2,7 @@ add_library(dwso_cli STATIC
     arguments.cpp
     daemon.cpp
     engine_access.cpp
+    file_commands.cpp
     report.cpp
     report_json.cpp
     route.cpp
