@@ -30,7 +30,9 @@ DownloadTask newTask(std::string url, std::string folder_id, const Config& confi
         task.headers = folder->default_headers;
         task.user_agent = folder->user_agent;
     }
-    addLog(task, LogLevel::Info, std::format("Download task created in folder '{}'", task.folder_id), now);
+    // The name, because the id of a folder can be a UUID, which the user never sees elsewhere.
+    const std::string& shown = folder && !folder->name.empty() ? folder->name : task.folder_id;
+    addLog(task, LogLevel::Info, std::format("Download task created in folder '{}'", shown), now);
     return task;
 }
 

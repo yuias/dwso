@@ -156,7 +156,8 @@ FocusedTask mockFocus(const Row& row) {
     task.status = row.status;
     task.size = row.size;
     task.downloaded = row.downloaded;
-    task.retry_count = row.retries;
+    // The record counts the failed attempts, the first one too.
+    task.retry_count = row.status == DownloadStatus::Error ? row.retries + 1 : row.retries;
     // Without a start a download that is Downloading still waits for a slot.
     if (row.status == DownloadStatus::Downloading && !row.waiting) task.started_at = Timestamp{};
     focus.directory = R"(\\example-nas\media\Downloads)";
@@ -167,17 +168,22 @@ FocusedTask mockFocus(const Row& row) {
         task.headers = {{"Referer", "https://example.com/watch"}, {"Cookie", "sid=7f3a9c0b51d2e8a4"}};
         task.error_message = "HTTP 404 - Not Found";
         task.last_status_code = 404;
+        // As the engine writes it with the default settings: three retries, after 5, 10 and 20 seconds. Each attempt
+        // is a fresh one because the empty file of the last one was removed.
         task.logs = {line(Info, 14, 2, 4, "Download task created in folder 'Movies'"),
                      line(Info, 14, 2, 4, "Starting download: " + task.url)};
-        for (int attempt = 1; attempt <= 3; ++attempt) {
-            const int second = 6 + 10 * (attempt - 1);
+        int second = 6;
+        for (int attempt = 1; attempt <= 4; ++attempt) {
             task.logs.push_back(line(Info, 14, 2, second, "Server info: size=unknown, resume=false"));
-            task.logs.push_back(line(Info, 14, 2, second, "Starting fresh download (same file)"));
+            task.logs.push_back(line(Info, 14, 2, second, "Starting fresh download"));
             task.logs.push_back(line(Error, 14, 2, second,
                                      std::format("Download failed (attempt {}): HTTP 404 - Not Found", attempt)));
-            if (attempt < 3) task.logs.push_back(line(Info, 14, 2, second, "Retrying in 10 seconds..."));
+            if (attempt == 4) break;
+            const int wait = 5 << (attempt - 1);
+            task.logs.push_back(line(Info, 14, 2, second, std::format("Retrying in {} seconds...", wait)));
+            second += wait;
         }
-        task.logs.push_back(line(Error, 14, 2, 26, "Max retries (3) exceeded"));
+        task.logs.push_back(line(Error, 14, 2, second, "Max retries (3) exceeded"));
     } else if (row.name == "notes.pdf") {
         task.url = "https://example.com/notes.pdf";
         task.headers = {{"Referer", "https://example.com/docs"}, {"Accept-Language", "en-US"}};

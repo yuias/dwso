@@ -44,7 +44,7 @@ TEST_CASE("A new task has the defaults of its folder") {
     CHECK(task.headers == Headers{{"Cookie", "a=b"}, {"X-Default", "1"}});
     CHECK(task.logs ==
           std::vector<LogEntry>{
-                  {.timestamp = kNow, .level = LogLevel::Info, .message = "Download task created in folder 'work'"}});
+                  {.timestamp = kNow, .level = LogLevel::Info, .message = "Download task created in folder 'Work'"}});
     CHECK(neverStarted(task));
     // Nothing else is set.
     DownloadTask expected{.id = task.id,
@@ -67,6 +67,8 @@ TEST_CASE("A new task of a folder that the configuration lacks goes to the defau
     CHECK(task.filename == "a_b_c");
     CHECK(task.headers.empty());
     CHECK_FALSE(task.user_agent);
+    REQUIRE(task.logs.size() == 1);
+    CHECK(task.logs.front().message == "Download task created in folder 'gone'");
 }
 
 TEST_CASE("Headers given for one task are applied on top of those of the folder, which stays unchanged") {

@@ -30,6 +30,13 @@ uint64_t secondsBetween(Timestamp from, Timestamp to) {
     return nanoseconds / std::nano::den;
 }
 
+// The record counts the failed attempts, the first one too. The one that ended a download in Error had no retry
+// after it. A file can also have such a record without any attempt.
+uint32_t retriesMade(const DownloadTask& task) {
+    if (task.status == DownloadStatus::Error && task.retry_count > 0) return task.retry_count - 1;
+    return task.retry_count;
+}
+
 Row rowOf(const Downloads& downloads, const DownloadTask& task, Timestamp now) {
     Row row{.id = task.id,
             .url = task.url,
@@ -40,7 +47,7 @@ Row rowOf(const Downloads& downloads, const DownloadTask& task, Timestamp now) {
             .size = task.size,
             .downloaded = task.downloaded,
             .speed = downloads.speed(task.id),
-            .retries = task.retry_count};
+            .retries = retriesMade(task)};
     if (row.size && row.speed) {
         const uint64_t left = *row.size > row.downloaded ? *row.size - row.downloaded : 0;
         const double seconds = static_cast<double>(left) / *row.speed;

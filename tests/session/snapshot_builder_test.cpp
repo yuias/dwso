@@ -75,6 +75,26 @@ TEST_CASE("a snapshot has the folders by name, with what runs, waits and was com
     CHECK(counts.task_copies == 0);
 }
 
+TEST_CASE("the retries of a row are those that were made, not the failed attempts") {
+    DownloadTask failed = makeTask("http://host.test/failed.bin", "a", DownloadStatus::Error);
+    failed.retry_count = 4;
+    // A file can say this, although no run ends so.
+    const DownloadTask untried = makeTask("http://host.test/untried.bin", "a", DownloadStatus::Error);
+    DownloadTask paused = makeTask("http://host.test/paused.bin", "a", DownloadStatus::Paused);
+    paused.retry_count = 2;
+    Fixture fixture({.tasks = {failed, untried, paused}});
+
+    BuildCounts counts;
+    const Snapshot snapshot = buildSnapshot(*fixture.downloads, {}, counts);
+
+    REQUIRE_FALSE(snapshot.folders.empty());
+    const std::vector<Row>& rows = snapshot.folders.front().rows;
+    REQUIRE(rows.size() == 3);
+    CHECK(rows[0].retries == 3);
+    CHECK(rows[1].retries == 0);
+    CHECK(rows[2].retries == 2);
+}
+
 TEST_CASE("only the focused download is copied, with its log and the directory of its file") {
     DownloadTask first = makeTask();
     first.logs.push_back({.timestamp = first.created_at, .message = "first"});

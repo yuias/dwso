@@ -31,7 +31,7 @@ struct Row {
     std::optional<double> speed{};        // bytes per second
     std::optional<uint64_t> remaining{};  // seconds
     std::optional<uint64_t> elapsed{};    // seconds
-    uint32_t retries = 0;
+    uint32_t retries = 0;                 // made, which for a failed download is one less than its failed attempts
 
     // A download that waits for a slot is Downloading for the engine, but the number of running downloads must not
     // look larger than the limit.
