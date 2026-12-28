@@ -122,7 +122,7 @@ foreach ($entry in $sources.Keys) {
     New-Item -ItemType Directory -Force (Split-Path -Parent "$stage/$entry") | Out-Null
     Copy-Item -LiteralPath "$root/$($sources[$entry])" -Destination "$stage/$entry"
 }
-& "$root/tools/third_party_notices.ps1" -Dependencies "$root/build/$Preset/_deps" -Output "$stage/$notices"
+& "$root/tools/third_party_notices.ps1" -Output "$stage/$notices"
 
 # The same input gives the same archive: the entries are sorted byte by byte, and each has the time of the commit.
 $seconds = git -C $root log -1 --format=%ct

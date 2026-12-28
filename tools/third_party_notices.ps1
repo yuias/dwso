@@ -4,134 +4,131 @@
   Writes the licences and notices of the libraries that are in the programs of dwso.
 
 .DESCRIPTION
-  The texts come from the fetched sources, so that they fit the commits that cmake/dependencies.cmake pins. The script
-  stops when a library of that file is not in the list below, or when a file or an excerpt of the list is not found.
-
-.PARAMETER Dependencies
-  The _deps directory of a configured build.
+  The texts come from the submodules below externals/, so that they fit the commits that are built. The script stops
+  when a submodule of .gitmodules is not in the list below, or when a file or an excerpt of the list is not found.
 
 .PARAMETER Output
   The file to write.
 
 .EXAMPLE
-  pwsh -NoProfile -File tools/third_party_notices.ps1 -Dependencies build/release/_deps -Output notices.txt
+  pwsh -NoProfile -File tools/third_party_notices.ps1 -Output notices.txt
 #>
 [CmdletBinding()]
 param(
-    [Parameter(Mandatory)][string]$Dependencies,
     [Parameter(Mandatory)][string]$Output
 )
 
 Set-StrictMode -Version 2.0
 $ErrorActionPreference = 'Stop'
 
-$Dependencies = $PSCmdlet.GetUnresolvedProviderPathFromPSPath($Dependencies)
+$root = Split-Path -Parent $PSScriptRoot
+$externals = Join-Path $root 'externals'
 $Output = $PSCmdlet.GetUnresolvedProviderPathFromPSPath($Output)
 
 # A text of a library is a whole file, the lines of a file from First to Last, or the Lines given here. The paths are
-# below Dependencies. About says why a text stands where it does. `Programs` is empty for what no program contains.
+# below externals/. About says why a text stands where it does. `Programs` is empty for what no program contains.
 $unicode = @{
-    File  = 'quickjs-src/libunicode-table.h'
+    File  = 'quickjs/libunicode-table.h'
     First = 'UNICODE LICENSE V3'
     Last  = 'authorization of the copyright holder.'
 }
 $hoehrmann = @{
-    File  = 'nghttp2-src/lib/sfparse.c'
+    File  = 'nghttp2/lib/sfparse.c'
     First = '/* Copyright (c) 2008-2010 Bjoern Hoehrmann <bjoern@hoehrmann.de>'
     Last  = ' * SOFTWARE.'
 }
 $libraries = @(
-    @{ Declared = 'Catch2'; Name = 'Catch2'; Programs = ''; Texts = @() }  # only the tests are linked with it
-    @{ Declared = 'wil'; Name = 'Windows Implementation Libraries (WIL)'; Programs = 'dwso, dwsow, dwso-bridge'
+    @{ Submodule = 'catch2'; Name = 'Catch2'; Programs = ''; Texts = @() }  # only the tests are linked with it
+    @{ Submodule = 'wil'; Name = 'Windows Implementation Libraries (WIL)'; Programs = 'dwso, dwsow, dwso-bridge'
         Texts = @(
-            @{ File = 'wil-src/LICENSE' }
-            @{ File = 'wil-src/ThirdPartyNotices.txt'; First = 'Libc++'; Last = 'THE SOFTWARE.' }
+            @{ File = 'wil/LICENSE' }
+            @{ File = 'wil/ThirdPartyNotices.txt'; First = 'Libc++'; Last = 'THE SOFTWARE.' }
         )
     }
-    @{ Declared = 'asio'; Name = 'Asio'; Programs = 'dwso'; Texts = @(@{ File = 'asio-src/LICENSE_1_0.txt' }) }
-    @{ Declared = 'ZLIB'; Name = 'zlib'; Programs = 'dwso'; Texts = @(@{ File = 'zlib-src/LICENSE' }) }
-    @{ Declared = 'brotli'; Name = 'Brotli'; Programs = 'dwso'; Texts = @(@{ File = 'brotli-src/LICENSE' }) }
-    @{ Declared = 'nghttp2'; Name = 'nghttp2'; Programs = 'dwso'
+    @{ Submodule = 'asio'; Name = 'Asio'; Programs = 'dwso'; Texts = @(@{ File = 'asio/LICENSE_1_0.txt' }) }
+    @{ Submodule = 'zlib'; Name = 'zlib'; Programs = 'dwso'; Texts = @(@{ File = 'zlib/LICENSE' }) }
+    @{ Submodule = 'brotli'; Name = 'Brotli'; Programs = 'dwso'; Texts = @(@{ File = 'brotli/LICENSE' }) }
+    @{ Submodule = 'nghttp2'; Name = 'nghttp2'; Programs = 'dwso'
         Texts = @(
-            @{ File = 'nghttp2-src/COPYING' }
+            @{ File = 'nghttp2/COPYING' }
             @{
-                File  = 'nghttp2-src/lib/sfparse.c'
+                File  = 'nghttp2/lib/sfparse.c'
                 First = ' * Copyright (c) 2023 sfparse contributors'
                 Last  = ' * WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.'
             }
             $hoehrmann + @{ About = 'It is also that of the UTF-8 decoder of toml++.' }
             @{
-                File  = 'nghttp2-src/lib/nghttp2_extpri.c'
+                File  = 'nghttp2/lib/nghttp2_extpri.c'
                 First = ' * Copyright (c) 2022 nghttp3 contributors'
                 Last  = ' * WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.'
             }
             @{
-                File  = 'nghttp2-src/lib/nghttp2_map.c'
+                File  = 'nghttp2/lib/nghttp2_map.c'
                 First = ' * Copyright (c) 2017 ngtcp2 contributors'
                 Last  = ' * WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.'
             }
         )
     }
-    @{ Declared = 'curl'; Name = 'curl'; Programs = 'dwso'
+    @{ Submodule = 'curl'; Name = 'curl'; Programs = 'dwso'
         Texts = @(
-            @{ File = 'curl-src/COPYING' }
+            @{ File = 'curl/COPYING' }
             @{
-                File  = 'curl-src/lib/curlx/inet_ntop.c'
+                File  = 'curl/lib/curlx/inet_ntop.c'
                 First = ' * Copyright (C) 1996-2022  Internet Software Consortium.'
                 Last  = ' * WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.'
             }
             @{
-                File  = 'curl-src/lib/curlx/inet_pton.c'
+                File  = 'curl/lib/curlx/inet_pton.c'
                 First = '/* Copyright (c) Internet Software Consortium.'
                 Last  = ' * SOFTWARE.'
             }
         )
     }
-    @{ Declared = 'abseil'; Name = 'Abseil'; Programs = 'dwso'; Texts = @(@{ File = 'abseil-src/LICENSE' }) }
-    @{ Declared = 're2'; Name = 'RE2'; Programs = 'dwso'
+    @{ Submodule = 'abseil-cpp'; Name = 'Abseil'; Programs = 'dwso'; Texts = @(@{ File = 'abseil-cpp/LICENSE' }) }
+    @{ Submodule = 're2'; Name = 'RE2'; Programs = 'dwso'
         Texts = @(
-            @{ File = 're2-src/LICENSE' }
+            @{ File = 're2/LICENSE' }
             @{
-                File  = 're2-src/util/rune.cc'
+                File  = 're2/util/rune.cc'
                 First = ' * The authors of this software are Rob Pike and Ken Thompson.'
                 Last  = ' * OF THIS SOFTWARE OR ITS FITNESS FOR ANY PARTICULAR PURPOSE.'
             }
         )
     }
-    @{ Declared = 'ada'; Name = 'Ada'; Programs = 'dwso'; Texts = @(@{ File = 'ada-src/LICENSE-MIT' }) }
-    @{ Declared = 'spdlog'; Name = 'spdlog'; Programs = 'dwso'; Texts = @(@{ File = 'spdlog-src/LICENSE' }) }
-    @{ Declared = 'glaze'; Name = 'glaze'; Programs = 'dwso, dwso-bridge'
+    @{ Submodule = 'ada'; Name = 'Ada'; Programs = 'dwso'; Texts = @(@{ File = 'ada/LICENSE-MIT' }) }
+    @{ Submodule = 'spdlog'; Name = 'spdlog'; Programs = 'dwso'; Texts = @(@{ File = 'spdlog/LICENSE' }) }
+    @{ Submodule = 'glaze'; Name = 'glaze'; Programs = 'dwso, dwso-bridge'
         Texts = @(
-            @{ File = 'glaze-src/LICENSE' }
+            @{ File = 'glaze/LICENSE' }
             @{
-                File  = 'glaze-src/include/glaze/api/xxh64.hpp'
+                File  = 'glaze/include/glaze/api/xxh64.hpp'
                 First = '// Copyright (c) 2015 Daniel Kirchner'
                 Last  = '// THE SOFTWARE.'
             }
         )
     }
-    @{ Declared = 'tomlplusplus'; Name = 'toml++'; Programs = 'dwso'
+    @{ Submodule = 'tomlplusplus'; Name = 'toml++'; Programs = 'dwso'
         Texts = @(
-            @{ File = 'tomlplusplus-src/LICENSE' }
+            @{ File = 'tomlplusplus/LICENSE' }
             # toml++ only credits Bjoern Hoehrmann for its UTF-8 decoder. nghttp2 has the text of his licence.
             $hoehrmann + @{ About = 'For its UTF-8 decoder, by Bjoern Hoehrmann.' }
         )
     }
-    @{ Declared = 'argparse'; Name = 'argparse'; Programs = 'dwso'; Texts = @(@{ File = 'argparse-src/LICENSE' }) }
-    @{ Declared = 'quickjs'; Name = 'QuickJS-ng'; Programs = 'dwso'
+    @{ Submodule = 'argparse'; Name = 'argparse'; Programs = 'dwso'; Texts = @(@{ File = 'argparse/LICENSE' }) }
+    @{ Submodule = 'quickjs'; Name = 'QuickJS-ng'; Programs = 'dwso'
         Texts = @(
-            @{ File = 'quickjs-src/LICENSE' }
+            @{ File = 'quickjs/LICENSE' }
             @{
-                File  = 'quickjs-src/quickjs-c-atomics.h'
+                File  = 'quickjs/quickjs-c-atomics.h'
                 First = ' * Copyright (c) 2023 Marcin Kolny'
                 Last  = ' * THE SOFTWARE.'
             }
             $unicode
         )
     }
-    @{ Declared = 'ftxui'; Name = 'FTXUI'; Programs = 'dwso'; Texts = @(@{ File = 'ftxui-src/LICENSE' }) }
-    # Not fetched: it comes with the compiler. Its headers carry these two notices.
-    @{ Declared = ''; Name = 'C++ standard library of Microsoft'; Programs = 'dwso, dwsow, dwso-bridge'
+    @{ Submodule = 'ftxui'; Name = 'FTXUI'; Programs = 'dwso'; Texts = @(@{ File = 'ftxui/LICENSE' }) }
+    # Not a submodule: it comes with the compiler. Its headers carry these two notices.
+    @{ Submodule = ''; Name = 'C++ standard library of Microsoft'; Programs = 'dwso, dwsow, dwso-bridge'
         Texts = @(
             $unicode + @{ About = 'For the Unicode data in its headers, and for the Unicode tables of dwso.' }
             # The headers of its threads, which dwso and dwso-bridge use.
@@ -155,11 +152,11 @@ $libraries = @(
     }
 )
 
-$cmake = Get-Content -LiteralPath (Join-Path (Split-Path -Parent $PSScriptRoot) 'cmake/dependencies.cmake') -Raw
-$declared = @([regex]::Matches($cmake, 'FetchContent_Declare\(\s*([^\s)]+)') | ForEach-Object { $_.Groups[1].Value })
-$unlisted = @($declared | Where-Object { $_ -cnotin $libraries.Declared })
+$modules = Get-Content -LiteralPath (Join-Path $root '.gitmodules') -Raw
+$submodules = @([regex]::Matches($modules, '(?m)^\s*path = externals/(\S+)') | ForEach-Object { $_.Groups[1].Value })
+$unlisted = @($submodules | Where-Object { $_ -cnotin $libraries.Submodule })
 if ($unlisted.Count -gt 0) {
-    throw "cmake/dependencies.cmake declares libraries that the list of this script lacks: $($unlisted -join ', ')"
+    throw ".gitmodules names libraries that the list of this script lacks: $($unlisted -join ', ')"
 }
 
 $rule = '-' * 79
@@ -183,9 +180,9 @@ foreach ($library in $libraries) {
             $text = $item.Lines -join "`n"
         } else {
             $from = $item.File -replace '^[^/]+/', ''
-            $path = Join-Path $Dependencies $item.File
+            $path = Join-Path $externals $item.File
             if (-not (Test-Path -LiteralPath $path -PathType Leaf)) {
-                throw "$($library.Name): the file $($item.File) is missing below $Dependencies"
+                throw "$($library.Name): the file $($item.File) is missing below $externals"
             }
             $lines = [System.IO.File]::ReadAllText($path) -split "`r?`n"
             if ($item.ContainsKey('First')) {

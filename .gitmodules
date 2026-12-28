@@ -1,0 +1,64 @@
+[submodule "externals/abseil-cpp"]
+	path = externals/abseil-cpp
+	url = https://github.com/abseil/abseil-cpp.git
+	shallow = true
+[submodule "externals/ada"]
+	path = externals/ada
+	url = https://github.com/ada-url/ada.git
+	shallow = true
+[submodule "externals/argparse"]
+	path = externals/argparse
+	url = https://github.com/p-ranav/argparse.git
+	shallow = true
+[submodule "externals/asio"]
+	path = externals/asio
+	url = https://github.com/chriskohlhoff/asio.git
+	shallow = true
+[submodule "externals/brotli"]
+	path = externals/brotli
+	url = https://github.com/google/brotli.git
+	shallow = true
+[submodule "externals/catch2"]
+	path = externals/catch2
+	url = https://github.com/catchorg/Catch2.git
+	shallow = true
+[submodule "externals/curl"]
+	path = externals/curl
+	url = https://github.com/curl/curl.git
+	shallow = true
+[submodule "externals/ftxui"]
+	path = externals/ftxui
+	url = https://github.com/ArthurSonzogni/FTXUI.git
+	shallow = true
+[submodule "externals/glaze"]
+	path = externals/glaze
+	url = https://github.com/stephenberry/glaze.git
+	shallow = true
+[submodule "externals/nghttp2"]
+	path = externals/nghttp2
+	url = https://github.com/nghttp2/nghttp2.git
+	shallow = true
+[submodule "externals/quickjs"]
+	path = externals/quickjs
+	url = https://github.com/quickjs-ng/quickjs.git
+	shallow = true
+[submodule "externals/re2"]
+	path = externals/re2
+	url = https://github.com/google/re2.git
+	shallow = true
+[submodule "externals/spdlog"]
+	path = externals/spdlog
+	url = https://github.com/gabime/spdlog.git
+	shallow = true
+[submodule "externals/tomlplusplus"]
+	path = externals/tomlplusplus
+	url = https://github.com/marzer/tomlplusplus.git
+	shallow = true
+[submodule "externals/wil"]
+	path = externals/wil
+	url = https://github.com/microsoft/wil.git
+	shallow = true
+[submodule "externals/zlib"]
+	path = externals/zlib
+	url = https://github.com/madler/zlib.git
+	shallow = true

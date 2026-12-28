@@ -99,14 +99,14 @@ You need Visual Studio 2026 with the C++ tools and a Windows SDK, the PowerShell
 or later, Ninja and git; `lint.ps1` and `package.ps1` need PowerShell 7.
 
 ```powershell
+git submodule update --init        # once, before the first build: the libraries, in externals/
 tools/build.ps1 -Preset release    # also debug (the default) and asan; builds and tests
 tools/build.ps1 -Programs          # also runs the tests that start programs, such as dwso.exe
 tools/lint.ps1                     # clang-format and clang-tidy; needs a configured debug build
 tools/package.ps1                  # makes the archive
 ```
 
-The first build downloads the libraries. The version is set in `project()` in `CMakeLists.txt`;
-`chrome-extension/manifest.json` repeats it.
+The version is set in `project()` in `CMakeLists.txt`; `chrome-extension/manifest.json` repeats it.
 
 | Directory       | Content                                                                        |
 | --------------- | ------------------------------------------------------------------------------ |

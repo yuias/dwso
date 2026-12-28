@@ -34,7 +34,7 @@ try {
     # For a header clang-tidy takes the flags of a source file with a similar name. Libraries have files with the same
     # names as ours, so it is given the compile commands of this repository only.
     $database = Get-Content 'build/debug/compile_commands.json' -Raw | ConvertFrom-Json
-    $ownCommands = @($database | Where-Object { $_.file -notlike '*/_deps/*' })
+    $ownCommands = @($database | Where-Object { $_.file -notlike '*/externals/*' })
     New-Item -ItemType Directory -Force 'build/lint' | Out-Null
     ConvertTo-Json -InputObject $ownCommands | Set-Content 'build/lint/compile_commands.json'
 
