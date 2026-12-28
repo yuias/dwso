@@ -58,6 +58,19 @@ block()
 endblock()
 
 block()
+    # zstd asks for CMake 3.10, by whose behavior the C runtime chosen for this project is ignored.
+    set(CMAKE_POLICY_DEFAULT_CMP0091 NEW)
+    set(CMAKE_POLICY_DEFAULT_CMP0077 NEW)
+    set(ZSTD_BUILD_PROGRAMS OFF)
+    set(ZSTD_BUILD_TESTS OFF)
+    set(ZSTD_BUILD_SHARED OFF)
+    set(ZSTD_BUILD_COMPRESSION OFF)  # curl only decompresses
+    set(ZSTD_BUILD_DICTBUILDER OFF)
+    set(ZSTD_MULTITHREAD_SUPPORT OFF)  # only for compression
+    add_subdirectory(externals/zstd/build/cmake SYSTEM EXCLUDE_FROM_ALL)  # v1.6.0
+endblock()
+
+block()
     # nghttp2 asks for CMake 3.14, by whose behavior the C runtime chosen for this project is ignored.
     set(CMAKE_POLICY_DEFAULT_CMP0091 NEW)
     set(CMAKE_POLICY_DEFAULT_CMP0126 NEW)  # for set(CACHE) in nghttp2; see the note at curl
@@ -96,7 +109,9 @@ block()
     set(BROTLI_INCLUDE_DIR "${PROJECT_SOURCE_DIR}/externals/brotli/c/include")
     set(BROTLIDEC_LIBRARY brotlidec)
     set(BROTLICOMMON_LIBRARY brotlicommon)
-    set(CURL_ZSTD OFF)
+    set(CURL_ZSTD ON)
+    set(ZSTD_INCLUDE_DIR "${PROJECT_SOURCE_DIR}/externals/zstd/lib")  # found by name, like brotli
+    set(ZSTD_LIBRARY libzstd_static)
     set(USE_NGHTTP2 ON)
     set(NGHTTP2_INCLUDE_DIR "${PROJECT_SOURCE_DIR}/externals/nghttp2/lib/includes")  # found by name, like brotli
     set(NGHTTP2_LIBRARY nghttp2_static)

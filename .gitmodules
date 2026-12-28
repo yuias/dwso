@@ -62,3 +62,7 @@
 	path = externals/zlib
 	url = https://github.com/madler/zlib.git
 	shallow = true
+[submodule "externals/zstd"]
+	path = externals/zstd
+	url = https://github.com/facebook/zstd.git
+	shallow = true

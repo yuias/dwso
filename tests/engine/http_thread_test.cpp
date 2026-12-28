@@ -377,7 +377,7 @@ TEST_CASE("A compressed body is saved as the server sends it") {
 // HttpThread does not ask for this, so libcurl is used directly.
 TEST_CASE("libcurl decodes a compressed body when asked to") {
     TestServer server;
-    const std::string encoding = GENERATE("gzip", "br");
+    const std::string encoding = GENERATE("gzip", "br", "zstd");
     server.serveRaw("/" + encoding, compressed(encoding));
     const std::unique_ptr<CURL, decltype(&curl_easy_cleanup)> easy(curl_easy_init(), &curl_easy_cleanup);
     REQUIRE(easy != nullptr);
@@ -938,8 +938,7 @@ TEST_CASE("libcurl offers only HTTP, and HTTPS on Windows") {
     CHECK((info->features & CURL_VERSION_LIBZ) != 0);
     CHECK((info->features & CURL_VERSION_BROTLI) != 0);
     CHECK((info->features & CURL_VERSION_HTTP2) != 0);
-    // zstd is not built. libcurl would take one installed on the build machine.
-    CHECK((info->features & CURL_VERSION_ZSTD) == 0);
+    CHECK((info->features & CURL_VERSION_ZSTD) != 0);
 }
 
 }  // namespace

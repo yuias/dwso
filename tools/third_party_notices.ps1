@@ -48,6 +48,7 @@ $libraries = @(
     @{ Submodule = 'asio'; Name = 'Asio'; Programs = 'dwso'; Texts = @(@{ File = 'asio/LICENSE_1_0.txt' }) }
     @{ Submodule = 'zlib'; Name = 'zlib'; Programs = 'dwso'; Texts = @(@{ File = 'zlib/LICENSE' }) }
     @{ Submodule = 'brotli'; Name = 'Brotli'; Programs = 'dwso'; Texts = @(@{ File = 'brotli/LICENSE' }) }
+    @{ Submodule = 'zstd'; Name = 'Zstandard'; Programs = 'dwso'; Texts = @(@{ File = 'zstd/LICENSE' }) }
     @{ Submodule = 'nghttp2'; Name = 'nghttp2'; Programs = 'dwso'
         Texts = @(
             @{ File = 'nghttp2/COPYING' }

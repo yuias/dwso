@@ -90,7 +90,7 @@ public:
     // The bytes from begin up to end of a resource.
     static std::string content(uint64_t begin, uint64_t end, uint64_t salt = 0);
 
-    // A compressed body for the encoding `gzip` or `br`, and what both decode to.
+    // A compressed body for the encoding `gzip`, `br` or `zstd`, and what each decodes to.
     static std::string_view encodedBody(std::string_view encoding);
     static std::string decodedText();
 
