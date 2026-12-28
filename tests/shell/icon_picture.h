@@ -15,10 +15,11 @@
 
 namespace dwso {
 
-// The width of an icon and the pixel at its centre, as 0xAARRGGBB.
+// The width of an icon and the pixels at its centre and in its upper left corner, as 0xAARRGGBB.
 struct IconPicture {
     LONG width = 0;
     uint32_t centre = 0;
+    uint32_t corner = 0;
 };
 
 inline IconPicture pictureOf(HICON icon) {
@@ -42,7 +43,9 @@ inline IconPicture pictureOf(HICON icon) {
     const wil::unique_hdc context(::CreateCompatibleDC(nullptr));
     REQUIRE(::GetDIBits(context.get(), colour.get(), 0, static_cast<UINT>(height), pixels.data(), &format,
                         DIB_RGB_COLORS) == height);
-    return {.width = width, .centre = pixels[static_cast<size_t>(height / 2 * width + width / 2)]};
+    return {.width = width,
+            .centre = pixels[static_cast<size_t>(height / 2 * width + width / 2)],
+            .corner = pixels.front()};
 }
 
 inline uint32_t opaque(const Color& color) {

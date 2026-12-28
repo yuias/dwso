@@ -14,7 +14,8 @@ function(dwso_configure_target target)
     endif()
 endfunction()
 
-# The version and the description that Windows shows for a program. OUTPUT_NAME, if any, is set before the call.
+# The icon, the version and the description that Windows shows for a program.
+# OUTPUT_NAME, if any, is set before the call.
 function(dwso_add_resources target description)
     get_target_property(name ${target} OUTPUT_NAME)
     if(NOT name)
@@ -23,4 +24,6 @@ function(dwso_add_resources target description)
     set(script "${CMAKE_CURRENT_BINARY_DIR}/${target}.rc")
     configure_file("${PROJECT_SOURCE_DIR}/cmake/program.rc.in" "${script}" @ONLY)
     target_sources(${target} PRIVATE "${script}")
+    # The resource compiler records no dependencies, so without this a change of the icon alone would build nothing.
+    set_source_files_properties("${script}" PROPERTIES OBJECT_DEPENDS "${PROJECT_SOURCE_DIR}/apps/dwso.ico")
 endfunction()

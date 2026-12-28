@@ -1,6 +1,7 @@
 // The trial program of the window. It opens the main window with the made-up data of the mock, and with --field a
 // window with a few text fields. With --png it shows no window, and draws one sheet with the states of the field; with
 // --shots it draws the states of the main window, each named like the picture of the mock that it is compared with.
+// With --icon it writes the icon file of the programs, apps/dwso.ico.
 
 #include <windows.h>
 #include <objbase.h>
@@ -10,6 +11,7 @@
 #include <chrono>
 #include <cmath>
 #include <cstddef>
+#include <cstdint>
 #include <cstdio>
 #include <cwchar>
 #include <deque>
@@ -17,6 +19,8 @@
 #include <expected>
 #include <filesystem>
 #include <format>
+#include <fstream>
+#include <iterator>
 #include <memory>
 #include <optional>
 #include <print>
@@ -26,6 +30,7 @@
 #include <string_view>
 #include <utility>
 #include <variant>
+#include <vector>
 
 #include "contract/event.h"
 #include "contract/intent.h"
@@ -34,11 +39,14 @@
 #include "shell/windows/clipboard.h"
 #include "shell/windows/d2d_canvas.h"
 #include "shell/windows/dwrite_text.h"
+#include "shell/windows/icon.h"
 #include "shell/windows/system_look.h"
 #include "shell/windows/window.h"
 #include "support/fields_screen.h"
 #include "support/mock_data.h"
 #include "ui/look.h"
+#include "ui/look_icons.h"
+#include "ui/look_tokens.h"
 #include "ui/main_window.h"
 #include "ui/screen.h"
 #include "ui/text_field.h"
@@ -68,6 +76,7 @@ constexpr std::string_view kEmoji =
 struct Options {
     std::filesystem::path png;    // the sheet of the field
     std::filesystem::path shots;  // the directory of the states of the main window
+    std::filesystem::path icon;   // the icon file of the programs
     float dpi = 96;
     Renderer renderer = Renderer::Software;
     bool field = false;  // the window of text fields instead of the main window
@@ -86,6 +95,8 @@ std::optional<Options> parseOptions(std::span<wchar_t*> arguments) {
             options.png = arguments[++i];
         } else if (argument == L"--shots" && i + 1 < arguments.size()) {
             options.shots = arguments[++i];
+        } else if (argument == L"--icon" && i + 1 < arguments.size()) {
+            options.icon = arguments[++i];
         } else if (argument == L"--dpi" && i + 1 < arguments.size()) {
             wchar_t* end = nullptr;
             const long dpi = std::wcstol(arguments[++i], &end, 10);
@@ -97,6 +108,8 @@ std::optional<Options> parseOptions(std::span<wchar_t*> arguments) {
             return std::nullopt;
         }
     }
+    // The file is the same whatever is asked, so it takes no other option.
+    if (!options.icon.empty() && arguments.size() != 2) return std::nullopt;
     // A window takes the scaling of its monitor.
     if (has_dpi && options.png.empty() && options.shots.empty()) return std::nullopt;
     // Only a window can be one of fields.
@@ -485,6 +498,100 @@ void writeShots(const Options& options) {
     }
 }
 
+// Those of apps/dwso.ico, which Windows takes a program's icon from at its scalings.
+constexpr std::array kIconSizes{16, 20, 24, 32, 40, 48, 64, 256};
+
+// The header of an .ico file and the entry of one picture in it, which no header of Windows declares.
+struct IconHeader {
+    uint16_t reserved = 0;
+    uint16_t type = 1;  // icons
+    uint16_t count = 0;
+};
+
+struct IconEntry {
+    uint8_t width = 0;  // 0 stands for 256
+    uint8_t height = 0;
+    uint8_t colours = 0;
+    uint8_t reserved = 0;
+    uint16_t planes = 1;
+    uint16_t bits = 32;
+    uint32_t size = 0;
+    uint32_t offset = 0;
+};
+
+template <typename T>
+void appendBytes(std::string& bytes, const T& value) {
+    bytes.append(reinterpret_cast<const char*>(&value), sizeof(value));
+}
+
+// A picture of an .ico file as a bitmap: the header, whose height counts the mask too, then the pixels and the mask,
+// both from the bottom. A set bit of the mask is a transparent pixel, and each of its rows fills 32 bits.
+std::string iconBitmap(int side, std::span<const uint32_t> pixels) {
+    BITMAPINFOHEADER header{};
+    header.biSize = sizeof(header);
+    header.biWidth = side;
+    header.biHeight = 2 * side;
+    header.biPlanes = 1;
+    header.biBitCount = 32;
+    header.biCompression = BI_RGB;
+    std::string bytes;
+    appendBytes(bytes, header);
+
+    const auto length = static_cast<size_t>(side);
+    std::string mask;
+    for (size_t row = length; row-- > 0;) {
+        std::string bits((length + 31) / 32 * 4, '\0');
+        for (size_t column = 0; column < length; ++column) {
+            const uint32_t pixel = pixels[row * length + column];
+            appendBytes(bytes, pixel);
+            if (pixel >> 24 == 0) {
+                const auto set = static_cast<unsigned char>(bits[column / 8]) | (0x80U >> (column % 8));
+                bits[column / 8] = static_cast<char>(set);
+            }
+        }
+        mask += bits;
+    }
+    return bytes + mask;
+}
+
+// The symbol that the window has in the title bar and the taskbar, in the accent colour of the light theme.
+void writeIcon(const std::filesystem::path& file) {
+    D2DCanvas canvas(Renderer::Software);
+    std::vector<std::string> pictures;
+    for (const int side : kIconSizes) {
+        std::vector<uint32_t> pixels = iconPixels(canvas, IconName::Downloading, tokens::kLight.accent, side);
+        if (pixels.empty()) throw std::runtime_error("the icon cannot be drawn");
+        if (side < 256) {
+            pictures.push_back(iconBitmap(side, pixels));
+            continue;
+        }
+        // As a bitmap this one would make most of the file. writePng writes into a file only, so the target holds the
+        // picture until the icon replaces it.
+        const auto length = static_cast<UINT>(side);
+        writePng(file, length, length, std::move(pixels));
+        std::ifstream png(file, std::ios::binary);
+        pictures.emplace_back(std::istreambuf_iterator<char>(png), std::istreambuf_iterator<char>());
+    }
+
+    std::string bytes;
+    appendBytes(bytes, IconHeader{.count = static_cast<uint16_t>(kIconSizes.size())});
+    size_t offset = sizeof(IconHeader) + kIconSizes.size() * sizeof(IconEntry);
+    for (size_t i = 0; i < pictures.size(); ++i) {
+        const auto side = static_cast<uint8_t>(kIconSizes[i]);
+        appendBytes(bytes, IconEntry{.width = side,
+                                     .height = side,
+                                     .size = static_cast<uint32_t>(pictures[i].size()),
+                                     .offset = static_cast<uint32_t>(offset)});
+        offset += pictures[i].size();
+    }
+    for (const std::string& picture : pictures) bytes += picture;
+
+    std::ofstream out(file, std::ios::binary);
+    out.write(bytes.data(), static_cast<std::streamsize>(bytes.size()));
+    out.close();
+    if (!out) throw std::runtime_error("cannot write the icon");
+}
+
 // What the core would do with an intent, as far as the trial does it: it moves the focus, starts and pauses, and
 // takes the limit. Nothing is downloaded.
 class TrialCore {
@@ -683,13 +790,16 @@ int wmain(int argc, wchar_t* argv[]) {
         std::println(stderr,
                      "usage: dwso_ui_trial [--field] [--gpu]\n"
                      "       dwso_ui_trial --png <file> [--dpi <96 to 480>] [--gpu]\n"
-                     "       dwso_ui_trial --shots <directory> [--dpi <96 to 480>]");
+                     "       dwso_ui_trial --shots <directory> [--dpi <96 to 480>]\n"
+                     "       dwso_ui_trial --icon <file>");
         return 2;
     }
     try {
         // Declared first, so that it outlives every COM object. WIC needs it.
         const auto com = wil::CoInitializeEx(COINIT_APARTMENTTHREADED);
-        if (!options->shots.empty()) {
+        if (!options->icon.empty()) {
+            dwso::writeIcon(options->icon);
+        } else if (!options->shots.empty()) {
             dwso::writeShots(*options);
         } else if (!options->png.empty()) {
             dwso::writeSheet(*options);

@@ -357,6 +357,7 @@ if(WIN32)
         shell/tray_test.cpp
         shell/window_test.cpp
     )
+    target_compile_definitions(dwso_shell_tests PRIVATE "DWSO_ICON_FILE=\"${PROJECT_SOURCE_DIR}/apps/dwso.ico\"")
     target_link_libraries(dwso_shell_tests PRIVATE dwso_shell dwso_fields_screen Catch2::Catch2WithMain)
     dwso_configure_target(dwso_shell_tests)
     catch_discover_tests(dwso_shell_tests)
