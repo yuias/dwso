@@ -10,7 +10,8 @@
 
 namespace dwso {
 
-// Which proxy a request takes, by the environment variables and the settings of Windows.
+// Which proxy a request takes, by the environment variables and the settings of Windows. The ProxyServer and
+// ProxyOverride of Windows are read as Windows writes them, with entries for each protocol and `<local>`.
 class ProxyRules {
 public:
     explicit ProxyRules(const ProxySources& sources);
@@ -31,6 +32,7 @@ private:
     std::string https_;
     std::vector<Network> networks_;
     std::vector<std::string> domains_;
+    bool local_ = false;  // `<local>`: names without a dot are asked directly
 };
 
 }  // namespace dwso

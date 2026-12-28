@@ -88,8 +88,11 @@ Besides the two limits in `[network]`, an attempt ends when the server sends not
 followed.
 
 `config.toml` has no proxy setting. The environment variables `HTTP_PROXY` and `HTTPS_PROXY` come first, then the fixed
-proxy of the Windows settings, then `ALL_PROXY`. `NO_PROXY` lists hosts that are reached directly. A proxy setup script
-(PAC) is not read.
+proxy of the Windows settings, also one for each protocol, then `ALL_PROXY`. `NO_PROXY` lists hosts that are reached
+directly; without it, the exceptions of Windows count, `<local>` among them. A proxy setup script (PAC) is not read.
+
+A SOCKS proxy of the Windows settings is not used, and where it is the only one there, downloads fail. For SOCKS, set
+`HTTP_PROXY` and `HTTPS_PROXY` to a `socks5://` URL.
 
 ## Environment variables
 

@@ -161,17 +161,53 @@ TEST_CASE("The override list of Windows is the NO_PROXY of a system that has non
     CHECK_FALSE(direct(with_environment, "plain.test"));
 }
 
-TEST_CASE("A proxy for each protocol and <local> in the settings of Windows are not understood") {
-    CHECK(proxyFor(system("http=127.0.0.1:1;https=127.0.0.1:2"), "http://h/").empty());
-    CHECK(proxyFor(system("http=127.0.0.1:1;https=127.0.0.1:2"), "https://h/").empty());
-    // A name without a dot is asked through the proxy although the list has <local>.
-    CHECK(proxyFor(system("win:1", "<local>"), "http://intranet/") == "http://win:1");
+TEST_CASE("Each protocol takes the proxy of its own entry in the settings of Windows") {
+    const ProxySources sources = system("http=a:1;HTTPS=b:2");
+    CHECK(proxyFor(sources, "http://h/") == "http://a:1");
+    CHECK(proxyFor(sources, "https://h/") == "http://b:2");
+}
+
+TEST_CASE("An entry for one protocol does not serve another, which is left to ALL_PROXY") {
+    ProxySources sources = system("ftp=f:1;socks=s:2;http=a:3");
+    CHECK(proxyFor(sources, "https://h/").empty());
+    sources.all = "all:4";
+    CHECK(proxyFor(sources, "https://h/") == "http://all:4");
+}
+
+TEST_CASE("An entry without a protocol serves the protocols that have no entry of their own") {
+    const ProxySources sources = system("other:1;http=a:2");
+    CHECK(proxyFor(sources, "http://h/") == "http://a:2");
+    CHECK(proxyFor(sources, "https://h/") == "http://other:1");
+}
+
+TEST_CASE("White space separates the entries of the proxy of Windows too") {
+    CHECK(proxyFor(system("http=a:1 https=b:2"), "https://h/") == "http://b:2");
+}
+
+TEST_CASE("A scheme inside an entry is that of the proxy") {
+    CHECK(proxyFor(system("http=a:1;https=https://b:2"), "https://h/") == "https://b:2");
 }
 
 // With one colon or none, the whole text is the name of a host that no resolver finds.
-TEST_CASE("A single entry for one protocol is taken as the name of a proxy") {
-    CHECK(proxyFor(system("http=127.0.0.1:1"), "https://h/") == "http://http=127.0.0.1:1");
-    CHECK(proxyFor(system("http=a;https=b"), "http://h/") == "http://http=a;https=b:80");
+TEST_CASE("A SOCKS entry alone is taken as the name of a proxy") {
+    CHECK(proxyFor(system("socks=127.0.0.1:1"), "https://h/") == "http://socks=127.0.0.1:1");
+}
+
+TEST_CASE("<local> of Windows covers the names without a dot, and no address") {
+    const ProxySources sources = system("win:1", "<local>");
+    CHECK(proxyFor(sources, "http://intranet/").empty());
+    CHECK(proxyFor(sources, "http://example.com/") == "http://win:1");
+    CHECK(proxyFor(sources, "http://[::1]/") == "http://win:1");
+}
+
+TEST_CASE("<local> of Windows does not count when NO_PROXY is set") {
+    ProxySources sources = system("win:1", "<local>");
+    sources.no = "other.test";
+    CHECK(proxyFor(sources, "http://intranet/") == "http://win:1");
+}
+
+TEST_CASE("White space separates the entries of the override list of Windows too") {
+    CHECK(proxyFor(system("win:1", "a.test b.test"), "http://b.test/").empty());
 }
 
 }  // namespace

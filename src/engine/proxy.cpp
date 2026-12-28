@@ -13,6 +13,7 @@
 #include <string>
 #include <string_view>
 #include <system_error>
+#include <vector>
 
 #include "base/utf.h"
 #include "model/url.h"
@@ -167,12 +168,47 @@ std::string wildcardToNetwork(std::string_view entry) {
     return std::format("{}/{}", network, numbers * 8);
 }
 
+// The entries of a list in the settings of Windows, which semicolons or white space separate.
+std::vector<std::string_view> entriesOf(std::string_view list) {
+    constexpr std::string_view kSeparators = "; \t\r\n";
+    std::vector<std::string_view> entries;
+    for (size_t start = list.find_first_not_of(kSeparators); start != std::string_view::npos;) {
+        const size_t end = std::min(list.find_first_of(kSeparators, start), list.size());
+        entries.push_back(list.substr(start, end - start));
+        start = list.find_first_not_of(kSeparators, end);
+    }
+    return entries;
+}
+
+// What the ProxyServer of Windows names for `protocol`. The value is one proxy for all, or entries such as
+// `http=a:1;https=b:2`. An entry of a protocol serves that one only; one without a protocol serves those that have no
+// entry of their own.
+std::string_view serverFor(std::string_view server, std::string_view protocol) {
+    const std::vector<std::string_view> entries = entriesOf(server);
+    // The documentation of WinINet and WinHTTP does not say what `socks=` alone stands for. It stays a whole value,
+    // which names a proxy that cannot be reached, so that no request goes past the SOCKS proxy unnoticed.
+    if (entries.size() == 1 && sameText(entries.front().substr(0, 6), "socks=")) return entries.front();
+    std::string_view for_all;
+    for (const std::string_view entry : entries) {
+        const size_t equals = entry.find('=');
+        const std::string_view name = entry.substr(0, equals);
+        // Only letters before the `=`, so that one in the password of a proxy does not make its entry one of a
+        // protocol.
+        if (equals != std::string_view::npos && name.find_first_not_of(kLetters) == std::string_view::npos) {
+            if (sameText(name, protocol)) return entry.substr(equals + 1);
+        } else if (for_all.empty()) {
+            for_all = entry;
+        }
+    }
+    return for_all;
+}
+
 // The ProxyOverride of Windows in the form of NO_PROXY.
 std::string bypassList(std::string_view override_list) {
     std::string list;
-    for (const auto part : std::views::split(override_list, ';')) {
+    for (const std::string_view entry : entriesOf(override_list)) {
         if (!list.empty()) list += ',';
-        list += wildcardToNetwork(trimWhiteSpace(std::string_view(part.begin(), part.end())));
+        list += wildcardToNetwork(trimWhiteSpace(entry));
     }
     for (size_t at = list.find("*."); at != std::string::npos; at = list.find("*.", at)) list.erase(at, 2);
     return list;
@@ -194,9 +230,13 @@ ProxyRules::ProxyRules(const ProxySources& sources) {
     std::string https = sources.https;
     std::string no = sources.no;
     if (sources.system_enabled) {
-        if (http.empty()) http = sources.system_server;
-        if (https.empty()) https = sources.system_server;
-        if (no.empty()) no = bypassList(sources.system_bypass);
+        if (http.empty()) http = serverFor(sources.system_server, "http");
+        if (https.empty()) https = serverFor(sources.system_server, "https");
+        if (no.empty()) {
+            no = bypassList(sources.system_bypass);
+            local_ = std::ranges::any_of(entriesOf(sources.system_bypass),
+                                         [](std::string_view entry) { return sameText(entry, "<local>"); });
+        }
     }
     const std::string all = proxyUrl(sources.all);
     http_ = proxyUrl(http);
@@ -232,7 +272,8 @@ bool ProxyRules::bypasses(std::string_view host) const {
     const auto address = parseAddress(host);
     // An address is compared with the addresses only, so not even `*` covers it.
     if (!address) {
-        return std::ranges::any_of(domains_, [&](const std::string& entry) { return isWithin(host, entry); });
+        return (local_ && !host.contains('.')) ||
+               std::ranges::any_of(domains_, [&](const std::string& entry) { return isWithin(host, entry); });
     }
     return std::ranges::any_of(networks_, [&](const Network& network) {
         if (network.address.is_v4() != address->is_v4()) return false;
