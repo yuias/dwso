@@ -337,8 +337,13 @@ void Downloads::finishStopped(Uuid id) {
             DownloadTask& moved = record(id);
             // Pending, because that is what the starts of a folder look for.
             moved.status = DownloadStatus::Pending;
+            // The name, as in the line about the creation. A reload can have removed the folder during the stop.
+            const auto folder = config_.folders.find(stop.folder_id);
+            const bool named = folder != config_.folders.end() && !folder->second.name.empty();
             addLog(moved, LogLevel::Info,
-                   std::format("Re-queued as pending after moving to folder '{}'", stop.folder_id), now());
+                   std::format("Re-queued as pending after moving to folder '{}'",
+                               named ? folder->second.name : stop.folder_id),
+                   now());
             event = DownloadEvent::Kind::Changed;
             break;
         }

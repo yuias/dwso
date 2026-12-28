@@ -1,6 +1,7 @@
 #include "model/task_edit.h"
 
 #include <algorithm>
+#include <cstdint>
 #include <format>
 #include <map>
 #include <optional>
@@ -77,6 +78,11 @@ bool neverStarted(const DownloadTask& task) {
 
 void addLog(DownloadTask& task, LogLevel level, std::string message, Timestamp now) {
     task.logs.push_back({.timestamp = now, .level = level, .message = std::move(message)});
+}
+
+uint32_t retriesMade(const DownloadTask& task) {
+    if (task.status == DownloadStatus::Error && task.retry_count > 0) return task.retry_count - 1;
+    return task.retry_count;
 }
 
 void forgetPart(DownloadTask& task) {

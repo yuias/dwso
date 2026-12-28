@@ -194,6 +194,22 @@ TEST_CASE("an undone delete gives the downloads back in their places") {
     CHECK(operations.operations.undoBatches() == 0);
 }
 
+TEST_CASE("a deleted failed download has in History the retries that the list showed") {
+    DownloadTask failed = makeTask("http://host.test/a.bin", "a", DownloadStatus::Error);
+    failed.retry_count = 4;
+    Operations operations({.tasks = {failed}});
+
+    operations.run(operations.operations.deleteTasks({failed.id}));
+
+    REQUIRE(operations.downloads->history().size() == 1);
+    CHECK(operations.downloads->history()[0].retry_count == 3);
+
+    operations.run(operations.operations.undoDelete());
+
+    // The record itself keeps its count.
+    CHECK(operations.task(failed.id).retry_count == 4);
+}
+
 TEST_CASE("the eleventh delete drops the first one from the undo") {
     Operations operations;
     const Ids ids = operations.addSome(11);

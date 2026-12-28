@@ -307,7 +307,7 @@ TEST_CASE("A move to another folder ends a run with a Pending task there, which 
     const DownloadTask task = f->task(id);
     CHECK(task.status == DownloadStatus::Pending);
     CHECK(task.folder_id == "b");
-    CHECK(logged(task, "Re-queued as pending after moving to folder 'b'"));
+    CHECK(logged(task, "Re-queued as pending after moving to folder 'other'"));
     CHECK(f->downloads->runState(id) == RunState::Idle);
     CHECK(f->attempts.running(id) == nullptr);
     CHECK(f->lastEvent(Kind::Changed, id).record->folder_id == "b");

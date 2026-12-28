@@ -20,6 +20,7 @@
 #include "engine/store.h"
 #include "model/config.h"
 #include "model/messages.h"
+#include "model/task_edit.h"
 #include "session/settings_operations.h"
 
 namespace dwso {
@@ -273,6 +274,8 @@ asio::awaitable<QueueOperations::Removal> QueueOperations::removeEach(std::vecto
         Deleted deleted{.task = std::move(**removed[i])};
         if (const auto next = behind.find(ids[i]); next != behind.end()) deleted.before = next->second;
         DownloadTask entry = deleted.task;
+        // History shows what the list showed. The status that this depends on is overwritten here.
+        entry.retry_count = retriesMade(entry);
         entry.status = DownloadStatus::Deleted;
         downloads_.addToHistory(std::move(entry));
         removal.deleted.push_back(std::move(deleted));

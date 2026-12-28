@@ -17,6 +17,7 @@
 #include "model/config.h"
 #include "model/settings.h"
 #include "model/task.h"
+#include "model/task_edit.h"
 
 namespace dwso {
 namespace {
@@ -28,13 +29,6 @@ uint64_t secondsBetween(Timestamp from, Timestamp to) {
     const uint64_t nanoseconds = static_cast<uint64_t>(to.time_since_epoch().count()) -
                                  static_cast<uint64_t>(from.time_since_epoch().count());
     return nanoseconds / std::nano::den;
-}
-
-// The record counts the failed attempts, the first one too. The one that ended a download in Error had no retry
-// after it. A file can also have such a record without any attempt.
-uint32_t retriesMade(const DownloadTask& task) {
-    if (task.status == DownloadStatus::Error && task.retry_count > 0) return task.retry_count - 1;
-    return task.retry_count;
 }
 
 Row rowOf(const Downloads& downloads, const DownloadTask& task, Timestamp now) {

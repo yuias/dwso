@@ -1,6 +1,7 @@
 #ifndef DWSO_MODEL_TASK_EDIT_H_
 #define DWSO_MODEL_TASK_EDIT_H_
 
+#include <cstdint>
 #include <map>
 #include <string>
 #include <string_view>
@@ -38,6 +39,10 @@ void setUserFilename(DownloadTask& task, std::string_view name);
 bool neverStarted(const DownloadTask& task);
 
 void addLog(DownloadTask& task, LogLevel level, std::string message, Timestamp now);
+
+// What is shown as the retries. The record counts the failed attempts, the first one too, and the one that ended a
+// download in Error had no retry after it. A file can also have such a record without any attempt.
+uint32_t retriesMade(const DownloadTask& task);
 
 // Ends the tie between the task and a partial file: the task has no file then, and nothing that describes one.
 void forgetPart(DownloadTask& task);
