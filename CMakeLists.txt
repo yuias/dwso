@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 4.2)
-project(dwso VERSION 0.3.0 LANGUAGES C CXX)
+project(dwso VERSION 0.3.1 LANGUAGES C CXX)
 if(WIN32)
     # Named here so that the resources of the programs do not depend on a library having enabled it.
     enable_language(RC)
