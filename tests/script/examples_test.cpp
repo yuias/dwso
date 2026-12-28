@@ -156,15 +156,18 @@ dwso.on('beforeRequest', function (e) {
     CHECK(f.said() == Lines{"a.js: Added Referer for https://pbs.twimg.com/media/a.jpg"});
 }
 
-TEST_CASE("The beforeRequest example of the documentation changes the domain and adds a token") {
-    ScriptFixture f;
-    f.write("a.js", R"js(
+// The script of the beforeRequest example.
+constexpr const char* kTokenExample = R"js(
 dwso.on('beforeRequest', function (e) {
     e.url = e.url.replace('old-domain.com', 'new-domain.com');
     e.headers['Authorization'] = 'Bearer YOUR_TOKEN';
     return true;
-}, 'old-domain.com');
-)js");
+}, String.raw`(?i)^https://old-domain\.com(:\d+)?/`);
+)js";
+
+TEST_CASE("The beforeRequest example of the documentation changes the domain and adds a token") {
+    ScriptFixture f;
+    f.write("a.js", kTokenExample);
     REQUIRE(f.load());
     BeforeRequestEvent event{.url = "https://old-domain.com/f.zip"};
 
@@ -172,6 +175,18 @@ dwso.on('beforeRequest', function (e) {
 
     CHECK(event.url == "https://new-domain.com/f.zip");
     CHECK(event.headers == std::map<std::string, std::string>{{"Authorization", "Bearer YOUR_TOKEN"}});
+}
+
+TEST_CASE("The beforeRequest example of the documentation gives no token to a URL that only names its host elsewhere") {
+    ScriptFixture f;
+    f.write("a.js", kTokenExample);
+    REQUIRE(f.load());
+    BeforeRequestEvent event{.url = "https://other.example/?https://old-domain.com/f.zip"};
+
+    f.scripts().run(event, {});
+
+    CHECK(event.url == "https://other.example/?https://old-domain.com/f.zip");
+    CHECK(event.headers.empty());
 }
 
 TEST_CASE("The headersReceived example of the documentation logs the status and the type") {

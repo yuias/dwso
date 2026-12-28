@@ -55,7 +55,7 @@ dwso.on('beforeRequest', function (e) {
     e.url = e.url.replace('old-domain.com', 'new-domain.com');
     e.headers['Authorization'] = 'Bearer YOUR_TOKEN';
     return true;
-}, 'old-domain.com');
+}, String.raw`(?i)^https://old-domain\.com(:\d+)?/`);
 ```
 
 ### authRequired
