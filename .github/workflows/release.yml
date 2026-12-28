@@ -1,0 +1,123 @@
+name: Release
+
+# A version tag builds the Windows archive and publishes a GitHub release with
+# it attached. A manual run, or a pull request that changes the packaging, the
+# version or the libraries, only builds; the archive is then on the run's
+# summary page.
+on:
+  push:
+    # Globs, not regular expressions; the build job checks the exact form.
+    tags:
+      - '[0-9]+.[0-9]+.[0-9]+'
+      - '[0-9]+.[0-9]+.[0-9]+-*'
+  pull_request:
+    paths:
+      - .github/workflows/release.yml
+      - .gitmodules
+      - externals/**
+      - cmake/**
+      - CMakeLists.txt
+      - CMakePresets.json
+      - chrome-extension/manifest.json
+      - tools/build.ps1
+      - tools/devshell.ps1
+      - tools/package.ps1
+      - tools/third_party_notices.ps1
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: build (Windows)
+    # Not windows-latest: tools/devshell.ps1 needs Visual Studio 2026.
+    runs-on: windows-2025-vs2026
+    defaults:
+      run:
+        shell: bash
+    env:
+      # The runner has an older clang than the code needs.
+      LLVM_VERSION: 23.1.7
+      LLVM_SHA256: 525654af41500b4ead89a02f1657d23fc1351ffb3950a936155fd19bf77c5322
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          submodules: true
+
+      # The project version has no pre-release part, because the manifest of the
+      # Chrome extension gets the same version and Chrome accepts only numbers:
+      # 1.2.3-rc.1 is a candidate for version 1.2.3.
+      - name: Check that the tag is a semantic version and matches the project version
+        if: github.ref_type == 'tag'
+        run: |
+          number='(0|[1-9][0-9]*)'
+          identifier='(0|[1-9][0-9]*|[0-9]*[a-zA-Z-][0-9a-zA-Z-]*)'
+          if ! [[ "$GITHUB_REF_NAME" =~ ^$number\.$number\.$number(-$identifier(\.$identifier)*)?$ ]]; then
+            echo "::error::Tag $GITHUB_REF_NAME is not a semantic version such as 1.2.3 or 1.2.3-rc.1."
+            exit 1
+          fi
+          version=$(sed -n 's/^project(dwso VERSION \([0-9.]*\).*/\1/p' CMakeLists.txt)
+          if [ "$version" != "${GITHUB_REF_NAME%%-*}" ]; then
+            echo "::error::Tag $GITHUB_REF_NAME does not match version \"$version\" in CMakeLists.txt."
+            exit 1
+          fi
+
+      # Outside the working copy, which has to stay without changes for
+      # package.ps1. The tar of Windows cannot read the archive, whose window is
+      # larger than it allows.
+      - name: Set up LLVM
+        run: |
+          cd "$RUNNER_TEMP"
+          name=clang+llvm-$LLVM_VERSION-x86_64-pc-windows-msvc
+          curl -sSfL --retry 3 -o llvm.tar.zst \
+            "https://github.com/llvm/llvm-project/releases/download/llvmorg-$LLVM_VERSION/$name.tar.zst"
+          echo "$LLVM_SHA256 *llvm.tar.zst" | sha256sum --check
+          mkdir llvm
+          zstd -dc --long=31 llvm.tar.zst | tar -x -C llvm --strip-components=1 --wildcards \
+            '*/bin/clang.exe' '*/bin/clang++.exe' '*/bin/clang-scan-deps.exe' '*/bin/lld-link.exe' \
+            '*/bin/llvm-*.exe' '*/lib/clang/*'
+          rm llvm.tar.zst
+          cygpath -w "$PWD/llvm/bin" >> "$GITHUB_PATH"
+
+      # Builds too.
+      - name: Package
+        shell: pwsh
+        run: |
+          . tools/devshell.ps1
+          clang --version
+          tools/package.ps1
+
+      # package.ps1 names the archive after the project version, which would give
+      # a candidate the name of the final release.
+      - name: Name the archive after the pre-release tag
+        if: github.ref_type == 'tag' && contains(github.ref_name, '-')
+        run: mv dist/*.zip "dist/dwso-$GITHUB_REF_NAME-$(git rev-parse --short HEAD).zip"
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: dwso-Windows
+          path: dist/*.zip
+          if-no-files-found: error
+
+  release:
+    if: github.event_name == 'push'
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          path: dist
+          merge-multiple: true
+
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          flags=()
+          if [[ "$GITHUB_REF_NAME" == *-* ]]; then flags+=(--prerelease); fi
+          gh release create "$GITHUB_REF_NAME" dist/* --verify-tag --title "v$GITHUB_REF_NAME" \
+            --generate-notes "${flags[@]}"

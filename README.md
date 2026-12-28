@@ -107,6 +107,8 @@ tools/package.ps1                  # makes the archive
 ```
 
 The version is set in `project()` in `CMakeLists.txt`; `chrome-extension/manifest.json` repeats it.
+Pushing a tag with that version, such as `1.2.3` or the candidate `1.2.3-rc.1`, builds the archive on GitHub and
+publishes it as a release.
 
 | Directory       | Content                                                                        |
 | --------------- | ------------------------------------------------------------------------------ |
