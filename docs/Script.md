@@ -70,11 +70,10 @@ dwso.on('authRequired', function (e) {
     e.username = 'user';
     e.password = 'secret';
     return true;
-}, 'files.example.com');
+}, String.raw`(?i)^https://files\.example\.com(:\d+)?/`);
 ```
 
-That filter also matches `https://other.example/?files.example.com`. Where a handler adds a credential, filter on the
-host with a regular expression, as [`pixiv.js`](../examples/scripts/pixiv.js) does.
+A plain filter `'files.example.com'` would also give the login to `https://other.example/?files.example.com`.
 
 ### headersReceived
 

@@ -189,15 +189,18 @@ dwso.on('headersReceived', function (e) {
     CHECK(f.said() == Lines{"a.js: u: 200 application/zip"});
 }
 
-TEST_CASE("The authRequired example of the documentation gives a name and a password") {
-    ScriptFixture f;
-    f.write("a.js", R"js(
+// The script of the authRequired example.
+constexpr const char* kLoginExample = R"js(
 dwso.on('authRequired', function (e) {
     e.username = 'user';
     e.password = 'secret';
     return true;
-}, 'files.example.com');
-)js");
+}, String.raw`(?i)^https://files\.example\.com(:\d+)?/`);
+)js";
+
+TEST_CASE("The authRequired example of the documentation gives a name and a password") {
+    ScriptFixture f;
+    f.write("a.js", kLoginExample);
     REQUIRE(f.load());
     AuthRequiredEvent event{.url = "https://files.example.com/a.zip"};
 
@@ -205,6 +208,18 @@ dwso.on('authRequired', function (e) {
 
     CHECK(event.username == "user");
     CHECK(event.password == "secret");
+}
+
+TEST_CASE("The authRequired example of the documentation gives no login to a URL that only names its host elsewhere") {
+    ScriptFixture f;
+    f.write("a.js", kLoginExample);
+    REQUIRE(f.load());
+    AuthRequiredEvent event{.url = "https://other.example/?https://files.example.com/a.zip"};
+
+    f.scripts().run(event, {});
+
+    CHECK_FALSE(event.username);
+    CHECK_FALSE(event.password);
 }
 
 TEST_CASE("The completed example of the documentation moves an image to images") {
