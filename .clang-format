@@ -1,4 +1,4 @@
-# C/C++ formatting for runtime/ and tools/ (generated/ and externals/ are not formatted).
+# C/C++ formatting for apps/, src/, tests/ and tools/ (externals/ and the build directory are not formatted).
 # Google style with the 4-space indentation from .editorconfig.
 BasedOnStyle: Google
 IndentWidth: 4

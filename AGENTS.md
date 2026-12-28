@@ -25,8 +25,6 @@ Follow the Google C++ Style Guide, with these naming deviations:
 - Constants whose value is obtained at run time (`static const` counter
   frequency, page size, a lazily created handle): variable naming
   (`cycles_per_ms`, `g_start`). `k` marks values fixed in source.
-- Names emitted by the recompiler (`fn_%08x`, `imp_%08x`, `kTox2*` in the
-  shared C headers) keep the recompiler's scheme.
 
 Formatting is handled by clang-format. Naming is checked by clang-tidy
 (`.clang-tidy`); fix reported violations instead of suppressing them.

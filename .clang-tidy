@@ -5,7 +5,7 @@ Checks: '-*,readability-identifier-naming'
 
 # Without a filter, diagnostics from every non-system header are shown, including
 # third-party and generated ones. The exclude filter covers directories named
-# src/ or tests/ inside the fetched libraries below build/.
+# src/ or tests/ inside the libraries below externals/ and inside the build directory.
 HeaderFilterRegex: '(^|[/\\])(apps|src|tests)[/\\]'
 ExcludeHeaderFilterRegex: '(^|[/\\])(build|externals)[/\\]'
 
@@ -28,9 +28,6 @@ CheckOptions:
   # Multi-word STL interface names. Single-word ones (begin, end, size, ...)
   # already pass camelBack. Anything rarer: use NOLINTBEGIN/NOLINTEND.
   readability-identifier-naming.MethodIgnoredRegexp: '^(push|pop|emplace)_(back|front)$|^max_size$'
-  # Guest functions and import thunks keep the recompiler's names (fn_%08x, imp_%08x,
-  # with a module prefix for non-main images), so overrides match the generated code.
-  readability-identifier-naming.FunctionIgnoredRegexp: '^([a-z0-9]+_)?(fn|imp)_[0-9a-f]{8}$'
 
   # --- Variables (Google) ---
   readability-identifier-naming.VariableCase: lower_case
@@ -69,8 +66,7 @@ CheckOptions:
   # --- Enumerators (deviation: enum class constants take no k prefix) ---
   readability-identifier-naming.EnumConstantCase: CamelCase
   # Unscoped enumerators may also use the k prefix: C has no constexpr, so an anonymous
-  # enum serves as a constant there, and the C headers shared with recompiler output
-  # spell their constants kTox2*.
+  # enum serves as a constant there.
   readability-identifier-naming.EnumConstantIgnoredRegexp: '^k[A-Z][A-Za-z0-9]*$'
   readability-identifier-naming.ScopedEnumConstantCase: CamelCase
 
