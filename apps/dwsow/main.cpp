@@ -7,16 +7,13 @@
 
 #include <wil/resource.h>
 
-#include <filesystem>
 #include <string>
-#include <system_error>
-
-#include "base/error.h"
-#include "base/utf.h"
-#include "platform/windows/folders.h"
 
 namespace dwso {
 namespace {
+
+// This program does so little that std::filesystem, std::format and the libraries of dwso would be most of its size, so
+// it calls Windows directly.
 
 // An inheritable copy of a standard handle of this process. Null when it has none, as with a start from Explorer.
 wil::unique_handle inheritableCopy(DWORD kind) {
@@ -29,11 +26,34 @@ wil::unique_handle inheritableCopy(DWORD kind) {
     return copy;
 }
 
+// The path of the dwso.exe beside this program.
+std::wstring dwsoPath() {
+    std::wstring path(MAX_PATH, L'\0');
+    while (true) {
+        const DWORD length = GetModuleFileNameW(nullptr, path.data(), static_cast<DWORD>(path.size()));
+        if (length < path.size()) {
+            path.resize(length);
+            path.resize(path.rfind(L'\\') + 1);  // empty without a path, so that the start fails and is reported
+            return path + L"dwso.exe";
+        }
+        path.resize(path.size() * 2);
+    }
+}
+
+std::wstring errorText(DWORD error) {
+    wil::unique_hlocal_string text;
+    // With the mask the text has no line breaks and ends in a space.
+    const DWORD flags = FORMAT_MESSAGE_ALLOCATE_BUFFER | FORMAT_MESSAGE_FROM_SYSTEM | FORMAT_MESSAGE_IGNORE_INSERTS |
+                        FORMAT_MESSAGE_MAX_WIDTH_MASK;
+    FormatMessageW(flags, nullptr, error, 0, reinterpret_cast<PWSTR>(text.put()), 0, nullptr);
+    return (text ? text.get() : L"") + (L"(os error " + std::to_wstring(error) + L")");
+}
+
 // `arguments` is the command line after the name of the program. It is passed on as it is: split and quoted again, it
 // could differ.
 int run(const wchar_t* arguments) {
-    const std::filesystem::path dwso = programPath().value_or(std::filesystem::path()).replace_filename(L"dwso.exe");
-    std::wstring command_line = L"\"" + dwso.native() + L"\"";
+    const std::wstring dwso = dwsoPath();
+    std::wstring command_line = L"\"" + dwso + L"\"";
     if (*arguments != L'\0') command_line += std::wstring(L" ") + arguments;
 
     const wil::unique_handle input = inheritableCopy(STD_INPUT_HANDLE);
@@ -51,10 +71,7 @@ int run(const wchar_t* arguments) {
     wil::unique_process_information process;
     if (!CreateProcessW(dwso.c_str(), command_line.data(), nullptr, nullptr, TRUE, DETACHED_PROCESS, nullptr, nullptr,
                         &startup, &process)) {
-        const std::string reason = errorText(std::error_code(static_cast<int>(GetLastError()), std::system_category()));
-        const std::u16string wide = toUtf16(reason);
-        const std::wstring text =
-                L"Cannot start dwso.\n" + dwso.native() + L": " + std::wstring(wide.begin(), wide.end());
+        const std::wstring text = L"Cannot start dwso.\n" + dwso + L": " + errorText(GetLastError());
         MessageBoxW(nullptr, text.c_str(), L"dwso", MB_OK | MB_ICONERROR);
         return 1;
     }
