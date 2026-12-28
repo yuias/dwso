@@ -207,7 +207,8 @@ foreach ($program in $programs) {
     }
     if ('Arch: x86_64' -cnotin $read) { $findings.Add("$program.exe: is not an x64 program") }
     foreach ($line in $read) {
-        if ($line -match '^\s*Name: ((vcruntime|msvcp|ucrtbase|api-ms-win-crt|clang_rt).*)$') {
+        # Not api-ms-win-crt: these names stand for the universal C runtime, which Windows has.
+        if ($line -match '^\s*Name: ((vcruntime|msvcp|ucrtbased|clang_rt).*)$') {
             $findings.Add("$program.exe: imports $($Matches[1]), a C runtime or sanitizer that the archive lacks")
         }
     }
